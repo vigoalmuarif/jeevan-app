@@ -70,8 +70,17 @@ export interface Product {
     description?: string | null
     brand?: Pick<Brand, 'id' | 'name'> | null
     categories: Array<Pick<Category, 'id' | 'name'> & { is_primary?: boolean }>
-    suppliers?: Array<{ id: number; name: string }>
+    suppliers?: Array<{
+        id: number
+        code?: string
+        name: string
+        contact_person?: string | null
+        phone?: string | null
+        email?: string | null
+        address?: string | null
+    }>
     track_stock: boolean
+    can_be_sold: boolean
     is_taxable: boolean
     tax_rate?: number | string | null
     min_stock?: number | string | null

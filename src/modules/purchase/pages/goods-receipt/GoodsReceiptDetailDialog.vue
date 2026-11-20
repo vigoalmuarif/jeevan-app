@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Alert02Icon,
   Calendar02Icon,
@@ -9,9 +9,11 @@ import {
   DeliveryTruck01Icon,
   File01Icon,
   PackageCheck,
+  RotateCcw,
   WarehouseIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/vue";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/core/composables/useCan";
 import type { GoodsReceipt } from "../../types/goods-receipt.types";
 
@@ -30,8 +33,18 @@ const props = defineProps<{ receipt?: GoodsReceipt }>();
 const emit = defineEmits<{
   post: [receipt: GoodsReceipt];
   void: [receipt: GoodsReceipt];
+  createReturn: [receipt: GoodsReceipt];
 }>();
 const { can } = useCan();
+
+const activeTab = ref<"items" | "returns">("items");
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    activeTab.value = "items";
+  }
+});
+
 const currencyFormat = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
@@ -45,6 +58,18 @@ const statusLabels: Record<string, string> = {
   draft: "Draft",
   posted: "Diposting",
   voided: "Dibatalkan",
+};
+const reasonLabels: Record<string, string> = {
+  damaged: "Barang Rusak",
+  defective: "Barang Cacat",
+  expired: "Kadaluarsa",
+  wrong_item: "Salah Barang",
+  other: "Lainnya",
+};
+const settlementLabels: Record<string, string> = {
+  invoice_deduction: "Potong Faktur",
+  cash_refund: "Pengembalian Kas",
+  credit_balance: "Saldo Kredit",
 };
 const statusLabel = computed(
   () => statusLabels[props.receipt?.status ?? "draft"],
@@ -64,7 +89,7 @@ const statusIcon = computed(() => {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="h-[94dvh] max-h-[97dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl"
+      class="!flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl"
     >
       <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
@@ -78,46 +103,88 @@ const statusIcon = computed(() => {
               >Penerimaan {{ receipt?.document_number }}</DialogTitle
             >
             <DialogDescription
-              >Rincian penerimaan dan nilai yang dihitung
-              server.</DialogDescription
+              >Rincian penerimaan barang masuk, mutasi retur fisik, dan nilai kalkulasi sistem.</DialogDescription
             >
           </div>
         </div>
       </DialogHeader>
+
       <div
         v-if="receipt"
-        class="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6"
+        class="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
       >
-        <section class="overflow-hidden rounded-xl border">
-          <header class="bg-primary/5 px-4 py-3">
-            <h3 class="text-sm font-semibold">Informasi Penerimaan Barang</h3>
-            <p class="text-xs text-muted-foreground">
-              Ringkasan status, supplier, gudang, dan referensi penerimaan.
-            </p>
+        <!-- Alert Pembatalan / Void -->
+        <Alert v-if="receipt.status === 'voided'" variant="destructive">
+          <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" />
+          <AlertTitle>Penerimaan dibatalkan</AlertTitle>
+          <AlertDescription>Penerimaan ini telah dibatalkan (void) dan mutasi stok fisiknya telah dibalik.</AlertDescription>
+        </Alert>
+
+        <!-- Alert Retur Pembelian jika ada barang yang diretur -->
+        <Alert
+          v-if="receipt.has_returns"
+          class="border-amber-500/30 bg-amber-500/5 text-amber-900 dark:text-amber-200"
+        >
+          <HugeiconsIcon :icon="RotateCcw" class="size-5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <AlertTitle>Terdapat Retur Pembelian</AlertTitle>
+          <AlertDescription class="flex flex-wrap items-center justify-between gap-2 mt-1">
+            <span>
+              Sebanyak <strong>{{ quantityFormat.format(Number(receipt.total_returned_quantity)) }}</strong> barang telah dikembalikan ke supplier. Sisa stok bersih di gudang: <strong>{{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }}</strong>.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              class="border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 h-7 text-xs gap-1.5"
+              @click="activeTab = 'returns'"
+            >
+              Lihat Rincian Retur
+              <Badge variant="secondary" class="ml-1 px-1.5 py-0 text-[10px]">
+                {{ receipt.returns?.length }} Dokumen
+              </Badge>
+            </Button>
+          </AlertDescription>
+        </Alert>
+
+        <!-- Informasi Utama Penerimaan Barang -->
+        <section class="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">
+          <header class="border-b bg-muted/20 px-4 py-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-semibold">Informasi Penerimaan Barang</h3>
+                <p class="text-xs text-muted-foreground">
+                  Status, supplier, gudang penyimpanan, dan referensi penerimaan.
+                </p>
+              </div>
+              <Badge
+                :variant="receipt.status === 'voided' ? 'destructive' : receipt.status === 'posted' ? 'default' : 'secondary'"
+              >
+                {{ statusLabel }}
+              </Badge>
+            </div>
           </header>
           <div
-            class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3"
+            class="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-4"
           >
             <div class="flex min-w-0 items-center gap-3">
               <HugeiconsIcon
                 :icon="statusIcon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">Status</p>
-                <Badge class="mt-1">{{ statusLabel }}</Badge>
+                <p class="text-xs text-muted-foreground">Status Dokumen</p>
+                <p class="mt-0.5 text-sm font-medium">{{ statusLabel }}</p>
               </div>
             </div>
             <div class="flex min-w-0 items-center gap-3">
               <HugeiconsIcon
                 :icon="Calendar02Icon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">Tanggal</p>
-                <p class="truncate text-sm font-medium">
+                <p class="text-xs text-muted-foreground">Tanggal Penerimaan</p>
+                <p class="mt-0.5 truncate text-sm font-medium">
                   {{ dateFormat.format(new Date(receipt.receipt_date)) }}
                 </p>
               </div>
@@ -125,13 +192,13 @@ const statusIcon = computed(() => {
             <div class="flex min-w-0 items-center gap-3">
               <HugeiconsIcon
                 :icon="DeliveryTruck01Icon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
                 <p class="text-xs text-muted-foreground">Supplier</p>
                 <p
-                  class="truncate text-sm font-medium"
+                  class="mt-0.5 truncate text-sm font-medium"
                   :title="receipt.supplier_name ?? ''"
                 >
                   {{ receipt.supplier_name || "—" }}
@@ -141,13 +208,13 @@ const statusIcon = computed(() => {
             <div class="flex min-w-0 items-center gap-3">
               <HugeiconsIcon
                 :icon="WarehouseIcon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">Gudang</p>
+                <p class="text-xs text-muted-foreground">Gudang Penyimpanan</p>
                 <p
-                  class="truncate text-sm font-medium"
+                  class="mt-0.5 truncate text-sm font-medium"
                   :title="receipt.warehouse_name ?? ''"
                 >
                   {{ receipt.warehouse_name || "—" }}
@@ -160,15 +227,13 @@ const statusIcon = computed(() => {
             >
               <HugeiconsIcon
                 :icon="File01Icon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">
-                  Referensi Purchase Order
-                </p>
+                <p class="text-xs text-muted-foreground">Referensi PO</p>
                 <p
-                  class="truncate text-sm font-medium"
+                  class="mt-0.5 truncate text-sm font-medium"
                   :title="receipt.purchase_order.document_number"
                 >
                   {{ receipt.purchase_order.document_number }}
@@ -181,13 +246,13 @@ const statusIcon = computed(() => {
             >
               <HugeiconsIcon
                 :icon="File01Icon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">Surat jalan</p>
+                <p class="text-xs text-muted-foreground">No. Surat Jalan</p>
                 <p
-                  class="truncate text-sm font-medium"
+                  class="mt-0.5 truncate text-sm font-medium"
                   :title="receipt.delivery_note_number"
                 >
                   {{ receipt.delivery_note_number }}
@@ -197,25 +262,23 @@ const statusIcon = computed(() => {
             <div class="flex min-w-0 items-center gap-3">
               <HugeiconsIcon
                 :icon="CreditCardIcon"
-                class="size-6 shrink-0 text-primary"
+                class="size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
-                <p class="text-xs text-muted-foreground">
-                  Harga termasuk pajak
-                </p>
-                <p class="text-sm font-medium">
-                  {{ receipt.is_tax_inclusive ? "Ya" : "Tidak" }}
+                <p class="text-xs text-muted-foreground">Ketentuan Pajak</p>
+                <p class="mt-0.5 text-sm font-medium">
+                  {{ receipt.is_tax_inclusive ? "Termasuk Pajak" : "Belum Termasuk Pajak" }}
                 </p>
               </div>
             </div>
             <div
               v-if="receipt.notes"
-              class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3"
+              class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-2 lg:col-span-4"
             >
               <HugeiconsIcon
                 :icon="File01Icon"
-                class="mt-0.5 size-6 shrink-0 text-primary"
+                class="mt-0.5 size-5 shrink-0 text-primary"
                 aria-hidden="true"
               />
               <div class="min-w-0">
@@ -227,11 +290,11 @@ const statusIcon = computed(() => {
             </div>
             <div
               v-if="receipt.void_reason"
-              class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3"
+              class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-2 lg:col-span-4"
             >
               <HugeiconsIcon
                 :icon="CancelCircleIcon"
-                class="mt-0.5 size-6 shrink-0 text-destructive"
+                class="mt-0.5 size-5 shrink-0 text-destructive"
                 aria-hidden="true"
               />
               <div class="min-w-0">
@@ -243,102 +306,362 @@ const statusIcon = computed(() => {
             </div>
           </div>
         </section>
-        <section class="overflow-hidden rounded-xl border">
-          <header class="bg-primary/5 px-4 py-3">
-            <h3 class="text-sm font-semibold">Item Penerimaan</h3>
-            <p class="text-xs text-muted-foreground">
-              Rincian produk, satuan, jumlah, harga, dan pajak.
-            </p>
-          </header>
-          <div class="overflow-x-auto">
-            <table class="w-full min-w-[900px] text-sm">
-              <thead class="bg-muted/50 text-left text-muted-foreground">
-                <tr>
-                  <th class="p-3">Produk</th>
-                  <th class="p-3">Satuan</th>
-                  <th class="p-3">Jumlah</th>
-                  <th class="p-3">Harga</th>
-                  <th class="p-3">Diskon</th>
-                  <th class="p-3">Pajak</th>
-                  <th class="p-3">Total baris</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-for="item in receipt.items" :key="item.id">
-                  <td class="p-3">
-                    <div class="font-medium">{{ item.product_name }}</div>
-                    <div class="text-xs text-muted-foreground">
-                      {{ item.variant_name || "Varian" }} · {{ item.sku }}
-                    </div>
-                  </td>
-                  <td class="p-3">
-                    {{ item.unit_name }} ({{ item.unit_code }})
-                  </td>
-                  <td class="p-3">
-                    {{ quantityFormat.format(Number(item.unit_quantity)) }}
-                    <span class="text-xs text-muted-foreground"
-                      >→
-                      {{
-                        quantityFormat.format(Number(item.base_quantity))
-                      }}
-                      dasar</span
-                    >
-                  </td>
-                  <td class="p-3">
-                    {{ currencyFormat.format(Number(item.unit_price)) }}
-                  </td>
-                  <td class="p-3">
-                    {{ currencyFormat.format(Number(item.discount_amount)) }}
-                  </td>
-                  <td class="p-3">
-                    {{ Number(item.tax_rate) }}% ·
-                    {{ currencyFormat.format(Number(item.tax_amount)) }}
-                  </td>
-                  <td class="p-3 font-medium">
-                    {{ currencyFormat.format(Number(item.line_total)) }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <section
-          class="ml-auto w-full max-w-md overflow-hidden rounded-xl border"
-        >
-          <header class="bg-primary/5 px-4 py-3">
-            <h3 class="text-sm font-semibold">Ringkasan Nilai</h3>
-          </header>
-          <div class="grid gap-2 p-4 text-sm">
-            <div class="flex justify-between">
-              <span class="text-muted-foreground">Subtotal</span
-              ><span>{{
-                currencyFormat.format(Number(receipt.items_subtotal))
-              }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-muted-foreground">Diskon dokumen</span
-              ><span
-                >-{{
-                  currencyFormat.format(Number(receipt.discount_amount))
-                }}</span
+
+        <!-- TABS: Pemisah Item Penerimaan dan Item Retur -->
+        <Tabs v-model="activeTab" class="w-full min-w-0">
+          <div class="border-b">
+            <TabsList
+              variant="line"
+              class="flex h-auto w-full justify-start gap-2 rounded-none bg-transparent p-0 sm:gap-6"
+            >
+              <TabsTrigger
+                value="items"
+                class="group relative flex items-center gap-2 border-b-2 border-transparent pb-3 pt-2 text-sm font-medium text-muted-foreground transition-all hover:text-foreground data-active:border-primary data-active:text-foreground"
               >
-            </div>
-            <div class="flex justify-between">
-              <span class="text-muted-foreground">Pajak</span
-              ><span>{{
-                currencyFormat.format(Number(receipt.tax_amount))
-              }}</span>
-            </div>
-            <div class="flex justify-between border-t pt-2 font-semibold">
-              <span>Total</span
-              ><span>{{
-                currencyFormat.format(Number(receipt.grand_total))
-              }}</span>
-            </div>
+                <HugeiconsIcon
+                  :icon="PackageCheck"
+                  class="size-4 shrink-0 transition-colors group-data-active:text-primary"
+                  aria-hidden="true"
+                />
+                <span>Item Penerimaan Barang</span>
+                <Badge variant="secondary" class="ml-1 px-1.5 py-0 text-[10px] font-semibold">
+                  {{ receipt.items.length }}
+                </Badge>
+              </TabsTrigger>
+
+              <TabsTrigger
+                value="returns"
+                class="group relative flex items-center gap-2 border-b-2 border-transparent pb-3 pt-2 text-sm font-medium text-muted-foreground transition-all hover:text-foreground data-active:border-primary data-active:text-foreground"
+              >
+                <HugeiconsIcon
+                  :icon="RotateCcw"
+                  class="size-4 shrink-0 transition-colors group-data-active:text-primary"
+                  aria-hidden="true"
+                />
+                <span>Item Retur Pembelian</span>
+                <Badge
+                  v-if="receipt.returns && receipt.returns.length > 0"
+                  variant="outline"
+                  class="ml-1 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-semibold text-amber-700 dark:text-amber-400"
+                >
+                  {{ receipt.returns.length }}
+                </Badge>
+                <Badge
+                  v-else
+                  variant="secondary"
+                  class="ml-1 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                >
+                  0
+                </Badge>
+              </TabsTrigger>
+            </TabsList>
           </div>
-        </section>
+
+          <!-- TAB 1: ITEM PENERIMAAN BARANG -->
+          <TabsContent value="items" class="mt-5 min-w-0 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-semibold text-foreground">Daftar Barang Masuk</h4>
+                <p class="text-xs text-muted-foreground">
+                  Rincian kuantitas fisik yang diterima dari supplier beserta kuantitas bersih setelah retur.
+                </p>
+              </div>
+              <div v-if="receipt.has_returns" class="flex items-center gap-2 text-xs">
+                <span class="inline-flex size-2 rounded-full bg-amber-500"></span>
+                <span class="text-muted-foreground">Barang dengan tanda <strong class="text-amber-700 dark:text-amber-400">Diretur</strong> memiliki mutasi pengembalian ke supplier.</span>
+              </div>
+            </div>
+
+            <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-xl border bg-card shadow-sm">
+              <table class="w-full min-w-[950px] text-sm">
+                <thead class="bg-muted/40 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  <tr>
+                    <th class="p-3.5">Produk & Varian</th>
+                    <th class="p-3.5">Satuan</th>
+                    <th class="p-3.5">Kuantitas</th>
+                    <th class="p-3.5 text-right">Harga Satuan</th>
+                    <th class="p-3.5 text-right">Diskon</th>
+                    <th class="p-3.5 text-right">Pajak</th>
+                    <th class="p-3.5 text-right">Total Baris</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">
+                  <tr v-for="item in receipt.items" :key="item.id" class="hover:bg-muted/10 transition-colors">
+                    <td class="p-3.5">
+                      <div class="font-medium text-foreground">{{ item.product_name }}</div>
+                      <div class="text-xs text-muted-foreground">
+                        {{ item.variant_name || "Varian" }} · {{ item.sku }}
+                      </div>
+                    </td>
+                    <td class="p-3.5 text-muted-foreground">
+                      {{ item.unit_name }} ({{ item.unit_code }})
+                    </td>
+                    <td class="p-3.5">
+                      <!-- Tampilan kuantitas jika ada retur -->
+                      <div v-if="Number(item.returned_quantity) > 0" class="space-y-1">
+                        <div class="flex items-center gap-1.5">
+                          <span class="text-xs font-medium text-muted-foreground line-through">
+                            {{ quantityFormat.format(Number(item.unit_quantity)) }}
+                          </span>
+                          <span class="font-bold text-emerald-600 dark:text-emerald-400">
+                            {{ quantityFormat.format(Number(item.net_quantity)) }} {{ item.unit_name }}
+                          </span>
+                        </div>
+                        <div>
+                          <Badge variant="outline" class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-1 py-0 text-[10px]">
+                            Diretur: {{ quantityFormat.format(Number(item.returned_quantity)) }}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <!-- Kuantitas normal jika tidak ada retur -->
+                      <div v-else>
+                        <div class="font-medium text-foreground">
+                          {{ quantityFormat.format(Number(item.unit_quantity)) }}
+                          <span class="text-xs text-muted-foreground ml-1">
+                            {{ item.unit_name }}
+                          </span>
+                        </div>
+                        <div class="text-[11px] text-muted-foreground">
+                          → {{ quantityFormat.format(Number(item.base_quantity)) }} dasar
+                        </div>
+                      </div>
+                    </td>
+                    <td class="p-3.5 text-right font-medium">
+                      {{ currencyFormat.format(Number(item.unit_price)) }}
+                    </td>
+                    <td class="p-3.5 text-right text-muted-foreground">
+                      {{ currencyFormat.format(Number(item.discount_amount)) }}
+                    </td>
+                    <td class="p-3.5 text-right text-muted-foreground">
+                      {{ Number(item.tax_rate) }}% ·
+                      {{ currencyFormat.format(Number(item.tax_amount)) }}
+                    </td>
+                    <td class="p-3.5 text-right font-bold text-foreground">
+                      {{ currencyFormat.format(Number(item.line_total)) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Ringkasan Nilai Finansial & Catatan -->
+            <div class="flex flex-col sm:flex-row items-start justify-between gap-4 pt-2">
+              <div class="max-w-md space-y-2 text-xs text-muted-foreground">
+                <div class="flex items-start gap-2">
+                  <span class="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
+                  <p class="leading-relaxed">
+                    Stok barang fisik bertambah ke gudang penyimpanan saat status penerimaan <strong>Diposting</strong>.
+                  </p>
+                </div>
+                <div class="flex items-start gap-2">
+                  <span class="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
+                  <p class="leading-relaxed">
+                    Bila terdapat cacat fisik atau salah kirim dari supplier, gunakan tombol <strong>Buat Retur Barang</strong> untuk memotong stok fisik secara akurat.
+                  </p>
+                </div>
+              </div>
+
+              <section class="w-full sm:w-80 overflow-hidden rounded-xl border bg-card p-4 space-y-2.5 text-sm shadow-sm">
+                <h4 class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                  Ringkasan Nilai Penerimaan
+                </h4>
+                <div class="flex justify-between text-muted-foreground">
+                  <span>Subtotal Item</span>
+                  <span class="font-medium text-foreground">{{ currencyFormat.format(Number(receipt.items_subtotal)) }}</span>
+                </div>
+                <div v-if="Number(receipt.discount_amount) > 0" class="flex justify-between text-muted-foreground">
+                  <span>Diskon Dokumen</span>
+                  <span class="font-medium text-destructive">-{{ currencyFormat.format(Number(receipt.discount_amount)) }}</span>
+                </div>
+                <div class="flex justify-between text-muted-foreground">
+                  <span>Pajak</span>
+                  <span class="font-medium text-foreground">{{ currencyFormat.format(Number(receipt.tax_amount)) }}</span>
+                </div>
+                <div class="flex justify-between items-center border-t pt-2.5 font-bold text-base text-foreground">
+                  <span>Total Nilai</span>
+                  <span class="text-primary">{{ currencyFormat.format(Number(receipt.grand_total)) }}</span>
+                </div>
+              </section>
+            </div>
+          </TabsContent>
+
+          <!-- TAB 2: ITEM & DOKUMEN RETUR -->
+          <TabsContent value="returns" class="mt-5 min-w-0 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-semibold text-foreground">Riwayat Dokumen & Item Retur</h4>
+                <p class="text-xs text-muted-foreground">
+                  Daftar produk penerimaan ini yang telah dikembalikan ke supplier beserta alasan, dokumen retur, dan kuantitas fisiknya.
+                </p>
+              </div>
+              <Button
+                v-if="receipt?.status === 'posted' && can('purchase.return.create') && Number(receipt.remaining_returnable_quantity ?? 1) > 0"
+                variant="outline"
+                size="sm"
+                class="gap-1.5 border-primary/30 text-primary hover:bg-primary/5"
+                @click="emit('createReturn', receipt)"
+              >
+                <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
+                Buat Retur Barang Baru
+              </Button>
+            </div>
+
+            <!-- Empty State jika belum ada retur -->
+            <div
+              v-if="!receipt.returns || receipt.returns.length === 0"
+              class="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/10 p-12 text-center"
+            >
+              <div class="flex size-14 items-center justify-center rounded-full bg-muted/60 text-muted-foreground">
+                <HugeiconsIcon :icon="RotateCcw" class="size-7" aria-hidden="true" />
+              </div>
+              <h4 class="mt-3 text-sm font-semibold text-foreground">Belum Ada Retur Pembelian</h4>
+              <p class="mt-1 max-w-md text-xs text-muted-foreground">
+                Seluruh barang dari penerimaan ini masih tersimpan penuh di gudang ({{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }} item) dan belum pernah diajukan pengembalian ke supplier.
+              </p>
+              <Button
+                v-if="receipt?.status === 'posted' && can('purchase.return.create')"
+                variant="secondary"
+                size="sm"
+                class="mt-4 gap-1.5"
+                @click="emit('createReturn', receipt)"
+              >
+                <HugeiconsIcon :icon="RotateCcw" class="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                Buat Retur dari Penerimaan Ini
+              </Button>
+            </div>
+
+            <!-- Ada Retur: Tampilkan Metrik & Rincian Item per Dokumen Retur -->
+            <div v-else class="space-y-4">
+              <!-- Kartu Metrik Ringkasan Retur -->
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-amber-700 dark:text-amber-400">Total Barang Diretur</p>
+                    <HugeiconsIcon :icon="RotateCcw" class="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  </div>
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                    {{ quantityFormat.format(Number(receipt.total_returned_quantity)) }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] text-amber-700/80 dark:text-amber-400/80">Kuantitas fisik telah keluar dari stok gudang</p>
+                </div>
+
+                <div class="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-emerald-700 dark:text-emerald-400">Sisa Stok Bersih di Gudang</p>
+                    <HugeiconsIcon :icon="PackageCheck" class="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  </div>
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400">
+                    {{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] text-emerald-700/80 dark:text-emerald-400/80">Stok fisik yang masih aktif dan dapat digunakan</p>
+                </div>
+
+                <div class="rounded-xl border bg-card p-4 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-muted-foreground">Dokumen Retur Terbit</p>
+                    <HugeiconsIcon :icon="File01Icon" class="size-4 text-muted-foreground" aria-hidden="true" />
+                  </div>
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-foreground">
+                    {{ receipt.returns.length }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] text-muted-foreground">Surat jalan & berita acara pengembalian</p>
+                </div>
+              </div>
+
+              <!-- Daftar Dokumen & Rincian Item Retur -->
+              <div
+                v-for="ret in receipt.returns"
+                :key="ret.id"
+                class="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
+              >
+                <!-- Header Dokumen Retur -->
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
+                  <div class="flex flex-wrap items-center gap-2.5">
+                    <div class="flex size-7 items-center justify-center rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                      <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <span class="font-semibold text-foreground text-sm">{{ ret.document_number }}</span>
+                      <span class="ml-2 text-xs text-muted-foreground">· {{ dateFormat.format(new Date(ret.return_date)) }}</span>
+                    </div>
+                    <Badge
+                      :variant="ret.status === 'posted' ? 'default' : ret.status === 'voided' ? 'destructive' : 'secondary'"
+                      class="text-[11px]"
+                    >
+                      {{ statusLabels[ret.status] ?? ret.status }}
+                    </Badge>
+                    <Badge variant="outline" class="text-[11px] font-normal">
+                      {{ settlementLabels[ret.settlement_method] ?? ret.settlement_method }}
+                    </Badge>
+                  </div>
+                  <div class="flex items-center gap-4 text-xs">
+                    <div>
+                      <span class="text-muted-foreground">Alasan: </span>
+                      <span class="font-medium text-foreground">{{ reasonLabels[ret.reason_code] ?? ret.reason_code }}</span>
+                    </div>
+                    <div class="border-l pl-4">
+                      <span class="text-muted-foreground">Total Nilai: </span>
+                      <span class="font-bold text-foreground text-sm">{{ currencyFormat.format(Number(ret.grand_total)) }}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tabel Item Barang yang Diretur di Dokumen Ini -->
+                <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain">
+                  <table class="w-full min-w-[700px] text-sm">
+                    <thead class="bg-muted/40 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      <tr>
+                        <th class="p-3.5">Produk / Varian</th>
+                        <th class="p-3.5">Satuan</th>
+                        <th class="p-3.5 text-right">Qty Diretur</th>
+                        <th class="p-3.5 text-right">Harga Satuan</th>
+                        <th class="p-3.5 text-right">Total Nilai</th>
+                        <th class="p-3.5">Keterangan / Alasan</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                      <tr v-for="item in (ret.items || [])" :key="item.id" class="hover:bg-muted/10 transition-colors">
+                        <td class="p-3.5">
+                          <div class="font-medium text-foreground">{{ item.product_name }}</div>
+                          <div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div>
+                        </td>
+                        <td class="p-3.5 text-muted-foreground">{{ item.unit_name }} ({{ item.unit_code }})</td>
+                        <td class="p-3.5 text-right font-bold text-amber-700 dark:text-amber-400">
+                          {{ quantityFormat.format(Number(item.unit_quantity)) }}
+                        </td>
+                        <td class="p-3.5 text-right text-muted-foreground">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
+                        <td class="p-3.5 text-right font-bold text-foreground">{{ currencyFormat.format(Number(item.line_total)) }}</td>
+                        <td class="p-3.5 text-xs text-muted-foreground">
+                          {{ item.reason || reasonLabels[ret.reason_code] || '—' }}
+                        </td>
+                      </tr>
+                      <tr v-if="!ret.items || ret.items.length === 0">
+                        <td colspan="6" class="p-4 text-center text-xs text-muted-foreground">
+                          Rincian baris barang tidak tersedia.
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+        </Tabs>
       </div>
+
       <DialogFooter class="mx-0 mb-0 shrink-0 border-t px-4 py-4 sm:px-6">
+        <!-- Tombol Aksi Cepat Buat Retur Barang -->
+        <Button
+          v-if="receipt?.status === 'posted' && can('purchase.return.create') && Number(receipt.remaining_returnable_quantity ?? 1) > 0"
+          variant="secondary"
+          class="gap-1.5"
+          @click="emit('createReturn', receipt)"
+        >
+          <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
+          Buat Retur Barang
+        </Button>
+
         <Button
           v-if="receipt?.status === 'draft' && can('purchase.receipt.post')"
           @click="emit('post', receipt)"

@@ -30,9 +30,14 @@ export const categoryService = {
     return data;
   },
 
-  async search(query: string, params?: Record<string, unknown>) {
+  async search(
+    query: string,
+    params?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ) {
     const { data } = await api.get<{ data: Category[] }>("/categories", {
       params: { search: query, per_page: 15, ...params },
+      ...options,
     });
     return data.data;
   },

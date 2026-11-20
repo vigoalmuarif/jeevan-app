@@ -14,36 +14,91 @@ import ColumnName from "../pages/branch/ColumnName.vue";
 type branchActions = {
   onDelete: (branch: BranchInfo) => void;
   onEdit: (branch: BranchInfo) => void;
+  onViewDetail?: (branch: BranchInfo) => void;
 };
 
 const { can } = useCan();
 
 export const branchColumns = (action: branchActions): ColumnDef<BranchInfo, any>[] => {
   return [
-    sortableColumn<BranchInfo>("code", "Kode"),
     sortableColumn<BranchInfo>("name", "Cabang", {
-      cell: ({row}) => {
-        return h(
-          "div", { 
-            class: "relative" 
-          }, 
-          h(ColumnName, { 
-            row: {
-              name: row.original.name,
-              is_main: row.original.is_main
-            }
-           }),
-        
-        )
-        
-      }
+      cell: ({ row }) => {
+        return h(ColumnName, {
+          row: {
+            name: row.original.name,
+            code: row.original.code,
+            is_main: row.original.is_main,
+          },
+        });
+      },
     }),
-    sortableColumn<BranchInfo>("main_warehouse.name", "Gudang Utama"),
-    
-    plainColumn<BranchInfo>("region?.name", "Regional", (row) => row.region?.name ?? '-'),
-    
-    plainColumn<BranchInfo>("address?.province?.nama", "Provinsi", (row) => row.address?.province?.nama ?? '-'),
-    plainColumn<BranchInfo>("address?.regency?.nama", "Kota", (row) => row.address?.regency?.nama ?? '-'),
+
+    plainColumn<BranchInfo>("main_warehouse", "Gudang Utama", (row) => row.main_warehouse?.name, {
+      cell: ({ row }) => {
+        const mainWh = row.original.main_warehouse;
+        const count = row.original.warehouses_count ?? 1;
+
+        if (!mainWh) {
+          return h("span", { class: "text-xs text-muted-foreground/60 italic" }, "Belum dikaitkan");
+        }
+
+        return h("div", { class: "flex flex-col gap-0.5 py-1" }, [
+          h("div", { class: "flex items-center gap-1.5" }, [
+            h("span", { class: "font-medium text-foreground text-sm" }, mainWh.name),
+            h("span", { class: "font-mono text-[11px] text-muted-foreground" }, `(${mainWh.code})`),
+          ]),
+          h(
+            "span",
+            { class: "text-xs text-muted-foreground" },
+            count > 1 ? `Terhubung ke ${count} gudang` : "Gudang transaksi kasir",
+          ),
+        ]);
+      },
+    }),
+
+    plainColumn<BranchInfo>("region", "Regional & Wilayah", (row) => row.region?.name, {
+      cell: ({ row }) => {
+        const regionName = row.original.region?.name;
+        const regency = row.original.address?.regency?.nama;
+        const province = row.original.address?.province?.nama;
+        const location = [regency, province].filter(Boolean).join(", ");
+
+        return h("div", { class: "flex flex-col gap-1 py-1" }, [
+          regionName
+            ? h(
+                "span",
+                {
+                  class:
+                    "inline-flex w-fit items-center gap-1.5 rounded-md bg-secondary/80 px-2 py-0.5 text-xs font-medium text-secondary-foreground border border-border/60",
+                },
+                [
+                  h("span", { class: "size-1.5 rounded-full bg-primary/70" }),
+                  regionName,
+                ],
+              )
+            : h("span", { class: "text-xs text-muted-foreground/60 italic" }, "Tanpa Regional"),
+          location
+            ? h("span", { class: "text-xs text-muted-foreground truncate max-w-52" }, location)
+            : null,
+        ]);
+      },
+    }),
+
+    plainColumn<BranchInfo>("contact", "Kontak", (row) => row.phone || row.email, {
+      cell: ({ row }) => {
+        const phone = row.original.phone;
+        const email = row.original.email;
+
+        if (!phone && !email) {
+          return h("span", { class: "text-xs text-muted-foreground/60" }, "—");
+        }
+
+        return h("div", { class: "flex flex-col gap-0.5 py-1 text-xs" }, [
+          phone ? h("span", { class: "font-medium text-foreground" }, phone) : null,
+          email ? h("span", { class: "text-muted-foreground truncate max-w-44" }, email) : null,
+        ]);
+      },
+    }),
 
     plainColumn<BranchInfo>("is_active", "Status", (row) => row.is_active, {
       cell: ({ row }) => {
@@ -58,13 +113,10 @@ export const branchColumns = (action: branchActions): ColumnDef<BranchInfo, any>
       },
     }),
 
-    ...(can("core.branch.delete") || can("core.branch.update")
-      ? [
-          actionColumn<BranchInfo>(DataTableBranchAction, {
-            onDelete: (val) => action.onDelete(val),
-            onEdit: (val) => action.onEdit(val),
-          }),
-        ]
-      : []),
+    actionColumn<BranchInfo>(DataTableBranchAction, {
+      onDelete: (val) => action.onDelete(val),
+      onEdit: (val) => action.onEdit(val),
+      onViewDetail: (val) => action.onViewDetail?.(val),
+    }),
   ];
 };

@@ -23,4 +23,16 @@ export const brandService = {
     return data
   },
 
+  async search(
+    query: string,
+    params?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ) {
+    const { data } = await api.get<{ data: Brand[] }>('/brands', {
+      params: { search: query, per_page: 15, ...params },
+      ...options,
+    })
+    return data.data
+  },
+
 }

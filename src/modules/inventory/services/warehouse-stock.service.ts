@@ -12,4 +12,11 @@ export const warehouseStockService = {
     const { data } = await api.get<ServerTableResponse<WarehouseStockListItem>>('/warehouse-stocks')
     return data
   },
+
+  async getByProductId(productId: number) {
+    const { data } = await api.get<ServerTableResponse<WarehouseStockListItem>>('/warehouse-stocks', {
+      params: { 'filter[product_id]': productId },
+    })
+    return data.data
+  },
 }

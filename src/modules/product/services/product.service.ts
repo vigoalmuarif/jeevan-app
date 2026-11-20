@@ -28,6 +28,7 @@ export interface ProductPayload {
   category_ids: number[]
   supplier_ids?: number[]
   track_stock: boolean
+  can_be_sold?: boolean
   is_taxable: boolean
   tax_rate: number | null
   min_stock: number | null
@@ -39,6 +40,7 @@ export interface ProductPayload {
   cost?: number
   default_price?: number
   variants?: ProductVariantPayload[]
+  remove_image_ids?: number[]
 }
 
 function appendFormValue(formData: FormData, key: string, value: unknown) {
@@ -86,11 +88,20 @@ export const productService = {
     const { data } = await api.get<{ data: Product }>(`/products/${id}`)
     return data.data
   },
+  async find(id: number) {
+    return this.show(id)
+  },
   async store(payload: ProductPayload) {
     const { data } = await api.post<{ data: Product }>('/products', payload)
     return data.data
   },
   async storeWithImages(payload: ProductPayload, images: File[]) {
+    const hasVariantImages =
+      payload.variants?.some((variant) => (variant.images?.length ?? 0) > 0) ??
+      false
+    if (images.length === 0 && !hasVariantImages) {
+      return this.store(payload)
+    }
     const { data } = await api.post<{ data: Product }>('/products', toProductFormData(payload, images))
     return data.data
   },
@@ -99,6 +110,14 @@ export const productService = {
     return data.data
   },
   async updateWithImages(id: number, payload: Partial<ProductPayload>, images: File[], removeImageIds: number[]) {
+    if (images.length === 0) {
+      return this.update(
+        id,
+        removeImageIds.length
+          ? { ...payload, remove_image_ids: removeImageIds }
+          : payload,
+      )
+    }
     const formData = toProductFormData(payload, images, removeImageIds)
     const { data } = await api.post<{ data: Product }>(`/products/${id}`, formData)
     return data.data

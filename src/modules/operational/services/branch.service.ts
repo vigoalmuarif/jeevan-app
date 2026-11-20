@@ -1,6 +1,15 @@
 import api from '@/core/api/axios'
 import type { ServerTableResponse } from '@/core/types/data-table.types'
-import type { BranchEditResponse, BranchInfo, BranchPayload, BranchStorePayload, BranchCombobox } from '@/core/types/branch.types'
+import type {
+  BranchEditResponse,
+  BranchInfo,
+  BranchPayload,
+  BranchStorePayload,
+  BranchCombobox,
+  BranchOperational,
+  BranchResources,
+  BranchSnapshot,
+} from '@/core/types/branch.types'
 
 export const branchService = {
   async getData() {
@@ -9,12 +18,12 @@ export const branchService = {
   },
 
   async store(payload: BranchStorePayload) {
-    const { data } = await api.post<{ data: BranchInfo}>('/branches', payload)
+    const { data } = await api.post<{ data: BranchInfo }>('/branches', payload)
     return data
   },
 
   async edit(slug: string) {
-    const { data } = await api.get<{ data: BranchEditResponse}>(`/branches/${slug}/edit`)
+    const { data } = await api.get<{ data: BranchEditResponse }>(`/branches/${slug}/edit`)
     return data
   },
 
@@ -33,4 +42,18 @@ export const branchService = {
     return data
   },
 
+  async operational(slug: string) {
+    const { data } = await api.get<{ data: BranchOperational }>(`/branches/${slug}/operational`)
+    return data.data
+  },
+
+  async resources(slug: string) {
+    const { data } = await api.get<{ data: BranchResources }>(`/branches/${slug}/resources`)
+    return data.data
+  },
+
+  async snapshot(slug: string) {
+    const { data } = await api.get<{ data: BranchSnapshot | null }>(`/branches/${slug}/snapshot`)
+    return data.data
+  },
 }

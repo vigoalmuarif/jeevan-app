@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MoreHorizontal } from "@lucide/vue";
+import { MoreHorizontal, Eye } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -18,13 +18,13 @@ defineProps<{
   row: BranchInfo;
 }>();
 
-const emit = defineEmits<{
-  delete: [data: BranchInfo]; // signal ke parent untuk refetch
-  edit: [data: BranchInfo]; // signal ke parent untuk refetch
+defineEmits<{
+  delete: [data: BranchInfo];
+  edit: [data: BranchInfo];
+  "view-detail": [data: BranchInfo];
 }>();
 
-const { can } = useCan()
-
+const { can } = useCan();
 </script>
 
 <template>
@@ -36,16 +36,20 @@ const { can } = useCan()
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
-      <DropdownMenuLabel>Actions</DropdownMenuLabel>
+      <DropdownMenuLabel>Aksi</DropdownMenuLabel>
+      <DropdownMenuItem @click="$emit('view-detail', row)">
+        <Eye class="w-4 h-4 mr-2 text-muted-foreground" />
+        Lihat Detail
+      </DropdownMenuItem>
       <DropdownMenuItem v-if="can('core.branch.update')" as-child>
         <RouterLink :to="{ name: 'operational.branches.edit', params: { slug: row.slug } }">
-          <HugeiconsIcon :icon="Edit01Icon" />
+          <HugeiconsIcon :icon="Edit01Icon" class="mr-2" />
           Ubah
         </RouterLink>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" @click="$emit('delete', row)" v-if="can('core.branch.delete')">
-        <HugeiconsIcon :icon="Delete03Icon" />
+        <HugeiconsIcon :icon="Delete03Icon" class="mr-2" />
         Hapus
       </DropdownMenuItem>
     </DropdownMenuContent>

@@ -18,20 +18,29 @@ import Spinner from '@/components/ui/spinner/Spinner.vue'
 import DataTableToolbar from '@/components/data-table/DataTableToolbar.vue'
 import DataTable from '@/components/data-table/DataTable.vue'
 import DataTablePagination from '@/components/data-table/DataTablePagination.vue'
+import ProductDetailDialog from './ProductDetailDialog.vue'
 
 const { can } = useCan()
 const router = useRouter()
 const typeFilter = ref<string>()
+const canBeSoldFilter = ref<string>()
 const statusFilter = ref<string>()
 const selectedProduct = ref<Product>()
+const selectedProductForDetail = ref<Product>()
+const showDetail = ref(false)
 const showArchive = ref(false)
 const savingArchive = ref(false)
 const filters: DataTableFilterDef[] = [
   { id: 'type', label: 'Jenis', value: typeFilter, format: (value) => value === 'service' ? 'Jasa' : 'Produk fisik' },
+  { id: 'can_be_sold', label: 'Peruntukan', value: canBeSoldFilter, format: (value) => value === '0' ? 'Internal' : 'Dijual' },
   { id: 'is_active', label: 'Status', value: statusFilter, format: (value) => value === '1' ? 'Aktif' : 'Nonaktif' },
 ]
 
 const columns = productColumns({
+  onDetail: (product) => {
+    selectedProductForDetail.value = product
+    showDetail.value = true
+  },
   onEdit: (product) => {
     if (!can('product.update')) return toast.warning('Anda tidak memiliki akses untuk mengubah produk.')
     router.push({ name: 'products.edit', params: { productId: product.id } })
@@ -82,6 +91,7 @@ async function archiveProduct() {
     <DataTableToolbar v-model:search="search" :table="table" :filters="filters" :on-clear-filter="clearFilter" :on-clear-all="clearAllFilters" :refresh="refetch" :loading="loading">
       <template #filters>
         <Select v-model="typeFilter"><SelectTrigger class="h-8 w-[145px]"><SelectValue placeholder="Jenis" /></SelectTrigger><SelectContent><SelectItem value="product">Produk fisik</SelectItem><SelectItem value="service">Jasa</SelectItem></SelectContent></Select>
+        <Select v-model="canBeSoldFilter"><SelectTrigger class="h-8 w-[130px]"><SelectValue placeholder="Peruntukan" /></SelectTrigger><SelectContent><SelectItem value="1">Dijual</SelectItem><SelectItem value="0">Internal</SelectItem></SelectContent></Select>
         <Select v-model="statusFilter"><SelectTrigger class="h-8 w-[130px]"><SelectValue placeholder="Status" /></SelectTrigger><SelectContent><SelectItem value="1">Aktif</SelectItem><SelectItem value="0">Nonaktif</SelectItem></SelectContent></Select>
       </template>
     </DataTableToolbar>
@@ -91,5 +101,19 @@ async function archiveProduct() {
     <DataTablePagination :table="table" :total="total" />
 
     <AlertDialog v-model:open="showArchive"><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Arsipkan produk?</AlertDialogTitle><AlertDialogDescription>Produk <span class="font-semibold text-foreground">{{ selectedProduct?.name }}</span> akan dinonaktifkan dan tidak muncul dalam pilihan produk aktif.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel :disabled="savingArchive">Batal</AlertDialogCancel><Button variant="destructive" :disabled="savingArchive" @click="archiveProduct"><Spinner v-if="savingArchive" />{{ savingArchive ? 'Mengarsipkan…' : 'Arsipkan Produk' }}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+
+    <ProductDetailDialog
+      v-model:open="showDetail"
+      :selected-product="selectedProductForDetail"
+      @edit="(prod) => {
+        if (!can('product.update')) return toast.warning('Anda tidak memiliki akses untuk mengubah produk.')
+        router.push({ name: 'products.edit', params: { productId: prod.id } })
+      }"
+      @delete="(prod) => {
+        if (!can('product.delete')) return toast.warning('Anda tidak memiliki akses untuk mengarsipkan produk.')
+        selectedProduct = prod
+        showArchive = true
+      }"
+    />
   </main>
 </template>

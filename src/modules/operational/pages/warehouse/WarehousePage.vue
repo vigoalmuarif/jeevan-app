@@ -17,7 +17,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Add01Icon, WarehouseIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import type { DataTableFilterDef } from "@/core/types/data-table.types";
@@ -39,11 +48,11 @@ import type { BranchCombobox } from "@/core/types/branch.types.ts";
 const route = useRoute();
 const { can } = useCan();
 
-const statusFilter = ref<string>(); // '1' = aktif, '0' = nonaktif
-const branchFilter = ref<number | undefined>(); // '1' = aktif, '0' = nonaktif
+const statusFilter = ref<string>();
+const branchFilter = ref<number | undefined>();
 const selectedWarehouse = ref<WarehouseInfo>();
 const branches = ref<BranchCombobox[]>();
-const showFormDialog = ref(false);
+const showDetailDialog = ref(false);
 const showDeleteDialog = ref(false);
 const deleteLoading = ref(false);
 const loadingFetchBranch = ref(false);
@@ -53,16 +62,17 @@ const flashCreated = ref(route.query.isCreated);
 const columnsAlt = warehouseColumns({
   onDelete: (warehouse) => {
     if (!can("core.warehouse.delete")) {
-      return toast.warning("Whops!, kamu gak punya akses buat hapus data 😊");
+      return toast.warning("Whoops!, kamu tidak memiliki akses untuk menghapus data 😊");
     }
     selectedWarehouse.value = warehouse;
     showDeleteDialog.value = true;
   },
   onEdit: (warehouse) => {
-    if (!can("core.warehouse.create"))
-      return toast.warning("Whops!, kamu gak punya akses buat edit data 😊");
+    // RouterLink di menu aksi mengarahkan langsung ke halaman edit
+  },
+  onDetail: (warehouse) => {
     selectedWarehouse.value = warehouse;
-    showFormDialog.value = true;
+    showDetailDialog.value = true;
   },
 });
 
@@ -86,34 +96,21 @@ const filters: DataTableFilterDef[] = [
   },
 ];
 
-const openCreate = () => {
-  if (!can("core.warehouse.create"))
-    return toast.warning("Whoopps!, kamu gak punya akses buat tambah data 😊");
-  selectedWarehouse.value = undefined;
-  showFormDialog.value = true;
-};
-
-const onSaved = (data: { type: string; warehouse: WarehouseInfo }) => {
-  toast.success(
-    `Cabang ${data.warehouse.name} berhasil ${data.type === "created" ? "ditambahkan" : "diperbarui"}🎉`,
-  );
-  refetch();
-};
-
 const handleDelete = async () => {
+  if (!selectedWarehouse.value) return;
   deleteLoading.value = true;
 
   try {
-    await warehouseService.delete(selectedWarehouse.value?.id as number);
+    await warehouseService.delete(selectedWarehouse.value.id);
     toast.success(
-      `Cabang ${selectedWarehouse.value?.name} berhasil dihapus 🎉`,
+      `Gudang ${selectedWarehouse.value.name} berhasil dihapus 🎉`,
     );
     selectedWarehouse.value = undefined;
     showDeleteDialog.value = false;
     refetch();
   } catch (err) {
     const error = normalizeError(err);
-    toast.error(`error.message`);
+    toast.error(error.message);
   } finally {
     deleteLoading.value = false;
   }
@@ -127,7 +124,6 @@ const {
   search,
   clearFilter,
   clearAllFilters,
-  failedFetch,
 } = useDataTable({
   endpoint: "/warehouses",
   columns: columnsAlt,
@@ -140,10 +136,9 @@ const fetchBranches = async () => {
   loadingFetchBranch.value = true;
   try {
     const res = await branchService.combobox();
-
     branches.value = res.data;
   } catch (e) {
-    toast.error("Gagal memuat gudang");
+    toast.error("Gagal memuat cabang");
   } finally {
     loadingFetchBranch.value = false;
   }
@@ -153,7 +148,7 @@ fetchBranches();
 
 onMounted(() => {
   if (flashCreated.value === "true") {
-    toast.success("Cabang berhasil ditambahkan 🎉");
+    toast.success("Gudang berhasil ditambahkan 🎉");
   }
 });
 </script>
@@ -167,7 +162,7 @@ onMounted(() => {
         </div>
         <div class="flex flex-col gap-1">
           <h1 class="text-2xl font-semibold tracking-tight">Gudang</h1>
-          <p class="text-sm text-muted-foreground">Kelola lokasi penyimpanan stok dan penugasannya ke cabang.</p>
+          <p class="text-sm text-muted-foreground">Kelola lokasi penyimpanan stok fisik, pusat distribusi, dan gudang cabang.</p>
         </div>
       </div>
       <div class="flex items-center justify-between gap-3 sm:justify-end">
@@ -177,7 +172,7 @@ onMounted(() => {
           :to="{ name: 'operational.warehouses.create' }"
           as-child
         >
-          <Button><HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Gudang Baru</Button>
+          <Button><HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Tambah Gudang</Button>
         </RouterLink>
       </div>
     </header>
@@ -193,22 +188,20 @@ onMounted(() => {
     >
       <template #filters>
         <Select v-model="statusFilter">
-          <SelectTrigger class=""
-            ><SelectValue placeholder="Status"
-          /></SelectTrigger>
+          <SelectTrigger><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="1">Aktif</SelectItem>
             <SelectItem value="0">Nonaktif</SelectItem>
           </SelectContent>
         </Select>
         <Select v-model="branchFilter" :disabled="loadingFetchBranch">
-          <SelectTrigger class=""
-            ><SelectValue :placeholder="loadingFetchBranch ? 'Memuat cabang' : 'Cabang'"
-          /></SelectTrigger>
+          <SelectTrigger>
+            <SelectValue :placeholder="loadingFetchBranch ? 'Memuat cabang' : 'Filter Cabang'" />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem v-for="branch in branches" :key="branch.id" :value="branch.id">{{
-              branch.name + " " + `(${branch.code})`
-            }}</SelectItem>
+            <SelectItem v-for="branch in branches" :key="branch.id" :value="branch.id">
+              {{ branch.name + " (" + branch.code + ")" }}
+            </SelectItem>
           </SelectContent>
         </Select>
       </template>
@@ -217,16 +210,124 @@ onMounted(() => {
     <DataTable :table="table" :loading="loading" />
     <DataTablePagination :table="table" :total="total" />
 
+    <!-- Dialog Detail Gudang -->
+    <Dialog v-model:open="showDetailDialog">
+      <DialogContent class="sm:max-w-lg">
+        <DialogHeader>
+          <div class="flex items-center gap-2">
+            <DialogTitle>Detail Informasi Gudang</DialogTitle>
+            <Badge
+              variant="outline"
+              :class="selectedWarehouse?.is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'"
+            >
+              {{ selectedWarehouse?.is_active ? 'Aktif' : 'Nonaktif' }}
+            </Badge>
+          </div>
+          <DialogDescription>
+            Rincian kepemilikan cabang, status gudang utama, dan cakupan regional.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div v-if="selectedWarehouse" class="space-y-4 py-2 text-sm">
+          <!-- Header Card Info -->
+          <div class="rounded-lg border bg-muted/30 p-4 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-base text-foreground">{{ selectedWarehouse.name }}</span>
+              <span class="font-mono text-xs px-2.5 py-1 rounded bg-background border font-semibold">
+                {{ selectedWarehouse.code }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 pt-0.5">
+              <Badge
+                variant="outline"
+                class="font-medium"
+                :class="{
+                  'bg-emerald-50 text-emerald-700 border-emerald-200': selectedWarehouse.category === 'branch_primary',
+                  'bg-sky-50 text-sky-700 border-sky-200': selectedWarehouse.category === 'branch_secondary',
+                  'bg-purple-50 text-purple-700 border-purple-200': selectedWarehouse.category === 'central_multi_region',
+                  'bg-slate-100 text-slate-700 border-slate-200': !selectedWarehouse.category || selectedWarehouse.category === 'independent_regional'
+                }"
+              >
+                {{ selectedWarehouse.category_label || (selectedWarehouse.is_main ? 'Gudang Utama' : 'Gudang') }}
+              </Badge>
+              <span v-if="selectedWarehouse.is_main" class="text-xs text-muted-foreground">
+                (Sumber stok transaksi kasir POS)
+              </span>
+            </div>
+          </div>
+
+          <!-- Grid Info Kepemilikan -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-lg border p-3 space-y-1">
+              <span class="text-xs text-muted-foreground font-medium">Cabang Pemilik</span>
+              <p class="font-medium text-foreground">
+                {{ selectedWarehouse.branch_name ? `${selectedWarehouse.branch_name} (${selectedWarehouse.branch_code || ''})` : 'Gudang Mandiri / Pusat' }}
+              </p>
+            </div>
+
+            <div class="rounded-lg border p-3 space-y-1">
+              <span class="text-xs text-muted-foreground font-medium">Status Gudang Utama</span>
+              <p class="font-medium" :class="selectedWarehouse.is_main ? 'text-emerald-600 font-semibold' : 'text-muted-foreground'">
+                {{ selectedWarehouse.is_main ? 'Ya (Gudang Utama)' : 'Bukan (Gudang Tambahan/Mandiri)' }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Regional yang Dilayani -->
+          <div class="rounded-lg border p-3 space-y-2">
+            <span class="text-xs text-muted-foreground font-medium">Regional yang Dilayani</span>
+            <div v-if="selectedWarehouse.regions && selectedWarehouse.regions.length > 0" class="flex flex-wrap gap-1.5">
+              <Badge
+                v-for="reg in selectedWarehouse.regions"
+                :key="reg.id"
+                variant="secondary"
+                class="text-xs"
+              >
+                {{ reg.name }} ({{ reg.code }})
+              </Badge>
+            </div>
+            <p v-else class="text-xs text-muted-foreground italic">Belum ada regional terdaftar</p>
+          </div>
+
+          <!-- Kontak & Alamat -->
+          <div class="rounded-lg border p-3 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-muted-foreground font-medium">Nomor Telepon:</span>
+              <span class="text-foreground font-medium">{{ selectedWarehouse.phone || '-' }}</span>
+            </div>
+            <div class="space-y-1 text-xs">
+              <span class="text-muted-foreground font-medium">Alamat Fisik:</span>
+              <p class="text-foreground">{{ selectedWarehouse.address || '-' }}</p>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter class="flex sm:justify-between items-center gap-2">
+          <Button variant="outline" @click="showDetailDialog = false">
+            Tutup
+          </Button>
+          <RouterLink
+            v-if="selectedWarehouse && can('core.warehouse.update')"
+            :to="{ name: 'operational.warehouses.edit', params: { id: selectedWarehouse.id } }"
+            as-child
+          >
+            <Button>Ubah Gudang</Button>
+          </RouterLink>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Dialog Konfirmasi Hapus -->
     <AlertDialog v-model:open="showDeleteDialog">
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Serius mau dihapus?</AlertDialogTitle>
+          <AlertDialogTitle>Hapus Gudang?</AlertDialogTitle>
           <AlertDialogDescription>
-            Kalo Gudang
+            Gudang
             <span class="text-destructive font-semibold">{{
               selectedWarehouse?.name
             }}</span>
-            udah dihapus, gak bisa dikembaliin lagi ya!
+            akan dihapus dari sistem. Pastikan tidak ada stok atau transfer aktif yang terkait dengan gudang ini.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -243,12 +344,4 @@ onMounted(() => {
       </AlertDialogContent>
     </AlertDialog>
   </main>
-
-  <!-- <div class="flex h-svh items-center justify-center">
-    <FormWarehousePage
-      @saved="onSaved"
-      v-model:open="showFormDialog"
-      :selected-warehouse="selectedWarehouse"
-    />
-  </div> -->
 </template>

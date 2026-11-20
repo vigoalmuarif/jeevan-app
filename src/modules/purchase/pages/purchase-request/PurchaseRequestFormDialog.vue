@@ -26,7 +26,6 @@ import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { normalizeError } from "@/lib/errors";
 import { toast } from "vue-sonner";
 import type { ComboboxFetcher } from "@/core/composables/useComboBox";
-import { goodsReceiptService } from "../../services/goods-receipt.service";
 import { purchaseRequestService } from "../../services/purchase-request.service";
 import type {
   PurchaseRequest,
@@ -34,8 +33,8 @@ import type {
   PurchaseRequestListItem,
   PurchaseRequestOptions,
   PurchaseRequestPayload,
+  PurchaseRequestProductOption,
 } from "../../types/purchase-request.types";
-import type { GoodsReceiptProductOption } from "../../types/goods-receipt.types";
 
 const open = defineModel<boolean>("open", { default: false });
 const props = defineProps<{
@@ -86,7 +85,7 @@ const initialDraft = (): Draft => ({
 
 const form = reactive<Draft>(initialDraft());
 const selectedProductOptions = reactive<
-  Record<string, GoodsReceiptProductOption>
+  Record<string, PurchaseRequestProductOption>
 >({});
 const loading = ref(false);
 const loadingFetch = ref(false);
@@ -118,8 +117,36 @@ const supplierOptions = computed(() =>
   })),
 );
 
-const fetchProductUnits: ComboboxFetcher = (search, params, requestOptions) =>
-  goodsReceiptService.searchProductUnits(search, params, requestOptions);
+const isWarehouseBranchMismatch = computed(() => {
+  if (
+    !form.warehouse_id ||
+    !form.branch_id ||
+    !props.options.branch_warehouses ||
+    props.options.branch_warehouses.length === 0
+  ) {
+    return false;
+  }
+  const wId = Number(form.warehouse_id);
+  const bId = Number(form.branch_id);
+  return !props.options.branch_warehouses.some(
+    (bw) => Number(bw.warehouse_id) === wId && Number(bw.branch_id) === bId,
+  );
+});
+
+function getProductUnitsFetcher(item: DraftItem): ComboboxFetcher {
+  return (search, params, requestOptions) => {
+    return purchaseRequestService.searchProductOptions(
+      search,
+      {
+        ...params,
+        warehouse_id: form.warehouse_id || undefined,
+        branch_id: form.branch_id || undefined,
+        exclude_variant_ids: selectedProductIds(item),
+      },
+      requestOptions,
+    );
+  };
+}
 
 function findOption(selection: string | null) {
   return selection ? selectedProductOptions[selection] : undefined;
@@ -144,12 +171,14 @@ function selectedProductIds(item: DraftItem) {
 
 function setSelectedOption(
   item: DraftItem,
-  option: GoodsReceiptProductOption | null,
+  option: PurchaseRequestProductOption | null,
 ) {
   if (!option) {
     item.selection = "";
     item.product_variant_id = null;
     item.unit_id = null;
+    item.on_hand_base_quantity = 0;
+    item.suggested_supplier_id = null;
     item.estimated_unit_price = 0;
     return;
   }
@@ -162,6 +191,10 @@ function setSelectedOption(
   item.selection = String(option.product_variant_id);
   selectedProductOptions[item.selection] = option;
   item.product_variant_id = option.product_variant_id;
+  item.on_hand_base_quantity = option.on_hand_stock ?? 0;
+  if (option.suggested_supplier_id && !item.suggested_supplier_id) {
+    item.suggested_supplier_id = option.suggested_supplier_id;
+  }
   const baseUnit = option.units.find((unit) => unit.is_base) ?? option.units[0];
   item.unit_id = baseUnit?.unit_id ?? null;
   item.estimated_unit_price = Number(baseUnit?.unit_cost) || 0;
@@ -224,7 +257,7 @@ async function fetchRequest() {
     const pr = await purchaseRequestService.show(props.selectedRequest.id);
     const items = pr.items.map((item) => {
       const selection = String(item.product_variant_id);
-      const option: GoodsReceiptProductOption = {
+      const option: PurchaseRequestProductOption = {
         selection,
         label: `${item.product_name ?? "Produk tidak tersedia"}${item.variant_name ? ` / ${item.variant_name}` : ""} · SKU ${item.sku ?? "-"}`,
         product_id: 0,
@@ -232,17 +265,19 @@ async function fetchRequest() {
         product_variant_id: item.product_variant_id,
         variant_name: item.variant_name,
         sku: item.sku ?? "",
+        can_be_sold: true,
+        on_hand_stock: Number(item.on_hand_base_quantity) || 0,
+        suggested_supplier_id: item.suggested_supplier_id,
         units: [
           {
             unit_id: item.unit_id,
             unit_name: item.unit_name ?? "Satuan tidak tersedia",
             unit_code: item.unit_code ?? "",
-            conversion_rate: item.conversion_rate,
-            is_base: false,
+            conversion_rate: Number(item.conversion_rate) || 1,
+            is_base: true,
             unit_cost: Number(item.estimated_unit_price) || 0,
           },
         ],
-        tax_rate: 0,
       };
       selectedProductOptions[selection] = option;
       return {
@@ -286,6 +321,13 @@ watch(open, (isOpen) => {
 });
 
 async function submit() {
+  if (isWarehouseBranchMismatch.value) {
+    generalError.value =
+      "Gudang dan cabang yang dipilih tidak saling terhubung di pengaturan sistem.";
+    toast.error("Gudang dan cabang yang dipilih tidak terhubung.");
+    return;
+  }
+
   loading.value = true;
   errors.value = {};
   generalError.value = "";
@@ -391,6 +433,15 @@ async function submit() {
           </header>
           <div class="p-4">
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div v-if="isWarehouseBranchMismatch" class="col-span-full">
+                <Alert variant="destructive">
+                  <AlertTitle>Kombinasi Gudang dan Cabang Tidak Sesuai</AlertTitle>
+                  <AlertDescription>
+                    Gudang yang dipilih tidak terhubung dengan cabang peminta di pengaturan cabang &amp; gudang. Daftar produk tidak akan menampilkan barang karena relasi gudang-cabang tidak valid.
+                  </AlertDescription>
+                </Alert>
+              </div>
+
               <Field :data-invalid="!!errors.warehouse_id">
                 <FieldLabel required>Gudang Kebutuhan</FieldLabel>
                 <ComboboxSelect
@@ -499,16 +550,16 @@ async function submit() {
                   </td>
                   <td class="w-[30%] min-w-0 p-2 align-top">
                     <ServerComboBox
-                      :key="`combobox-${index}`"
+                      :key="`combobox-${index}-${form.branch_id || 'all'}-${form.warehouse_id || 'all'}-${selectedProductIds(item).join(',')}`"
                       v-model="item.selection"
-                      :fetcher="fetchProductUnits"
+                      :fetcher="getProductUnitsFetcher(item)"
                       value-key="selection"
                       label-key="label"
                       :exclude-values="selectedProductIds(item)"
                       :initial-option="findOption(item.selection)"
                       class="w-full min-w-0"
                       placeholder="Cari produk / SKU..."
-                      search-placeholder="Cari produk, varian, atau SKU..."
+                      search-placeholder="Cari nama produk, varian, atau SKU..."
                       :aria-invalid="
                         !!errors[`items.${index}.product_variant_id`]
                       "
@@ -516,10 +567,22 @@ async function submit() {
                         (opt) =>
                           setSelectedOption(
                             item,
-                            opt as GoodsReceiptProductOption,
+                            opt as PurchaseRequestProductOption,
                           )
                       "
                     />
+                    <div
+                      v-if="item.selection && findOption(item.selection)"
+                      class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground"
+                    >
+                      <span
+                        class="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium"
+                        :class="findOption(item.selection)?.can_be_sold ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground border'"
+                      >
+                        {{ findOption(item.selection)?.can_be_sold ? "Dijual" : "Non-Jual / Bahan" }}
+                      </span>
+                      <span>Stok gudang: <strong class="text-foreground">{{ numberFormat.format(Number(item.on_hand_base_quantity) || 0) }}</strong></span>
+                    </div>
                     <p
                       v-if="itemError(index)"
                       class="mt-1 text-xs text-destructive"

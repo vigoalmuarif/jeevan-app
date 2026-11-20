@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Add01Icon, RotateCcw, Alert02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -25,6 +26,7 @@ import type { PurchaseReturn, PurchaseReturnListItem } from '../../types/purchas
 import PurchaseReturnDetailDialog from './PurchaseReturnDetailDialog.vue'
 import PurchaseReturnFormDialog from './PurchaseReturnFormDialog.vue'
 
+const route = useRoute()
 const { can } = useCan()
 
 const statusFilter = ref<string>()
@@ -33,6 +35,7 @@ const settlementFilter = ref<string>()
 const selectedReturnItem = ref<PurchaseReturnListItem>()
 const selectedDetail = ref<PurchaseReturn>()
 const editDetail = ref<PurchaseReturn>()
+const initialReceiptId = ref<number>()
 
 const showForm = ref(false)
 const showDetail = ref(false)
@@ -104,8 +107,17 @@ async function openEdit(row: PurchaseReturnListItem) {
 
 function handleCreateNew() {
   editDetail.value = undefined
+  initialReceiptId.value = undefined
   showForm.value = true
 }
+
+onMounted(() => {
+  if (route.query.create_receipt_id) {
+    initialReceiptId.value = Number(route.query.create_receipt_id)
+    editDetail.value = undefined
+    showForm.value = true
+  }
+})
 
 async function handleConfirm() {
   if (!selectedReturnItem.value) return
@@ -207,6 +219,7 @@ async function handleConfirm() {
     <PurchaseReturnFormDialog
       v-model:open="showForm"
       :edit-return="editDetail"
+      :initial-goods-receipt-id="initialReceiptId"
       @saved="() => { refetch(); toast.success('Retur berhasil disimpan.') }"
     />
 

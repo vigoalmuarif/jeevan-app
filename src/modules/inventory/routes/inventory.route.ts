@@ -52,4 +52,17 @@ export const inventoryRoutes: RouteRecordRaw[] = [
       component: () => import('@/modules/inventory/pages/stock-transfer/StockTransferPage.vue'),
     }],
   },
+  {
+    path: '/inventory/stock-requests',
+    name: 'inventory.stock-requests',
+    meta: { requiresAuth: true, breadcrumb: 'Permintaan Stok' },
+    children: [
+      {
+        path: '',
+        name: 'inventory.stock-requests.index',
+        meta: { requiresAuth: true, permission: 'inventory.request.view' },
+        component: () => import('@/modules/inventory/pages/stock-request/StockRequestPage.vue'),
+      },
+    ],
+  },
 ]

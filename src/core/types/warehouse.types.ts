@@ -1,5 +1,3 @@
-
-
 export interface WarehouseInfo {
   id: number
   merchant_id: number
@@ -8,7 +6,13 @@ export interface WarehouseInfo {
   type: string
   phone: string
   address: string
+  category?: 'branch_primary' | 'branch_secondary' | 'central_multi_region' | 'independent_regional' | string
+  category_label?: string
+  branch_id?: number | null
+  branch_name?: string | null
+  branch_code?: string | null
   is_main: boolean
+  is_primary?: boolean
   is_active: boolean
   branches?: {
     id: number
@@ -35,6 +39,8 @@ export interface WarehousePayload {
   phone: string
   address: string
   is_active: boolean
+  branch_id?: number | null
+  is_primary?: boolean
   region_ids: number[]
 }
 

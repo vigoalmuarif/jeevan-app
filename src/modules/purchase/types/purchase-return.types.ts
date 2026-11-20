@@ -60,6 +60,10 @@ export interface PurchaseReturn {
   }
   warehouse_id: number
   warehouse_name?: string
+  warehouse?: {
+    id: number
+    name: string
+  }
   branch_id?: number
   branch_name?: string
   goods_receipt_id: number
@@ -71,6 +75,7 @@ export interface PurchaseReturn {
   }
   purchase_invoice_id?: number
   purchase_invoice_number?: string
+  purchase_payment_id?: number
   subtotal: number | string
   tax_amount: number | string
   grand_total: number | string

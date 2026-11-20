@@ -28,6 +28,13 @@ export const inventoryMenu: MenuNode = {
       permission: 'inventory.adjustment.view',
     },
     {
+      key: 'inventory.stock-requests',
+      label: 'Permintaan Stok',
+      icon: 'GitPullRequest',
+      routeName: 'inventory.stock-requests.index',
+      permission: 'inventory.request.view',
+    },
+    {
       key: 'inventory.stock-transfers',
       label: 'Transfer Stok',
       icon: 'ArrowRightLeft',

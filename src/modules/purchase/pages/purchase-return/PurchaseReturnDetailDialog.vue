@@ -8,7 +8,6 @@ import {
   CreditCardIcon,
   DeliveryTruck01Icon,
   File01Icon,
-  HelpCircleIcon,
   RotateCcw,
   WarehouseIcon,
 } from '@hugeicons/core-free-icons'

@@ -19,6 +19,10 @@ export interface PurchaseOrderItem {
   conversion_rate: number | string
   base_quantity: number | string
   received_base_quantity: number | string
+  returned_unit_quantity?: number | string
+  returned_base_quantity?: number | string
+  net_received_base_quantity?: number | string
+  net_received_unit_quantity?: number | string
   remaining_base_quantity: number | string
   remaining_unit_quantity: number | string
   unit_price: number | string
@@ -59,6 +63,8 @@ export interface PurchaseOrder {
   cancel_reason?: string | null
   created_at?: string
   updated_at?: string
+  has_returns?: boolean
+  total_returned_items?: number | string
   items: PurchaseOrderItem[]
   purchase_requests?: Array<{
     id: number
@@ -70,6 +76,8 @@ export interface PurchaseOrder {
     document_number: string
     status: string
     receipt_date: string
+    has_returns?: boolean
+    return_count?: number
   }>
 }
 
@@ -98,22 +106,20 @@ export interface PurchaseOrderOptions {
   branches: Array<{ id: number; name: string; code: string }>
   settings: {
     default_tax_rate: string
-    tax_in_cost: boolean
-    prices_include_tax: boolean
-    require_po: boolean
-    separate_approver: boolean
+    require_po?: boolean
   }
 }
 
 export interface PurchaseOrderItemPayload {
   product_variant_id: number
   unit_id: number
-  unit_quantity: number | string
-  unit_price: number | string
-  discount_type?: 'percent' | 'amount' | ''
-  discount_value?: number | string
-  tax_rate?: number | string
-  notes?: string
+  unit_quantity: number
+  unit_price: number
+  discount_type?: 'percent' | 'amount' | null
+  discount_value?: number
+  tax_rate?: number
+  notes?: string | null
+  request_item_ids?: number[]
 }
 
 export interface PurchaseOrderPayload {
@@ -122,9 +128,9 @@ export interface PurchaseOrderPayload {
   branch_id?: number | null
   order_date: string
   expected_date?: string | null
-  is_tax_inclusive?: boolean
-  discount_type?: 'percent' | 'amount' | ''
-  discount_value?: number | string
-  notes?: string
+  is_tax_inclusive: boolean
+  discount_type?: 'percent' | 'amount' | null
+  discount_value?: number
+  notes?: string | null
   items: PurchaseOrderItemPayload[]
 }

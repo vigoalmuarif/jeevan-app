@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Add01Icon, PackageCheck, Alert02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -27,6 +27,7 @@ import GoodsReceiptDetailDialog from './GoodsReceiptDetailDialog.vue'
 import GoodsReceiptFormDialog from './GoodsReceiptFormDialog.vue'
 
 const route = useRoute()
+const router = useRouter()
 const { can } = useCan()
 const options = ref<GoodsReceiptOptions>({ suppliers: [], warehouses: [] })
 const optionsLoading = ref(false)
@@ -101,6 +102,14 @@ async function openDetail(row: GoodsReceiptListItem) {
   } catch (error) {
     toast.error(normalizeError(error).message)
   }
+}
+
+function handleCreateReturn(receipt: GoodsReceipt) {
+  showDetail.value = false
+  router.push({
+    name: 'purchase.returns.index',
+    query: { create_receipt_id: String(receipt.id) },
+  })
 }
 
 async function handleConfirm() {
@@ -200,6 +209,7 @@ onMounted(async () => {
       :receipt="selectedDetail"
       @post="openConfirm('post', $event)"
       @void="openConfirm('void', $event)"
+      @create-return="handleCreateReturn"
     />
 
     <AlertDialog v-model:open="showConfirm">

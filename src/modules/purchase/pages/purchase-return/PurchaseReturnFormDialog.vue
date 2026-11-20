@@ -44,7 +44,10 @@ import type {
 } from '../../types/purchase-return.types'
 
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ editReturn?: PurchaseReturn }>()
+const props = defineProps<{
+  editReturn?: PurchaseReturn
+  initialGoodsReceiptId?: number
+}>()
 const emit = defineEmits<{ saved: [data: PurchaseReturn] }>()
 
 const isLoading = ref(false)
@@ -264,6 +267,26 @@ watch(open, async (newVal) => {
         supplier: props.editReturn.supplier,
         warehouse: props.editReturn.warehouse,
       } as ReturnableReceipt
+    } else if (props.initialGoodsReceiptId) {
+      form.value = {
+        goods_receipt_id: props.initialGoodsReceiptId,
+        return_date: new Date().toISOString().split('T')[0] ?? '',
+        settlement_method: 'invoice_deduction',
+        reason_code: 'damaged',
+        notes: '',
+        items: [],
+      }
+      try {
+        isLoading.value = true
+        const receipts = await purchaseReturnService.getReturnableReceipts()
+        const found = receipts.find(r => r.id === props.initialGoodsReceiptId)
+        if (found) {
+          selectedReceipt.value = found
+        }
+        await loadReceiptItems(props.initialGoodsReceiptId)
+      } finally {
+        isLoading.value = false
+      }
     } else {
       form.value = {
         goods_receipt_id: null,

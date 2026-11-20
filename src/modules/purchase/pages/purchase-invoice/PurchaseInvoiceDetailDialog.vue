@@ -8,6 +8,7 @@ import {
   CreditCardIcon,
   File01Icon,
   PackageCheck,
+  RotateCcw,
   ShoppingBag01Icon,
   Wallet01Icon,
 } from '@hugeicons/core-free-icons'
@@ -33,6 +34,26 @@ const quantityFormat = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4
 const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' })
 const statusLabels: Record<string, string> = { draft: 'Draft', posted: 'Diposting', voided: 'Dibatalkan' }
 const paymentLabels: Record<string, string> = { unpaid: 'Belum dibayar', partial: 'Dibayar sebagian', paid: 'Lunas' }
+const reasonLabels: Record<string, string> = {
+  damaged: 'Barang Rusak',
+  defective: 'Barang Cacat',
+  expired: 'Kadaluarsa',
+  wrong_item: 'Salah Barang',
+  other: 'Lainnya',
+}
+const settlementLabels: Record<string, string> = {
+  invoice_deduction: 'Potong Faktur',
+  cash_refund: 'Pengembalian Kas',
+  credit_balance: 'Saldo Kredit',
+}
+const paymentMethodLabels: Record<string, string> = {
+  cash: 'Tunai',
+  transfer: 'Transfer Bank',
+  giro: 'Giro',
+  debit_note: 'Potong Retur (Debit Note)',
+  other: 'Lainnya',
+}
+
 const statusIcon = computed(() => {
   switch (props.invoice?.status) {
     case 'posted': return CheckmarkCircleIcon
@@ -40,6 +61,7 @@ const statusIcon = computed(() => {
     default: return Alert02Icon
   }
 })
+
 const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
   if (!props.invoice) return undefined
   const {
@@ -51,6 +73,36 @@ const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
     invoice_date, due_date, status, payment_status, grand_total, paid_amount, balance_amount,
     is_overdue, created_at,
   }
+})
+
+// Total potongan hutang yang berasal dari Debit Note retur pembelian
+const returnDeductionTotal = computed(() => {
+  if (!props.invoice?.payments) return 0
+  return props.invoice.payments
+    .filter(p => p.payment_method === 'debit_note' && p.status === 'posted')
+    .reduce((sum, p) => sum + Number(p.amount), 0)
+})
+
+// Total pembayaran langsung (tunai/transfer/giro)
+const directPaymentTotal = computed(() => {
+  if (!props.invoice?.payments) return 0
+  return props.invoice.payments
+    .filter(p => p.payment_method !== 'debit_note' && p.status === 'posted')
+    .reduce((sum, p) => sum + Number(p.amount), 0)
+})
+
+// Total kuantitas barang yang diretur dari seluruh dokumen retur
+const totalReturnedQuantity = computed(() => {
+  if (!props.invoice?.returns) return 0
+  let total = 0
+  for (const ret of props.invoice.returns) {
+    if (ret.items) {
+      for (const item of ret.items) {
+        total += Number(item.unit_quantity)
+      }
+    }
+  }
+  return total
 })
 </script>
 
@@ -64,7 +116,7 @@ const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
           </div>
           <div class="min-w-0 space-y-1">
             <DialogTitle class="truncate">Faktur {{ invoice?.document_number }}</DialogTitle>
-            <DialogDescription>Rincian hutang supplier, penerimaan yang ditagihkan, dan riwayat pembayaran.</DialogDescription>
+            <DialogDescription>Rincian hutang supplier, penerimaan yang ditagihkan, potongan retur, dan riwayat pembayaran.</DialogDescription>
           </div>
         </div>
       </DialogHeader>
@@ -157,8 +209,8 @@ const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
         </div>
         </section>
 
-        <Tabs default-value="summary" class="w-full min-w-0">
-          <TabsList variant="line" class="grid h-auto w-full grid-cols-2 rounded-none border-b sm:flex sm:w-fit">
+        <Tabs default-value="summary" class="w-full min-w-0 mb-5 md:mb-0">
+          <TabsList variant="line" class="grid h-auto w-full grid-cols-2 rounded-none border-b sm:flex sm:w-fit space-x-4">
             <TabsTrigger value="summary" class="min-w-0">
               <HugeiconsIcon :icon="File01Icon" data-icon="inline-start" aria-hidden="true" />
               Ringkasan
@@ -171,36 +223,66 @@ const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
               <HugeiconsIcon :icon="PackageCheck" data-icon="inline-start" aria-hidden="true" />
               Penerimaan
             </TabsTrigger>
+            <TabsTrigger value="returns" class="min-w-0">
+              <HugeiconsIcon :icon="RotateCcw" data-icon="inline-start" aria-hidden="true" />
+              Item Retur
+              <Badge v-if="invoice.returns && invoice.returns.length > 0" variant="secondary" class="ml-1 px-1.5 py-0 text-[10px]">
+                {{ invoice.returns.length }}
+              </Badge>
+            </TabsTrigger>
             <TabsTrigger value="payments" class="min-w-0">
               <HugeiconsIcon :icon="CreditCardIcon" data-icon="inline-start" aria-hidden="true" />
               Pembayaran
+              <Badge v-if="invoice.payments && invoice.payments.length > 0" variant="secondary" class="ml-1 px-1.5 py-0 text-[10px]">
+                {{ invoice.payments.length }}
+              </Badge>
             </TabsTrigger>
           </TabsList>
 
+          <!-- TAB 1: RINGKASAN TAGIHAN -->
           <TabsContent value="summary" class="mt-4 min-w-0 space-y-4">
             <div>
-              <h3 class="text-sm font-semibold">Ringkasan Tagihan</h3>
+              <h3 class="text-sm font-semibold">Ringkasan Tagihan & Posisi Pembayaran</h3>
               <p class="text-xs text-muted-foreground">
-                Ikhtisar nilai faktur dan posisi pembayaran saat ini.
+                Ikhtisar nilai tagihan faktur, alokasi potongan retur pembelian, dan sisa hutang berjalan.
               </p>
             </div>
 
-            <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+            <!-- Kartu Metrik Ringkasan -->
+            <div
+              class="grid min-w-0 grid-cols-1 gap-3"
+              :class="returnDeductionTotal > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'"
+            >
               <div class="rounded-lg border bg-muted/20 p-4">
-                <p class="text-xs text-muted-foreground">Total Faktur</p>
+                <p class="text-xs text-muted-foreground">Total Tagihan Awal</p>
                 <p class="mt-1 text-lg font-semibold text-foreground">
                   {{ currencyFormat.format(Number(invoice.grand_total)) }}
                 </p>
               </div>
-              <div class="rounded-lg border bg-muted/20 p-4">
-                <p class="text-xs text-muted-foreground">Sudah Dibayar</p>
-                <p class="mt-1 text-lg font-semibold text-primary">
-                  {{ currencyFormat.format(Number(invoice.paid_amount)) }}
+
+              <!-- Kartu Potongan Retur jika ada -->
+              <div v-if="returnDeductionTotal > 0" class="rounded-lg border border-amber-500/20 bg-amber-500/5 p-4">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-xs font-medium text-amber-700 dark:text-amber-400">Potongan Retur</p>
+                  <Badge variant="outline" class="border-amber-500/30 text-[10px] text-amber-700 dark:text-amber-400">Debit Note</Badge>
+                </div>
+                <p class="mt-1 text-lg font-semibold text-amber-700 dark:text-amber-400">
+                  -{{ currencyFormat.format(returnDeductionTotal) }}
                 </p>
               </div>
+
+              <div class="rounded-lg border bg-muted/20 p-4">
+                <p class="text-xs text-muted-foreground">
+                  {{ returnDeductionTotal > 0 ? 'Pembayaran Kas/Bank' : 'Sudah Dibayar' }}
+                </p>
+                <p class="mt-1 text-lg font-semibold text-primary">
+                  {{ currencyFormat.format(returnDeductionTotal > 0 ? directPaymentTotal : Number(invoice.paid_amount)) }}
+                </p>
+              </div>
+
               <div class="rounded-lg border bg-primary/5 p-4">
                 <div class="flex items-center justify-between gap-2">
-                  <p class="text-xs text-muted-foreground">Sisa Hutang</p>
+                  <p class="text-xs text-muted-foreground">Sisa Hutang Berjalan</p>
                   <Badge v-if="invoice.is_overdue" variant="destructive">Terlambat</Badge>
                 </div>
                 <p class="mt-1 text-lg font-semibold text-primary">
@@ -209,99 +291,264 @@ const invoiceRow = computed<PurchaseInvoiceListItem | undefined>(() => {
               </div>
             </div>
 
+            <!-- Tabel Rincian Nilai Faktur -->
             <section class="overflow-hidden rounded-xl border">
               <header class="bg-primary/5 px-4 py-3">
                 <h4 class="text-sm font-semibold">Rincian Nilai Faktur</h4>
               </header>
               <div class="grid gap-2 p-4 text-sm">
-                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Subtotal</span><span>{{ currencyFormat.format(Number(invoice.items_subtotal)) }}</span></div>
+                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Subtotal Item</span><span>{{ currencyFormat.format(Number(invoice.items_subtotal)) }}</span></div>
                 <div class="flex justify-between gap-4"><span class="text-muted-foreground">Diskon</span><span>-{{ currencyFormat.format(Number(invoice.discount_amount)) }}</span></div>
                 <div class="flex justify-between gap-4"><span class="text-muted-foreground">Pajak</span><span>{{ currencyFormat.format(Number(invoice.tax_amount)) }}</span></div>
                 <div class="flex justify-between gap-4"><span class="text-muted-foreground">Pembulatan</span><span>{{ currencyFormat.format(Number(invoice.rounding_amount)) }}</span></div>
-                <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>Total Faktur</span><span>{{ currencyFormat.format(Number(invoice.grand_total)) }}</span></div>
+                <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>Total Tagihan Awal</span><span>{{ currencyFormat.format(Number(invoice.grand_total)) }}</span></div>
+
+                <template v-if="returnDeductionTotal > 0">
+                  <div class="flex items-center justify-between gap-4 text-amber-700 dark:text-amber-400">
+                    <span class="flex items-center gap-1.5">
+                      <HugeiconsIcon :icon="RotateCcw" class="size-4 shrink-0" aria-hidden="true" />
+                      Potongan Retur Pembelian (Debit Note)
+                    </span>
+                    <span class="font-medium">-{{ currencyFormat.format(returnDeductionTotal) }}</span>
+                  </div>
+                </template>
+
+                <template v-if="directPaymentTotal > 0">
+                  <div class="flex justify-between gap-4 text-muted-foreground">
+                    <span>Pembayaran Kas / Transfer Bank</span>
+                    <span>-{{ currencyFormat.format(directPaymentTotal) }}</span>
+                  </div>
+                </template>
+
+                <div class="flex justify-between gap-4 border-t pt-2 text-base font-bold text-primary">
+                  <span>Sisa Hutang Berjalan</span>
+                  <span>{{ currencyFormat.format(Number(invoice.balance_amount)) }}</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Callout Informasi Retur (jika ada) -->
+            <div
+              v-if="invoice.returns && invoice.returns.length > 0"
+              class="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/5 p-4 text-sm"
+            >
+              <div class="flex items-center gap-3">
+                <HugeiconsIcon :icon="RotateCcw" class="size-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <div>
+                  <p class="font-medium text-amber-800 dark:text-amber-300">
+                    Terdapat {{ invoice.returns.length }} dokumen retur terkait faktur ini.
+                  </p>
+                  <p class="text-xs text-amber-700/80 dark:text-amber-400/80">
+                    Buka tab <strong>Item Retur</strong> untuk melihat rincian barang yang dikembalikan dan status potong tagihan.
+                  </p>
+                </div>
+              </div>
+              <Badge variant="outline" class="border-amber-500/30 text-xs text-amber-700 dark:text-amber-400">
+                {{ quantityFormat.format(totalReturnedQuantity) }} item diretur
+              </Badge>
+            </div>
+          </TabsContent>
+
+          <!-- TAB 2: ITEM FAKTUR -->
+          <TabsContent value="items" class="mt-4 min-w-0">
+            <section class="min-w-0 space-y-3">
+              <h3 class="font-semibold">Rincian item faktur</h3>
+              <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
+                <table class="w-full min-w-[1050px] text-sm">
+                  <thead class="bg-muted/50 text-left text-muted-foreground">
+                    <tr><th class="p-3">Produk</th><th class="p-3">Penerimaan</th><th class="p-3">Satuan</th><th class="p-3 text-right">Jumlah</th><th class="p-3 text-right">Harga</th><th class="p-3 text-right">Diskon</th><th class="p-3 text-right">Pajak</th><th class="p-3 text-right">Total baris</th></tr>
+                  </thead>
+                  <tbody class="divide-y">
+                    <tr v-for="item in invoice.items" :key="item.id">
+                      <td class="p-3"><div class="font-medium">{{ item.product_name }}</div><div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div></td>
+                      <td class="p-3">{{ item.goods_receipt_number }}</td>
+                      <td class="p-3">{{ item.unit_name }}</td>
+                      <td class="p-3 text-right">{{ quantityFormat.format(Number(item.unit_quantity)) }}</td>
+                      <td class="p-3 text-right">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
+                      <td class="p-3 text-right">{{ currencyFormat.format(Number(item.discount_amount) + Number(item.allocated_discount_amount)) }}</td>
+                      <td class="p-3 text-right">{{ Number(item.tax_rate) }}% · {{ currencyFormat.format(Number(item.tax_amount)) }}</td>
+                      <td class="p-3 text-right font-medium">{{ currencyFormat.format(Number(item.line_total)) }}</td>
+                    </tr>
+                    <tr v-if="invoice.items.length === 0">
+                      <td colspan="8" class="p-6 text-center text-muted-foreground">Tidak ada rincian item.</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </section>
           </TabsContent>
 
+          <!-- TAB 3: PENERIMAAN YANG DITAGIHKAN -->
           <TabsContent value="receipts" class="mt-4 min-w-0">
-        <section class="min-w-0 space-y-3">
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="font-semibold">Penerimaan yang ditagihkan</h3>
-            <Badge variant="secondary">{{ invoice.receipts.length }} penerimaan</Badge>
-          </div>
-          <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
-            <table class="w-full min-w-[550px] text-sm">
-              <thead class="bg-muted/50 text-left text-muted-foreground">
-                <tr><th class="p-3">No. penerimaan</th><th class="p-3">Tanggal</th><th class="p-3">Jumlah item</th><th class="p-3 text-right">Subtotal baris</th></tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-for="receipt in invoice.receipts" :key="receipt.id">
-                  <td class="p-3 font-medium">{{ receipt.document_number }}</td>
-                  <td class="p-3">{{ dateFormat.format(new Date(receipt.receipt_date)) }}</td>
-                  <td class="p-3">{{ invoice.items.filter(item => item.goods_receipt_id === receipt.id).length }}</td>
-                  <td class="p-3 text-right">{{ currencyFormat.format(invoice.items.filter(item => item.goods_receipt_id === receipt.id).reduce((sum, item) => sum + Number(item.line_total), 0)) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+            <section class="min-w-0 space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <h3 class="font-semibold">Penerimaan yang ditagihkan</h3>
+                <Badge variant="secondary">{{ invoice.receipts.length }} penerimaan</Badge>
+              </div>
+              <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
+                <table class="w-full min-w-[550px] text-sm">
+                  <thead class="bg-muted/50 text-left text-muted-foreground">
+                    <tr><th class="p-3">No. penerimaan</th><th class="p-3">Tanggal</th><th class="p-3">Jumlah item</th><th class="p-3 text-right">Subtotal baris</th></tr>
+                  </thead>
+                  <tbody class="divide-y">
+                    <tr v-for="receipt in invoice.receipts" :key="receipt.id">
+                      <td class="p-3 font-medium">{{ receipt.document_number }}</td>
+                      <td class="p-3">{{ dateFormat.format(new Date(receipt.receipt_date)) }}</td>
+                      <td class="p-3">{{ invoice.items.filter(item => item.goods_receipt_id === receipt.id).length }}</td>
+                      <td class="p-3 text-right">{{ currencyFormat.format(invoice.items.filter(item => item.goods_receipt_id === receipt.id).reduce((sum, item) => sum + Number(item.line_total), 0)) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </TabsContent>
 
-          <TabsContent value="items" class="mt-4 min-w-0">
-        <section class="min-w-0 space-y-3">
-          <h3 class="font-semibold">Rincian item faktur</h3>
-          <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
-            <table class="w-full min-w-[1050px] text-sm">
-              <thead class="bg-muted/50 text-left text-muted-foreground">
-                <tr><th class="p-3">Produk</th><th class="p-3">Penerimaan</th><th class="p-3">Satuan</th><th class="p-3 text-right">Jumlah</th><th class="p-3 text-right">Harga</th><th class="p-3 text-right">Diskon</th><th class="p-3 text-right">Pajak</th><th class="p-3 text-right">Total baris</th></tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-for="item in invoice.items" :key="item.id">
-                  <td class="p-3"><div class="font-medium">{{ item.product_name }}</div><div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div></td>
-                  <td class="p-3">{{ item.goods_receipt_number }}</td>
-                  <td class="p-3">{{ item.unit_name }}</td>
-                  <td class="p-3 text-right">{{ quantityFormat.format(Number(item.unit_quantity)) }}</td>
-                  <td class="p-3 text-right">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
-                  <td class="p-3 text-right">{{ currencyFormat.format(Number(item.discount_amount) + Number(item.allocated_discount_amount)) }}</td>
-                  <td class="p-3 text-right">{{ Number(item.tax_rate) }}% · {{ currencyFormat.format(Number(item.tax_amount)) }}</td>
-                  <td class="p-3 text-right font-medium">{{ currencyFormat.format(Number(item.line_total)) }}</td>
-                </tr>
-                <tr v-if="invoice.items.length === 0">
-                  <td colspan="8" class="p-6 text-center text-muted-foreground">Tidak ada rincian item.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+          <!-- TAB 4: ITEM RETUR (TABS BARU) -->
+          <TabsContent value="returns" class="mt-4 min-w-0 space-y-4">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-semibold">Rincian Dokumen & Item Retur Pembelian</h3>
+                <p class="text-xs text-muted-foreground">
+                  Daftar produk penerimaan yang dikembalikan ke supplier beserta dampak potongan tagihannya.
+                </p>
+              </div>
+              <Badge v-if="invoice.returns && invoice.returns.length > 0" variant="secondary">
+                {{ invoice.returns.length }} Dokumen Retur
+              </Badge>
+            </div>
+
+            <!-- Empty State -->
+            <div
+              v-if="!invoice.returns || invoice.returns.length === 0"
+              class="rounded-lg border border-dashed p-8 text-center"
+            >
+              <HugeiconsIcon :icon="RotateCcw" class="mx-auto size-8 text-muted-foreground/60" aria-hidden="true" />
+              <p class="mt-2 text-sm font-medium text-foreground">Tidak Ada Retur Pembelian</p>
+              <p class="mt-1 text-xs text-muted-foreground">
+                Belum ada produk yang diretur dari penerimaan barang terkait faktur ini.
+              </p>
+            </div>
+
+            <!-- Daftar Dokumen & Item Retur -->
+            <div v-else class="space-y-4">
+              <div
+                v-for="ret in invoice.returns"
+                :key="ret.id"
+                class="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
+              >
+                <!-- Header Dokumen Retur -->
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <HugeiconsIcon :icon="RotateCcw" class="size-4 text-primary" aria-hidden="true" />
+                    <span class="font-semibold text-foreground">{{ ret.document_number }}</span>
+                    <span class="text-xs text-muted-foreground">· {{ dateFormat.format(new Date(ret.return_date)) }}</span>
+                    <Badge
+                      :variant="ret.status === 'posted' ? 'default' : ret.status === 'voided' ? 'destructive' : 'secondary'"
+                      class="text-[11px]"
+                    >
+                      {{ statusLabels[ret.status] ?? ret.status }}
+                    </Badge>
+                    <Badge variant="outline" class="text-[11px] font-normal">
+                      {{ settlementLabels[ret.settlement_method] ?? ret.settlement_method }}
+                    </Badge>
+                  </div>
+
+                  <!-- Ringkasan Finansial Retur -->
+                  <div class="flex items-center gap-4 text-xs">
+                    <div>
+                      <span class="text-muted-foreground">Rujukan GR: </span>
+                      <span class="font-medium">{{ ret.goods_receipt_number || '—' }}</span>
+                    </div>
+                    <div>
+                      <span class="text-muted-foreground">Total Retur: </span>
+                      <span class="font-semibold text-foreground">{{ currencyFormat.format(Number(ret.grand_total)) }}</span>
+                    </div>
+                    <div v-if="ret.status === 'posted' && ret.settlement_method === 'invoice_deduction'">
+                      <span class="text-muted-foreground">Potongan Faktur: </span>
+                      <span class="font-semibold text-emerald-600 dark:text-emerald-400">
+                        -{{ currencyFormat.format(Number(ret.deducted_amount ?? ret.grand_total)) }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tabel Item Barang yang Diretur -->
+                <div class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain">
+                  <table class="w-full min-w-[700px] text-sm">
+                    <thead class="bg-muted/40 text-left text-xs text-muted-foreground">
+                      <tr>
+                        <th class="p-3">Produk / Varian</th>
+                        <th class="p-3">Satuan</th>
+                        <th class="p-3 text-right">Qty Diretur</th>
+                        <th class="p-3 text-right">Harga Satuan</th>
+                        <th class="p-3 text-right">Total Nilai</th>
+                        <th class="p-3">Alasan Kerusakan / Retur</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                      <tr v-for="item in (ret.items || [])" :key="item.id" class="hover:bg-muted/10">
+                        <td class="p-3">
+                          <div class="font-medium text-foreground">{{ item.product_name }}</div>
+                          <div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div>
+                        </td>
+                        <td class="p-3">{{ item.unit_name }}</td>
+                        <td class="p-3 text-right font-medium text-amber-700 dark:text-amber-400">
+                          {{ quantityFormat.format(Number(item.unit_quantity)) }}
+                        </td>
+                        <td class="p-3 text-right">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
+                        <td class="p-3 text-right font-medium">{{ currencyFormat.format(Number(item.line_total)) }}</td>
+                        <td class="p-3 text-xs text-muted-foreground">
+                          {{ item.reason || reasonLabels[ret.reason_code] || '—' }}
+                        </td>
+                      </tr>
+                      <tr v-if="!ret.items || ret.items.length === 0">
+                        <td colspan="6" class="p-4 text-center text-xs text-muted-foreground">
+                          Rincian baris barang tidak tersedia.
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </TabsContent>
 
+          <!-- TAB 5: RIWAYAT PEMBAYARAN -->
           <TabsContent value="payments" class="mt-4 min-w-0">
-        <section class="min-w-0 space-y-3">
-          <div class="flex items-center gap-2">
-            <HugeiconsIcon :icon="Wallet01Icon" class="size-5 text-primary" aria-hidden="true" />
-            <h3 class="font-semibold">Riwayat pembayaran</h3>
-          </div>
-          <div v-if="invoice.payments.length === 0" class="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">
-            Belum ada pembayaran untuk faktur ini.
-          </div>
-          <div v-else class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
-            <table class="w-full min-w-[650px] text-sm">
-              <thead class="bg-muted/50 text-left text-muted-foreground">
-                <tr><th class="p-3">No. pembayaran</th><th class="p-3">Tanggal</th><th class="p-3">Metode</th><th class="p-3">Referensi</th><th class="p-3">Status</th><th class="p-3 text-right">Dialokasikan</th></tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-for="payment in invoice.payments" :key="payment.id">
-                  <td class="p-3 font-medium">{{ payment.document_number }}</td>
-                  <td class="p-3">{{ dateFormat.format(new Date(payment.payment_date)) }}</td>
-                  <td class="p-3">{{ payment.payment_method }}</td>
-                  <td class="p-3">{{ payment.reference_number || '—' }}</td>
-                  <td class="p-3"><Badge :variant="payment.status === 'posted' ? 'default' : 'secondary'">{{ payment.status === 'posted' ? 'Diposting' : payment.status }}</Badge></td>
-                  <td class="p-3 text-right">{{ currencyFormat.format(Number(payment.amount)) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+            <section class="min-w-0 space-y-3">
+              <div class="flex items-center gap-2">
+                <HugeiconsIcon :icon="Wallet01Icon" class="size-5 text-primary" aria-hidden="true" />
+                <h3 class="font-semibold">Riwayat pembayaran & alokasi pelunasan</h3>
+              </div>
+              <div v-if="invoice.payments.length === 0" class="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">
+                Belum ada pembayaran untuk faktur ini.
+              </div>
+              <div v-else class="block w-full min-w-0 max-w-full touch-pan-x overflow-x-auto overscroll-x-contain rounded-lg border">
+                <table class="w-full min-w-[650px] text-sm">
+                  <thead class="bg-muted/50 text-left text-muted-foreground">
+                    <tr><th class="p-3">No. pembayaran</th><th class="p-3">Tanggal</th><th class="p-3">Metode</th><th class="p-3">Referensi</th><th class="p-3">Status</th><th class="p-3 text-right">Dialokasikan</th></tr>
+                  </thead>
+                  <tbody class="divide-y">
+                    <tr v-for="payment in invoice.payments" :key="payment.id">
+                      <td class="p-3 font-medium">{{ payment.document_number }}</td>
+                      <td class="p-3">{{ dateFormat.format(new Date(payment.payment_date)) }}</td>
+                      <td class="p-3">
+                        <Badge v-if="payment.payment_method === 'debit_note'" variant="outline" class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                          Potong Retur (Debit Note)
+                        </Badge>
+                        <span v-else>{{ paymentMethodLabels[payment.payment_method] ?? payment.payment_method }}</span>
+                      </td>
+                      <td class="p-3">
+                        <span v-if="payment.reference_number" class="font-mono text-xs">{{ payment.reference_number }}</span>
+                        <span v-else class="text-muted-foreground">—</span>
+                      </td>
+                      <td class="p-3"><Badge :variant="payment.status === 'posted' ? 'default' : 'secondary'">{{ payment.status === 'posted' ? 'Diposting' : payment.status }}</Badge></td>
+                      <td class="p-3 text-right font-medium">{{ currencyFormat.format(Number(payment.amount)) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </TabsContent>
         </Tabs>
       </template>

@@ -65,6 +65,39 @@ export interface PurchaseInvoicePayment {
   amount: number | string
 }
 
+export interface PurchaseInvoiceReturnItem {
+  id: number
+  purchase_return_id: number
+  goods_receipt_item_id: number
+  product_variant_id: number
+  product_name: string
+  variant_name: string | null
+  sku: string
+  unit_name: string
+  unit_quantity: number | string
+  unit_price: number | string
+  subtotal: number | string
+  tax_amount: number | string
+  line_total: number | string
+  reason?: string | null
+}
+
+export interface PurchaseInvoiceReturn {
+  id: number
+  document_number: string
+  return_date: string
+  status: 'draft' | 'posted' | 'voided'
+  settlement_method: 'invoice_deduction' | 'cash_refund' | 'credit_balance'
+  reason_code: string
+  grand_total: number | string
+  goods_receipt_id: number
+  goods_receipt_number?: string | null
+  purchase_payment_id?: number | null
+  payment_document_number?: string | null
+  deducted_amount?: number | string | null
+  items?: PurchaseInvoiceReturnItem[]
+}
+
 export interface PurchaseInvoice extends PurchaseInvoiceListItem {
   branch_id: number | null
   is_overdue: boolean
@@ -80,6 +113,7 @@ export interface PurchaseInvoice extends PurchaseInvoiceListItem {
   receipts: PurchaseInvoiceReceipt[]
   items: PurchaseInvoiceItem[]
   payments: PurchaseInvoicePayment[]
+  returns: PurchaseInvoiceReturn[]
 }
 
 export interface PurchaseInvoicePayload {

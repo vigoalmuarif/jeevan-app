@@ -7,6 +7,7 @@ import type {
   PurchaseRequestListItem,
   PurchaseRequestOptions,
   PurchaseRequestPayload,
+  PurchaseRequestProductOption,
 } from '../types/purchase-request.types'
 import type { PurchaseOrderListItem } from '../types/purchase-order.types'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
@@ -23,6 +24,14 @@ export const purchaseRequestService = {
     const { data } = await api.get<PurchaseRequestOptions>('/purchase-requests/options')
     return data
   },
+
+  searchProductOptions: (async (search, params, requestOptions) => {
+    const { data } = await api.get<{ data: PurchaseRequestProductOption[] }>(
+      '/purchase-requests/product-options',
+      { params: { search, ...params }, ...requestOptions },
+    )
+    return data.data
+  }) satisfies ComboboxFetcher,
 
   async getApprovedItems(filters: ApprovedItemsFilter = {}) {
     const { data } = await api.get<{ data: ApprovedPurchaseRequestItem[] }>('/purchase-requests/approved-items', {

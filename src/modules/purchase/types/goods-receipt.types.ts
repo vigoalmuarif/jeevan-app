@@ -26,6 +26,8 @@ export interface GoodsReceiptItem {
   unit_quantity: number | string
   conversion_rate: number | string
   base_quantity: number | string
+  returned_quantity?: number | string
+  net_quantity?: number | string
   unit_price: number | string
   discount_type: 'percent' | 'amount' | null
   discount_value: number | string
@@ -35,6 +37,31 @@ export interface GoodsReceiptItem {
   line_total: number | string
   unit_cost: number | string
   notes: string | null
+}
+
+export interface GoodsReceiptReturnItemSummary {
+  id: number
+  goods_receipt_item_id?: number
+  product_name: string | null
+  variant_name: string | null
+  sku: string | null
+  unit_name: string | null
+  unit_code: string | null
+  unit_quantity: number | string
+  unit_price: number | string
+  line_total: number | string
+  reason?: string | null
+}
+
+export interface GoodsReceiptReturnSummary {
+  id: number
+  document_number: string
+  return_date: string
+  status: string
+  settlement_method: string
+  reason_code: string
+  grand_total: number | string
+  items?: GoodsReceiptReturnItemSummary[]
 }
 
 export interface GoodsReceipt extends GoodsReceiptListItem {
@@ -57,6 +84,10 @@ export interface GoodsReceipt extends GoodsReceiptListItem {
   voided_at: string | null
   void_reason: string | null
   updated_at: string
+  has_returns?: boolean
+  total_returned_quantity?: number | string
+  remaining_returnable_quantity?: number | string
+  returns?: GoodsReceiptReturnSummary[]
   items: GoodsReceiptItem[]
 }
 

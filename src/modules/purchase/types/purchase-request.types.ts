@@ -155,9 +155,37 @@ export interface ConvertPurchaseRequestPayload {
   groups: ConvertOrderGroupPayload[]
 }
 
+export interface PurchaseRequestProductUnitOption {
+  unit_id: number
+  unit_name: string
+  unit_code: string
+  conversion_rate: number
+  is_base: boolean
+  unit_cost: number
+}
+
+export interface PurchaseRequestProductOption extends Record<string, unknown> {
+  selection: string
+  product_variant_id: number
+  product_id: number
+  product_name: string
+  variant_name: string | null
+  sku: string
+  can_be_sold: boolean
+  on_hand_stock: number
+  suggested_supplier_id: number | null
+  label: string
+  units: PurchaseRequestProductUnitOption[]
+}
+
 export interface PurchaseRequestOptions {
   warehouses: Array<{ id: number; name: string; code: string }>
   branches: Array<{ id: number; name: string; code: string }>
+  branch_warehouses?: Array<{
+    branch_id: number
+    warehouse_id: number
+    is_primary: boolean
+  }>
   suppliers: Array<{ id: number; name: string; code: string }>
   settings: {
     request_enabled: boolean
