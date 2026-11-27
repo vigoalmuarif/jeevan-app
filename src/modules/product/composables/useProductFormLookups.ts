@@ -19,6 +19,8 @@ export interface PriceListItem {
   id: number;
   name: string;
   code?: string | null;
+  default_markup_percent?: number | null;
+  description?: string | null;
   is_default: boolean;
   is_active: boolean;
 }

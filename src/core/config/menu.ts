@@ -10,6 +10,7 @@ import type { MenuNode } from "../types/menu.types";
 import { operationalMenu } from "@/modules/operational/config/operational.menu";
 import { partnerMenu } from "@/modules/partner/config/partner.menu";
 import { inventoryMenu } from "@/modules/inventory/menus/inventory.menu";
+import { salesMenu } from "@/modules/sales/menus/sales.menu";
 
 /**
  * Composition root seluruh menu aplikasi.
@@ -40,7 +41,7 @@ export const appMenu: MenuNode[] = [
   productMenu,
 
   // ── Business Modules ─────────────────────────────────────────
-  // salesMenu,
+  salesMenu,
   purchaseMenu,
   inventoryMenu,
   // customerMenu,

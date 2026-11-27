@@ -7,6 +7,7 @@ import { productGroupRoutes } from "@/modules/product/routes/index.route";
 import { setupWizardRoutes } from "@/modules/setup-wizard/routes/setup-wizard.route";
 import { inventoryRoutes } from "@/modules/inventory/routes/inventory.route";
 import { purchaseRoutes } from "@/modules/purchase/routes/purchase.route";
+import { salesKdsRoute, salesPosRoute, salesRoutes } from "@/modules/sales/routes/sales.route";
 import { createWebHistory, createRouter } from "vue-router";
 
 const routes = [
@@ -28,6 +29,14 @@ const routes = [
     meta: { requiresAuth: true, module: 'purchase' },
     component: () => import('@/core/layouts/DashboardLayout.vue'),
     children: purchaseRoutes,
+  },
+  salesPosRoute,
+  salesKdsRoute,
+  {
+    path: "/sales",
+    meta: { requiresAuth: true, module: 'sales' },
+    component: () => import('@/core/layouts/DashboardLayout.vue'),
+    children: salesRoutes,
   },
   {
     path: "/forbidden",

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LucideIcon } from "@lucide/vue";
-import { ChevronRight, BookOpen } from "@lucide/vue";
+import { ChevronRight, BookOpen, ExternalLink } from "@lucide/vue";
 import {
   Collapsible,
   CollapsibleContent,
@@ -80,8 +80,14 @@ function isActive(item: MenuNode): boolean {
                   :key="child.label"
                 >
                   <SidebarMenuSubButton :is-active="isActive(child)" as-child>
-                    <RouterLink :to="{ name: child.routeName }">
+                    <RouterLink
+                      :to="{ name: child.routeName }"
+                      :target="child.openInNewTab ? '_blank' : undefined"
+                      :rel="child.openInNewTab ? 'noopener noreferrer' : undefined"
+                      class="flex items-center justify-between w-full"
+                    >
                       <span>{{ child.label }}</span>
+                      <ExternalLink v-if="child.openInNewTab" class="size-3.5 text-muted-foreground shrink-0" />
                     </RouterLink>
                   </SidebarMenuSubButton>
                 </SidebarMenuSubItem>

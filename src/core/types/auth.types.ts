@@ -8,6 +8,8 @@ export interface AuthUser {
   email: string
   phone: string | null
   avatar: string
+  pos_pin_enabled?: boolean
+  has_pos_pin?: boolean
 }
 
 export interface AuthMerchant {

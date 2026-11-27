@@ -24,6 +24,30 @@ export interface Brand {
     is_active: boolean
 }
 
+export interface ModifierOption {
+    id?: number
+    name: string
+    price_adjustment: number
+    is_default: boolean
+    sort_order?: number
+    is_active: boolean
+}
+
+export interface ModifierGroup {
+    id: number
+    name: string
+    selection_type: 'single' | 'multiple'
+    is_required: boolean
+    min_select: number
+    max_select: number | null
+    sort_order?: number
+    is_active: boolean
+    products_count?: number
+    options?: ModifierOption[]
+    created_at?: string | null
+    updated_at?: string | null
+}
+
 export interface ProductUnitPrice {
     id: number
     price_list_id: number | null
@@ -88,6 +112,7 @@ export interface Product {
     is_active: boolean
     units?: ProductUnitConversion[]
     variants: ProductVariant[]
+    modifier_groups?: ModifierGroup[]
     images: ProductImage[]
     created_at?: string
     updated_at?: string

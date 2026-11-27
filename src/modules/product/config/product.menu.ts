@@ -34,5 +34,19 @@ export const productMenu: MenuNode = {
       routeName: 'products.brands.index',
       permission: 'product.brand.view',
     },
+    {
+      key: 'product.modifiers',
+      label: 'Modifier & Topping',
+      icon: 'SlidersHorizontal',
+      routeName: 'products.modifiers.index',
+      permission: 'product.view',
+    },
+    {
+      key: 'product.price_lists',
+      label: 'Daftar Harga',
+      icon: 'BadgePercent',
+      routeName: 'products.price-lists.index',
+      permission: 'product.view',
+    },
   ],
 }

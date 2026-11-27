@@ -1,0 +1,96 @@
+import type { RouteRecordRaw } from 'vue-router'
+
+/** Route layar penuh Kasir POS (tanpa sidebar DashboardLayout). */
+export const salesPosRoute: RouteRecordRaw = {
+  path: '/sales/pos',
+  name: 'sales.pos',
+  meta: {
+    requiresAuth: true,
+    module: 'sales',
+    permission: 'sales.pos.access',
+    breadcrumb: 'Kasir POS',
+  },
+  component: () => import('@/modules/sales/pages/pos/PosPage.vue'),
+}
+
+/** Route layar penuh Kitchen Display System / KDS (tanpa sidebar DashboardLayout). */
+export const salesKdsRoute: RouteRecordRaw = {
+  path: '/sales/kds',
+  name: 'sales.kds',
+  meta: {
+    requiresAuth: true,
+    module: 'kitchen_display',
+    permission: 'sales.pos.access',
+    breadcrumb: 'Kitchen Display (KDS)',
+  },
+  component: () => import('@/modules/sales/pages/kds/KitchenDisplayPage.vue'),
+}
+
+/** Route backoffice Penjualan (di dalam DashboardLayout dengan sidebar). */
+export const salesRoutes: RouteRecordRaw[] = [
+  {
+    path: '/sales/transactions',
+    name: 'sales.transactions',
+    meta: { requiresAuth: true, breadcrumb: 'Riwayat Penjualan' },
+    children: [
+      {
+        path: '',
+        name: 'sales.transactions.index',
+        meta: { requiresAuth: true, permission: 'sales.view' },
+        component: () => import('@/modules/sales/pages/history/SalesHistoryPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/returns',
+    name: 'sales.returns',
+    meta: { requiresAuth: true, breadcrumb: 'Retur Penjualan' },
+    children: [
+      {
+        path: '',
+        name: 'sales.returns.index',
+        meta: { requiresAuth: true, permission: 'sales.view' },
+        component: () => import('@/modules/sales/pages/return/SalesReturnPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/shifts',
+    name: 'sales.shifts',
+    meta: { requiresAuth: true, breadcrumb: 'Shift Kasir' },
+    children: [
+      {
+        path: '',
+        name: 'sales.shifts.index',
+        meta: { requiresAuth: true, permission: 'sales.shift.manage' },
+        component: () => import('@/modules/sales/pages/shift/CashierShiftPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/settings',
+    name: 'sales.settings',
+    meta: { requiresAuth: true, breadcrumb: 'Pengaturan POS' },
+    children: [
+      {
+        path: '',
+        name: 'sales.settings.index',
+        meta: { requiresAuth: true, permission: 'sales.shift.manage' },
+        component: () => import('@/modules/sales/pages/settings/PosSettingsPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/tables',
+    name: 'sales.tables',
+    meta: { requiresAuth: true, module: 'table_management', breadcrumb: 'Denah & Meja' },
+    children: [
+      {
+        path: '',
+        name: 'sales.tables.index',
+        meta: { requiresAuth: true, module: 'table_management', permission: 'sales.shift.manage' },
+        component: () => import('@/modules/sales/pages/table/TableManagementPage.vue'),
+      },
+    ],
+  },
+]

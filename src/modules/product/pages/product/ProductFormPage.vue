@@ -9,6 +9,7 @@ import {
   Images,
   Layers,
   Package,
+  SlidersHorizontal,
   Store,
   Truck,
 } from "@lucide/vue";
@@ -44,7 +45,9 @@ import ProductVariantsTab, {
 import ProductInventoryTab from "../../components/form/ProductInventoryTab.vue";
 import ProductBranchesTab from "../../components/form/ProductBranchesTab.vue";
 import ProductPricingTab from "../../components/form/ProductPricingTab.vue";
+import ProductModifiersTab from "../../components/form/ProductModifiersTab.vue";
 import ProductMediaTab from "../../components/form/ProductMediaTab.vue";
+import { modifierGroupService } from "../../services/modifier-group.service";
 
 type FormDraft = {
   type: "product" | "service";
@@ -97,6 +100,7 @@ watch(lookupError, (message) => {
 
 const managedProduct = ref<Product>();
 const selectedSuppliers = ref<SelectedSupplierItem[]>([]);
+const selectedModifierGroupIds = ref<number[]>([]);
 const branchesTabRef = ref<InstanceType<typeof ProductBranchesTab> | null>(null);
 const selectedImages = ref<Array<{ file: File; preview: string }>>([]);
 const removedImageIds = ref<number[]>([]);
@@ -238,7 +242,7 @@ const isDirty = computed(() => {
 const isInstantSaveTab = computed(
   () =>
     isEdit.value &&
-    ["variants", "branches", "pricing"].includes(activeTab.value),
+    ["variants", "branches", "pricing", "modifiers"].includes(activeTab.value),
 );
 
 function handleBeforeUnload(event: BeforeUnloadEvent) {
@@ -338,6 +342,7 @@ function resetForm() {
     variant.images.forEach((image) => URL.revokeObjectURL(image.preview)),
   );
   selectedSuppliers.value = [];
+  selectedModifierGroupIds.value = [];
   managedProduct.value = undefined;
   initialSnapshot.value = "";
   bypassLeaveGuard.value = false;
@@ -348,6 +353,7 @@ function resetForm() {
 }
 
 function hydrateEdit(product: Product) {
+  selectedModifierGroupIds.value = (product.modifier_groups ?? []).map((g) => g.id);
   selectedSuppliers.value = (product.suppliers ?? []).map((supplier) => ({
     id: supplier.id,
     code: supplier.code,
@@ -477,6 +483,12 @@ async function submit() {
         payload,
         selectedImages.value.map((image) => image.file),
       );
+      if (selectedModifierGroupIds.value.length > 0) {
+        await modifierGroupService.syncProductGroups(
+          product.id,
+          selectedModifierGroupIds.value,
+        );
+      }
     }
     toast.success(
       `Produk ${product.name} berhasil ${isEdit.value ? "diperbarui" : "ditambahkan"}.`,
@@ -628,6 +640,20 @@ async function submit() {
             </TabsTrigger>
 
             <TabsTrigger
+              value="modifiers"
+              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
+            >
+              <SlidersHorizontal class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
+              <span>Modifier</span>
+              <span
+                v-if="selectedModifierGroupIds.length > 0"
+                class="rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground group-data-[state=active]:bg-primary/10 group-data-[state=active]:text-primary"
+              >
+                {{ selectedModifierGroupIds.length }}
+              </span>
+            </TabsTrigger>
+
+            <TabsTrigger
               value="media"
               class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
             >
@@ -721,6 +747,16 @@ async function submit() {
             @refresh-product="refreshManagedProduct"
             @price-list-created="handlePriceListCreated"
             @prev="activeTab = 'branches'"
+            @next="activeTab = 'modifiers'"
+          />
+        </TabsContent>
+
+        <TabsContent value="modifiers" class="space-y-6">
+          <ProductModifiersTab
+            v-model="selectedModifierGroupIds"
+            :is-edit="isEdit"
+            :product-id="productId"
+            @prev="activeTab = 'pricing'"
             @next="activeTab = 'media'"
           />
         </TabsContent>
@@ -736,7 +772,7 @@ async function submit() {
             @select-images="onImagesSelected"
             @remove-existing="removeExistingImage"
             @remove-selected="removeSelectedImage"
-            @prev="activeTab = 'pricing'"
+            @prev="activeTab = 'modifiers'"
           />
         </TabsContent>
       </Tabs>
