@@ -58,8 +58,6 @@ export function toVariantPayload(
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  ArrowLeft,
-  ArrowRight,
   Barcode,
   Boxes,
   CircleDollarSign,
@@ -71,7 +69,14 @@ import {
 import { toast } from "vue-sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import MoneyInput from "@/components/ui/input-group/MoneyInput.vue";
+import { MoneyInput } from "@/components/ui/input-group";
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "@/components/ui/number-field";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import ComboboxSelect from "@/components/ui/combobox/ComboboxSelect.vue";
 import {
@@ -89,7 +94,7 @@ import type { Product, ProductVariant, Unit } from "@/core/types/product.types";
 import { productService } from "../../services/product.service";
 
 export interface VariantsFormState {
-  type: "product" | "service";
+  type: "product" | "raw_material" | "semi_finished" | "service";
   sku: string;
   base_unit_id: number | "";
   barcode: string;
@@ -123,7 +128,8 @@ const { can } = useCan();
 const newVariantDraft = ref<VariantDraft>(createEmptyVariantDraft());
 const addVariantDialogOpen = ref(false);
 const addingVariant = ref(false);
-const savingUnit = ref(false);
+const savingUnitId = ref<number | null>(null);
+const savingNewVariantId = ref<number | null>(null);
 const variantStatusBusy = ref(false);
 const unitDrafts = ref<Record<number, UnitDraft>>({});
 
@@ -151,6 +157,55 @@ function baseUnitCode(variant: ProductVariant) {
   return (
     variant.units.find((unit) => unit.is_base)?.unit.code ?? "satuan dasar"
   );
+}
+
+function largestAdditionalUnit(variant: ProductVariant) {
+  let largest: ProductVariant["units"][number] | null = null;
+  for (const unit of variant.units) {
+    if (unit.is_base) continue;
+    const conv = Number(unit.conversion_value) || 0;
+    if (conv <= 1) continue;
+    if (!largest || conv > (Number(largest.conversion_value) || 0)) {
+      largest = unit;
+    }
+  }
+  return largest;
+}
+
+function syncBaseUnitFromUnit(
+  variant: ProductVariant,
+  sourceUnit: ProductVariant["units"][number],
+) {
+  if (sourceUnit.is_base) return;
+  const largest = largestAdditionalUnit(variant);
+  if (!largest || largest.id !== sourceUnit.id) return;
+  const baseUnit = variant.units.find((u) => u.is_base);
+  const conv = Number(sourceUnit.conversion_value) || 0;
+  if (!baseUnit || conv <= 0) return;
+
+  const unitCost = Number(sourceUnit.cost) || 0;
+  const unitPrice = Number(sourceUnit.default_price) || 0;
+  baseUnit.cost = Math.round((unitCost / conv) * 100) / 100;
+  baseUnit.default_price = Math.round((unitPrice / conv) * 100) / 100;
+}
+
+const conversionFormat = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 4,
+});
+const currencyFormat = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  maximumFractionDigits: 0,
+});
+
+function formatConversion(value: number | string | null | undefined): string {
+  const num = Number(value);
+  return Number.isFinite(num) ? conversionFormat.format(num) : "0";
+}
+
+function formatRupiah(value: number | string | null | undefined): string {
+  const num = Number(value);
+  return Number.isFinite(num) ? currencyFormat.format(num) : currencyFormat.format(0);
 }
 
 function resetNewVariantDraft() {
@@ -361,7 +416,7 @@ async function saveVariantUnit(variantId: number) {
     toast.error("Pilih satuan dan isi konversi lebih besar dari nol.");
     return;
   }
-  savingUnit.value = true;
+  savingNewVariantId.value = variantId;
   try {
     await productService.addVariantUnit(variantId, {
       unit_id: Number(draft.unit_id),
@@ -370,6 +425,25 @@ async function saveVariantUnit(variantId: number) {
       cost: Number(draft.cost || 0),
       default_price: Number(draft.default_price || 0),
     });
+
+    // Jika satuan baru adalah satuan terbesar, otomatis hitung & simpan harga satuan dasar
+    const targetVariant = props.activeVariants.find((v) => v.id === variantId);
+    const baseUnit = targetVariant?.units.find((u) => u.is_base);
+    const currentLargestConv = Number(
+      targetVariant ? largestAdditionalUnit(targetVariant)?.conversion_value ?? 1 : 1,
+    );
+    const newConv = Number(draft.conversion_value);
+    const newCost = Number(draft.cost || 0);
+    const newPrice = Number(draft.default_price || 0);
+    if (baseUnit && newConv >= currentLargestConv && newConv > 1 && (newCost > 0 || newPrice > 0)) {
+      await productService.updateVariantUnit(baseUnit.id, {
+        conversion_value: Number(baseUnit.conversion_value ?? 1),
+        barcode: baseUnit.barcode || null,
+        cost: newCost > 0 ? Math.round((newCost / newConv) * 100) / 100 : Number(baseUnit.cost || 0),
+        default_price: newPrice > 0 ? Math.round((newPrice / newConv) * 100) / 100 : Number(baseUnit.default_price || 0),
+      });
+    }
+
     delete unitDrafts.value[variantId];
     emit("refreshProduct");
     toast.success("Satuan konversi berhasil ditambahkan.");
@@ -378,14 +452,15 @@ async function saveVariantUnit(variantId: number) {
     if (normalized.status === 422) emit("update:errors", normalized.errors);
     else toast.error(normalized.message);
   } finally {
-    savingUnit.value = false;
+    savingNewVariantId.value = null;
   }
 }
 
 async function updateSavedVariantUnit(
+  variant: ProductVariant,
   unit: ProductVariant["units"][number],
 ) {
-  savingUnit.value = true;
+  savingUnitId.value = unit.id;
   try {
     await productService.updateVariantUnit(unit.id, {
       conversion_value: Number(unit.conversion_value),
@@ -393,14 +468,28 @@ async function updateSavedVariantUnit(
       cost: Number(unit.cost || 0),
       default_price: Number(unit.default_price || 0),
     });
+
+    // Jika yang disimpan adalah satuan terbesar, sinkronkan juga satuan dasar ke backend
+    const largest = largestAdditionalUnit(variant);
+    const baseUnit = variant.units.find((u) => u.is_base);
+    if (!unit.is_base && largest && largest.id === unit.id && baseUnit) {
+      syncBaseUnitFromUnit(variant, unit);
+      await productService.updateVariantUnit(baseUnit.id, {
+        conversion_value: Number(baseUnit.conversion_value ?? 1),
+        barcode: baseUnit.barcode || null,
+        cost: Number(baseUnit.cost || 0),
+        default_price: Number(baseUnit.default_price || 0),
+      });
+    }
+
     emit("refreshProduct");
-    toast.success("Satuan dan konversinya berhasil diperbarui.");
+    toast.success("Satuan, konversi, dan harga berhasil diperbarui.");
   } catch (error) {
     const normalized = normalizeError(error);
     if (normalized.status === 422) emit("update:errors", normalized.errors);
     else toast.error(normalized.message);
   } finally {
-    savingUnit.value = false;
+    savingUnitId.value = null;
   }
 }
 
@@ -411,7 +500,7 @@ async function deleteSavedVariantUnit(unitId: number) {
     )
   )
     return;
-  savingUnit.value = true;
+  savingUnitId.value = unitId;
   try {
     await productService.deleteVariantUnit(unitId);
     emit("refreshProduct");
@@ -419,7 +508,7 @@ async function deleteSavedVariantUnit(unitId: number) {
   } catch (error) {
     toast.error(normalizeError(error).message);
   } finally {
-    savingUnit.value = false;
+    savingUnitId.value = null;
   }
 }
 
@@ -494,7 +583,7 @@ async function reactivateVariant(variantId: number) {
     </div>
 
     <template v-if="!isEdit">
-      <section class="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
+      <section class="space-y-4 rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="flex items-center gap-2 font-medium">
@@ -588,7 +677,7 @@ async function reactivateVariant(variantId: number) {
             </Field>
           </div>
 
-          <div class="space-y-3 rounded-md border bg-background p-3">
+          <div class="space-y-3 rounded-xl border border-border/75 bg-card p-3.5">
             <div class="flex items-center justify-between gap-3">
               <div>
                 <p class="flex items-center gap-2 text-sm font-medium">
@@ -829,7 +918,7 @@ async function reactivateVariant(variantId: number) {
               <div
                 v-for="(extra, extraIndex) in sharedUnitDraft.additional_units"
                 :key="extraIndex"
-                class="grid gap-3 rounded-md border bg-background p-3 sm:grid-cols-[minmax(180px,1fr)_minmax(220px,1fr)_auto] sm:items-end"
+                class="grid gap-3 rounded-xl border border-border/75 bg-card p-3.5 sm:grid-cols-[minmax(180px,1fr)_minmax(220px,1fr)_auto] sm:items-end"
               >
                 <Field>
                   <FieldLabel>Satuan tambahan</FieldLabel>
@@ -958,7 +1047,7 @@ async function reactivateVariant(variantId: number) {
 
             <div
               v-if="variant.additional_units.length"
-              class="space-y-3 rounded-md border bg-background p-3"
+              class="space-y-3 rounded-xl border border-border/75 bg-card p-3.5"
             >
               <div>
                 <p class="flex items-center gap-2 text-sm font-medium">
@@ -1015,7 +1104,7 @@ async function reactivateVariant(variantId: number) {
               </div>
             </div>
 
-            <div class="space-y-2 rounded-md border bg-background p-3">
+            <div class="space-y-2 rounded-xl border border-border/75 bg-card p-3.5">
               <div class="flex items-center justify-between">
                 <div>
                   <p class="flex items-center gap-2 text-sm font-medium">
@@ -1077,7 +1166,7 @@ async function reactivateVariant(variantId: number) {
     <template v-else>
       <section
         v-if="isEdit && activeVariants.length"
-        class="space-y-3 rounded-lg border p-4"
+        class="space-y-4 rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6"
       >
         <div>
           <h3 class="flex items-center gap-2 font-medium">
@@ -1098,26 +1187,22 @@ async function reactivateVariant(variantId: number) {
               {{ variant.sku
               }}<span v-if="variant.name"> · {{ variant.name }}</span>
             </p>
-            <p class="text-xs text-muted-foreground">
+            <p class="text-xs text-muted-foreground tabular-nums">
               {{
                 variant.units
                   ?.map(
                     (item) =>
-                      `${item.unit.code}${item.is_base ? " (dasar)" : ` × ${item.conversion_value}`}`,
+                      `${item.unit.code}${item.is_base ? " (dasar)" : ` × ${formatConversion(item.conversion_value)}`}`,
                   )
                   .join(", ")
               }}
-              · Harga dasar
+              ·
+              {{ form.type === "raw_material" ? "HPP dasar" : "Harga dasar" }}
               {{
-                new Intl.NumberFormat("id-ID", {
-                  style: "currency",
-                  currency: "IDR",
-                  maximumFractionDigits: 0,
-                }).format(
-                  Number(
-                    variant.units.find((item) => item.is_base)?.default_price ??
-                      0,
-                  ),
+                formatRupiah(
+                  form.type === "raw_material"
+                    ? variant.units.find((item) => item.is_base)?.cost
+                    : variant.units.find((item) => item.is_base)?.default_price,
                 )
               }}
             </p>
@@ -1133,7 +1218,7 @@ async function reactivateVariant(variantId: number) {
             Nonaktifkan varian
           </Button>
 
-          <div class="space-y-2 rounded-md border bg-background p-3">
+          <div class="space-y-3 rounded-xl border border-border/80 bg-card p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p class="flex items-center gap-2 text-sm font-medium">
@@ -1163,77 +1248,131 @@ async function reactivateVariant(variantId: number) {
             <div
               v-for="variantUnit in variant.units"
               :key="variantUnit.id"
-              class="grid gap-2 rounded-md bg-muted/30 p-3 sm:grid-cols-[minmax(100px,1fr)_minmax(180px,1.5fr)_auto] sm:items-center"
+              class="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/30 p-3.5"
             >
-              <div>
-                <p class="text-sm font-medium">
-                  {{ variantUnit.unit.name }}
-                  <span class="text-muted-foreground">
-                    ({{ variantUnit.unit.code }})
-                  </span>
-                </p>
-                <p class="text-xs text-muted-foreground">
-                  {{ variantUnit.is_base ? "Satuan dasar" : "Satuan tambahan" }}
-                </p>
-              </div>
-              <div
-                v-if="variantUnit.is_base"
-                class="text-sm text-muted-foreground"
-              >
-                1 {{ variantUnit.unit.code }} = 1 {{ variantUnit.unit.code }}
-              </div>
-              <Field v-else-if="variant.is_default">
-                <FieldLabel class="sr-only">
-                  Jumlah {{ variantUnit.unit.code }} dalam satuan dasar
-                </FieldLabel>
-                <div class="flex items-center gap-2">
-                  <span class="shrink-0 text-sm">
+              <div class="flex flex-wrap items-center justify-between gap-2.5">
+                <div class="min-w-0">
+                  <p class="truncate text-sm font-medium">
+                    {{ variantUnit.unit.name }}
+                    <span class="text-muted-foreground">
+                      ({{ variantUnit.unit.code }})
+                    </span>
+                  </p>
+                  <p class="text-xs text-muted-foreground">
+                    {{ variantUnit.is_base ? "Satuan dasar" : "Satuan tambahan" }}
+                  </p>
+                </div>
+
+                <div
+                  v-if="variantUnit.is_base"
+                  class="flex items-center gap-2 text-xs text-muted-foreground tabular-nums"
+                >
+                  <span>1 {{ variantUnit.unit.code }} = 1 {{ variantUnit.unit.code }}</span>
+                  <Button
+                    v-if="largestAdditionalUnit(variant) && can('product.update')"
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    class="text-primary hover:text-primary"
+                    :disabled="savingUnitId === variantUnit.id"
+                    @click="syncBaseUnitFromUnit(variant, largestAdditionalUnit(variant)!)"
+                  >
+                    Hitung dari {{ largestAdditionalUnit(variant)?.unit.code }}
+                  </Button>
+                </div>
+                <div v-else-if="variant.is_default" class="flex flex-wrap items-center gap-1.5">
+                  <span class="shrink-0 text-xs text-muted-foreground">
                     1 {{ variantUnit.unit.code }} =
                   </span>
-                  <Input
-                    v-model.number="variantUnit.conversion_value"
-                    type="number"
-                    min="0.0001"
-                    step="any"
-                    class="max-w-28"
-                  />
-                  <span class="text-sm">{{ baseUnitCode(variant) }}</span>
+                  <NumberField
+                    class="w-32 shrink-0"
+                    :model-value="Number(variantUnit.conversion_value) || undefined"
+                    :min="0"
+                    :step="1"
+                    :format-options="{ maximumFractionDigits: 4 }"
+                    locale="id-ID"
+                    @update:model-value="
+                      (val) => {
+                        variantUnit.conversion_value =
+                          val === undefined || Number.isNaN(val) ? 0 : val;
+                        syncBaseUnitFromUnit(variant, variantUnit);
+                      }
+                    "
+                  >
+                    <NumberFieldContent class="bg-card">
+                      <NumberFieldDecrement />
+                      <NumberFieldInput placeholder="1" class="tabular-nums" />
+                      <NumberFieldIncrement />
+                    </NumberFieldContent>
+                  </NumberField>
+                  <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-card px-2 text-xs font-medium text-muted-foreground">
+                    {{ baseUnitCode(variant) }}
+                  </span>
                 </div>
-              </Field>
-              <div v-else class="text-sm text-muted-foreground">
-                1 {{ variantUnit.unit.code }} =
-                {{ variantUnit.conversion_value }} {{ baseUnitCode(variant) }}
-                (bersama untuk semua varian)
+                <div v-else class="text-xs text-muted-foreground tabular-nums">
+                  1 {{ variantUnit.unit.code }} =
+                  {{ formatConversion(variantUnit.conversion_value) }}
+                  {{ baseUnitCode(variant) }}
+                </div>
               </div>
-              <div
-                v-if="variantUnit.is_base"
-                class="text-xs text-muted-foreground"
-              >
-                Konversi dasar selalu 1.
+
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">HPP / Biaya Referensi</FieldLabel>
+                  <MoneyInput
+                    :model-value="variantUnit.cost"
+                    allow-decimal
+                    class="bg-card"
+                    :disabled="!can('product.update') || savingUnitId === variantUnit.id"
+                    @update:model-value="
+                      (val) => {
+                        variantUnit.cost = val === '' ? 0 : val;
+                        syncBaseUnitFromUnit(variant, variantUnit);
+                      }
+                    "
+                  />
+                </Field>
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">Harga Jual</FieldLabel>
+                  <MoneyInput
+                    :model-value="variantUnit.default_price"
+                    class="bg-card"
+                    :disabled="!can('product.update') || savingUnitId === variantUnit.id"
+                    @update:model-value="
+                      (val) => {
+                        variantUnit.default_price = val === '' ? 0 : val;
+                        syncBaseUnitFromUnit(variant, variantUnit);
+                      }
+                    "
+                  />
+                </Field>
               </div>
-              <div v-else-if="variant.is_default" class="flex gap-2">
+
+              <div class="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-2.5">
+                <Button
+                  v-if="!variantUnit.is_base && variant.is_default && can('product.delete')"
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  class="text-destructive hover:bg-destructive/10"
+                  :disabled="savingUnitId === variantUnit.id"
+                  @click="deleteSavedVariantUnit(variantUnit.id)"
+                >
+                  Hapus
+                </Button>
                 <Button
                   v-if="can('product.update')"
                   type="button"
                   size="sm"
                   variant="outline"
                   :disabled="
-                    savingUnit || Number(variantUnit.conversion_value) <= 0
+                    savingUnitId === variantUnit.id ||
+                    (!variantUnit.is_base && Number(variantUnit.conversion_value) <= 0)
                   "
-                  @click="updateSavedVariantUnit(variantUnit)"
+                  @click="updateSavedVariantUnit(variant, variantUnit)"
                 >
-                  Simpan
-                </Button>
-                <Button
-                  v-if="can('product.delete')"
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  class="text-destructive"
-                  :disabled="savingUnit"
-                  @click="deleteSavedVariantUnit(variantUnit.id)"
-                >
-                  Hapus
+                  <Spinner v-if="savingUnitId === variantUnit.id" data-icon="inline-start" />
+                  Simpan Perubahan
                 </Button>
               </div>
             </div>
@@ -1242,10 +1381,10 @@ async function reactivateVariant(variantId: number) {
               <div
                 v-for="draft in [unitDrafts[variant.id]!]"
                 :key="variant.id"
-                class="grid gap-3 rounded-md border border-dashed p-3 sm:grid-cols-2 xl:grid-cols-[minmax(150px,1fr)_minmax(190px,1.2fr)_minmax(110px,.7fr)_minmax(120px,.8fr)_auto] sm:items-end"
+                class="grid grid-cols-1 gap-3.5 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 sm:grid-cols-2"
               >
-                <Field>
-                  <FieldLabel>Satuan tambahan</FieldLabel>
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">Satuan tambahan</FieldLabel>
                   <ComboboxSelect
                     v-model="draft.unit_id"
                     :options="
@@ -1269,10 +1408,10 @@ async function reactivateVariant(variantId: number) {
                     search-placeholder="Cari satuan..."
                   />
                 </Field>
-                <Field>
-                  <FieldLabel>Konversi ke satuan dasar</FieldLabel>
-                  <div class="flex items-center gap-2">
-                    <span class="shrink-0 text-sm">
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">Konversi ke satuan dasar</FieldLabel>
+                  <div class="flex items-center gap-1.5">
+                    <span class="shrink-0 text-xs text-muted-foreground">
                       1
                       {{
                         units.find((unit) => unit.id === draft.unit_id)?.code ||
@@ -1280,44 +1419,65 @@ async function reactivateVariant(variantId: number) {
                       }}
                       =
                     </span>
-                    <Input
-                      v-model.number="draft.conversion_value"
-                      type="number"
-                      min="0.0001"
-                      step="any"
-                    />
-                    <span class="text-sm">{{ baseUnitCode(variant) }}</span>
+                    <NumberField
+                      class="min-w-0 flex-1"
+                      :model-value="
+                        draft.conversion_value === ''
+                          ? undefined
+                          : Number(draft.conversion_value)
+                      "
+                      :min="0"
+                      :step="1"
+                      :format-options="{ maximumFractionDigits: 4 }"
+                      locale="id-ID"
+                      @update:model-value="
+                        (val) => {
+                          draft.conversion_value =
+                            val === undefined || Number.isNaN(val) ? '' : val;
+                        }
+                      "
+                    >
+                      <NumberFieldContent class="bg-card">
+                        <NumberFieldDecrement />
+                        <NumberFieldInput placeholder="12" class="tabular-nums" />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
+                    <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/40 px-2 text-xs font-medium text-muted-foreground">
+                      {{ baseUnitCode(variant) }}
+                    </span>
                   </div>
                 </Field>
-                <Field>
-                  <FieldLabel>Biaya referensi</FieldLabel>
-                  <MoneyInput v-model="draft.cost" />
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">Biaya referensi</FieldLabel>
+                  <MoneyInput v-model="draft.cost" class="bg-card" />
                 </Field>
-                <Field>
-                  <FieldLabel>Harga jual</FieldLabel>
-                  <MoneyInput v-model="draft.default_price" />
+                <Field class="min-w-0">
+                  <FieldLabel class="text-xs">Harga jual</FieldLabel>
+                  <MoneyInput v-model="draft.default_price" class="bg-card" />
                 </Field>
-                <div class="flex gap-2">
+                <div class="flex items-center justify-end gap-2 border-t border-border/60 pt-2.5 sm:col-span-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    :disabled="savingNewVariantId === variant.id"
+                    @click="cancelAddingVariantUnit(variant.id)"
+                  >
+                    Batal
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
                     :disabled="
-                      savingUnit ||
+                      savingNewVariantId === variant.id ||
                       draft.unit_id === '' ||
                       Number(draft.conversion_value) <= 0
                     "
                     @click="saveVariantUnit(variant.id)"
                   >
-                    <Spinner v-if="savingUnit" />Simpan
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    :disabled="savingUnit"
-                    @click="cancelAddingVariantUnit(variant.id)"
-                  >
-                    Batal
+                    <Spinner v-if="savingNewVariantId === variant.id" data-icon="inline-start" />
+                    Simpan Satuan
                   </Button>
                 </div>
               </div>
@@ -1371,7 +1531,7 @@ async function reactivateVariant(variantId: number) {
 
       <section
         v-if="isEdit && inactiveVariants.length"
-        class="space-y-3 rounded-lg border border-dashed p-4"
+        class="space-y-3 rounded-2xl border border-dashed border-border/75 bg-card/70 p-5 shadow-2xs sm:p-6"
       >
         <div>
           <h3 class="flex items-center gap-2 font-medium">
@@ -1411,7 +1571,7 @@ async function reactivateVariant(variantId: number) {
 
       <section
         v-if="isEdit && form.type === 'product' && can('product.create')"
-        class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed p-4"
+        class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-border/75 bg-card p-5 shadow-2xs sm:p-6"
       >
         <div class="space-y-1">
           <h3 class="flex items-center gap-2 font-medium">
@@ -1497,7 +1657,7 @@ async function reactivateVariant(variantId: number) {
             </Field>
           </div>
 
-          <div class="min-w-0 space-y-3 rounded-md border bg-background p-3">
+          <div class="min-w-0 space-y-3 rounded-xl border border-border/75 bg-card p-3.5">
             <div class="flex items-center justify-between gap-3">
               <div>
                 <p class="flex items-center gap-2 text-sm font-medium">
@@ -1623,14 +1783,5 @@ async function reactivateVariant(variantId: number) {
         </DialogContent>
       </Dialog>
     </template>
-
-    <div class="flex justify-between pt-2">
-      <Button type="button" variant="outline" @click="emit('prev')">
-        <ArrowLeft class="mr-2 size-4" /> Pemasok
-      </Button>
-      <Button type="button" variant="outline" @click="emit('next')">
-        Lanjut ke Stok & Gudang <ArrowRight class="ml-2 size-4" />
-      </Button>
-    </div>
   </div>
 </template>

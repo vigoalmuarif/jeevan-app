@@ -3,56 +3,88 @@ import { nextTick, ref, watch } from "vue"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
 const props = withDefaults(defineProps<{
-  modelValue: number | string | null
+  modelValue: number | string | null | undefined
   disabled?: boolean
   placeholder?: string
   class?: string
+  inputClass?: string
+  allowDecimal?: boolean
+  maxFractionDigits?: number
 }>(), {
   disabled: false,
   placeholder: "0",
+  allowDecimal: false,
+  maxFractionDigits: 2,
 })
 
 const emit = defineEmits<{
-  "update:modelValue": [value: number | ""] 
+  "update:modelValue": [value: number | ""]
 }>()
 
 const display = ref("")
 const editing = ref(false)
-const displayFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 4 })
 
-function format(value: number | string | null) {
-  if (value === "" || value === null) return ""
+function formatNumber(value: number | string | null | undefined): string {
+  if (value === "" || value === null || value === undefined) return ""
   const amount = Number(value)
-  return Number.isFinite(amount) ? displayFormat.format(amount) : ""
+  if (!Number.isFinite(amount)) return ""
+
+  if (!props.allowDecimal) {
+    return new Intl.NumberFormat("id-ID", {
+      maximumFractionDigits: 0,
+    }).format(Math.round(amount))
+  }
+
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: props.maxFractionDigits,
+  }).format(amount)
 }
 
-function normalizeInput(value: string): { displayValue: string; numericValue: number | "" } {
-  const normalized = value.replace(/^Rp\s*/i, "").replace(/[^\d,.-]/g, "")
-  if (!/\d/.test(normalized)) {
-    return { displayValue: normalized.includes(",") ? "," : "", numericValue: "" }
+function formatIntegerDigits(digits: string): string {
+  if (!digits) return ""
+  const normalized = digits.replace(/^0+(?=\d)/, "")
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+}
+
+function normalizeInput(raw: string): { displayValue: string; numericValue: number | "" } {
+  const cleaned = raw.replace(/^Rp\s*/i, "")
+
+  if (!props.allowDecimal) {
+    // Titik (.) selalu diperlakukan sebagai pemisah ribuan, bukan desimal.
+    const digits = cleaned.replace(/\D/g, "")
+    if (!digits) {
+      return { displayValue: "", numericValue: "" }
+    }
+    const normalizedDigits = digits.replace(/^0+(?=\d)/, "")
+    const displayValue = formatIntegerDigits(normalizedDigits)
+    const parsed = Number(normalizedDigits)
+    return {
+      displayValue,
+      numericValue: Number.isFinite(parsed) ? parsed : "",
+    }
   }
-  const commaIndex = normalized.lastIndexOf(",")
-  const dotIndex = normalized.lastIndexOf(".")
-  const decimalIndex = commaIndex >= 0
-    ? commaIndex
-    : dotIndex >= 0 && normalized.slice(dotIndex + 1).length <= 2
-      ? dotIndex
-      : -1
-  const integerPart = (decimalIndex >= 0 ? normalized.slice(0, decimalIndex) : normalized)
-    .replace(/[.,]/g, "")
-  const fractionPart = decimalIndex >= 0
-    ? normalized.slice(decimalIndex + 1).replace(/[.,]/g, "")
+
+  // Mode desimal eksplisit: hanya koma (,) yang menjadi pemisah desimal; titik (.) selalu pemisah ribuan.
+  const withoutThousands = cleaned.replace(/\./g, "").replace(/[^\d,]/g, "")
+  const commaIndex = withoutThousands.indexOf(",")
+  const hasComma = commaIndex >= 0
+  const rawInt = (hasComma ? withoutThousands.slice(0, commaIndex) : withoutThousands).replace(/\D/g, "")
+  const rawFrac = hasComma
+    ? withoutThousands.slice(commaIndex + 1).replace(/\D/g, "").slice(0, props.maxFractionDigits)
     : ""
-  const groupedInteger = integerPart
-    ? Number(integerPart).toLocaleString("id-ID", { maximumFractionDigits: 0 })
-    : ""
-  const hasDecimalSeparator = decimalIndex >= 0
-  const displayValue = `${groupedInteger}${hasDecimalSeparator ? `,${fractionPart}` : ""}`
-  const parsedValue = Number(`${integerPart || "0"}${hasDecimalSeparator ? `.${fractionPart || "0"}` : ""}`)
+
+  if (!rawInt && !rawFrac) {
+    return { displayValue: hasComma ? "0," : "", numericValue: "" }
+  }
+
+  const normalizedInt = rawInt ? rawInt.replace(/^0+(?=\d)/, "") : "0"
+  const formattedInt = formatIntegerDigits(normalizedInt)
+  const displayValue = hasComma ? `${formattedInt},${rawFrac}` : formattedInt
+  const parsed = Number(hasComma ? `${normalizedInt}.${rawFrac || "0"}` : normalizedInt)
 
   return {
     displayValue,
-    numericValue: Number.isFinite(parsedValue) ? parsedValue : "",
+    numericValue: Number.isFinite(parsed) ? parsed : "",
   }
 }
 
@@ -60,60 +92,61 @@ function onInput(event: Event) {
   const input = event.target
   if (!(input instanceof HTMLInputElement)) return
 
-  const caret = input.selectionStart ?? input.value.length
-  const digitsBeforeCaret = input.value.slice(0, caret).replace(/\D/g, "").length
-  const rawValue = input.value.replace(/^Rp\s*/i, "").replace(/[^\d,.-]/g, "")
-  const commaIndex = rawValue.lastIndexOf(",")
-  const dotIndex = rawValue.lastIndexOf(".")
-  const decimalIndex = commaIndex >= 0
-    ? commaIndex
-    : dotIndex >= 0 && rawValue.slice(dotIndex + 1).length <= 2
-      ? dotIndex
-      : -1
-  const prefixLength = input.value.length - rawValue.length
-  const caretAfterDecimal = decimalIndex >= 0 && caret - prefixLength > decimalIndex
+  const rawValue = input.value
+  const caret = input.selectionStart ?? rawValue.length
+  const beforeCaret = rawValue.slice(0, caret)
+
+  const commaIndexInRaw = props.allowDecimal ? rawValue.indexOf(",") : -1
+  const caretAfterDecimal = props.allowDecimal && commaIndexInRaw >= 0 && caret > commaIndexInRaw
+  const digitsBeforeCaret = beforeCaret.replace(/\D/g, "").length
   const fractionDigitsBeforeCaret = caretAfterDecimal
-    ? rawValue.slice(decimalIndex + 1, caret - prefixLength).replace(/\D/g, "").length
+    ? rawValue.slice(commaIndexInRaw + 1, caret).replace(/\D/g, "").length
     : 0
-  const { displayValue, numericValue } = normalizeInput(input.value)
+
+  const { displayValue, numericValue } = normalizeInput(rawValue)
   display.value = displayValue
+  // Sinkronkan langsung ke DOM agar karakter non-digit yang ditolak tidak tertinggal
+  if (input.value !== displayValue) {
+    input.value = displayValue
+  }
   emit("update:modelValue", numericValue)
 
   nextTick(() => {
-    const updatedInput = input
     let nextCaret = displayValue.length
     if (caretAfterDecimal) {
-      const outputDecimalIndex = displayValue.indexOf(",")
-      if (outputDecimalIndex >= 0) {
-        nextCaret = Math.min(displayValue.length, outputDecimalIndex + 1 + fractionDigitsBeforeCaret)
+      const outputCommaIndex = displayValue.indexOf(",")
+      if (outputCommaIndex >= 0) {
+        nextCaret = Math.min(displayValue.length, outputCommaIndex + 1 + fractionDigitsBeforeCaret)
       }
     } else {
       nextCaret = 0
       let digitCount = 0
       while (nextCaret < displayValue.length && digitCount < digitsBeforeCaret) {
-        const character = displayValue[nextCaret]
-        if (character && /\d/.test(character)) digitCount += 1
+        const ch = displayValue[nextCaret]
+        if (ch && /\d/.test(ch)) digitCount += 1
         nextCaret += 1
       }
     }
-    updatedInput.setSelectionRange(nextCaret, nextCaret)
+    input.setSelectionRange(nextCaret, nextCaret)
   })
 }
 
 function onFocus() {
   editing.value = true
-  display.value = format(props.modelValue)
+  display.value = formatNumber(props.modelValue)
 }
 
 function onBlur() {
   editing.value = false
-  display.value = format(props.modelValue)
+  display.value = formatNumber(props.modelValue)
 }
 
 watch(
   () => props.modelValue,
   value => {
-    if (!editing.value) display.value = format(value)
+    if (!editing.value) {
+      display.value = formatNumber(value)
+    }
   },
   { immediate: true },
 )
@@ -125,7 +158,12 @@ watch(
     <InputGroupInput
       :model-value="display"
       type="text"
-      inputmode="decimal"
+      :inputmode="allowDecimal ? 'decimal' : 'numeric'"
+      :class="[
+        'tabular-nums',
+        props.class?.includes('text-right') ? 'text-right' : '',
+        props.inputClass,
+      ]"
       :placeholder="placeholder"
       :disabled="disabled"
       @input="onInput"

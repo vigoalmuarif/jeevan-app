@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Add01Icon, Alert02Icon, ReceiptText } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -24,6 +25,8 @@ import PurchaseInvoiceDetailDialog from './PurchaseInvoiceDetailDialog.vue'
 import PurchaseInvoiceFormDialog from './PurchaseInvoiceFormDialog.vue'
 import PurchasePaymentFormDialog from '../purchase-payment/PurchasePaymentFormDialog.vue'
 
+const route = useRoute()
+const router = useRouter()
 const { can } = useCan()
 const suppliers = ref<PurchaseInvoiceSupplier[]>([])
 const suppliersLoading = ref(false)
@@ -34,6 +37,8 @@ const supplierFilter = ref<string>()
 const overdueFilter = ref<string>()
 const selectedInvoice = ref<PurchaseInvoiceListItem>()
 const selectedDetail = ref<PurchaseInvoice>()
+const initialReceiptId = ref<number>()
+const initialSupplierId = ref<number>()
 const paymentSourceInvoice = ref<PurchaseInvoiceListItem>()
 const paymentSupplierId = ref<number>()
 const paymentInvoiceId = ref<number>()
@@ -78,10 +83,16 @@ const filters: DataTableFilterDef[] = [
 ]
 const columns = purchaseInvoiceColumns({
   onShow: row => void openDetail(row),
-  onEdit: row => { selectedInvoice.value = row; showForm.value = true },
+  onEdit: row => {
+    initialReceiptId.value = undefined
+    initialSupplierId.value = undefined
+    selectedInvoice.value = row
+    showForm.value = true
+  },
   onDelete: row => openConfirm('delete', row),
   onPost: row => openConfirm('post', row),
   onVoid: row => openConfirm('void', row),
+  onPay: row => startPayment(row),
 })
 const { table, refetch, loading, total, search, clearFilter, clearAllFilters, failedFetch } = useDataTable({
   endpoint: '/purchase/invoices',
@@ -121,11 +132,17 @@ function openConfirm(action: 'delete' | 'post' | 'void', row: PurchaseInvoiceLis
   showConfirm.value = true
 }
 
+let detailRequestSeq = 0
+
 async function openDetail(row: PurchaseInvoiceListItem) {
+  const seq = ++detailRequestSeq
   try {
-    selectedDetail.value = await purchaseInvoiceService.show(row.id)
+    const detail = await purchaseInvoiceService.show(row.id)
+    if (seq !== detailRequestSeq) return
+    selectedDetail.value = detail
     showDetail.value = true
   } catch (error) {
+    if (seq !== detailRequestSeq) return
     toast.error(normalizeError(error).message)
   }
 }
@@ -160,15 +177,51 @@ async function handleConfirm() {
 }
 
 function startCreate() {
+  initialReceiptId.value = undefined
+  initialSupplierId.value = undefined
   selectedInvoice.value = undefined
   showForm.value = true
 }
 
 async function onSaved(invoice: PurchaseInvoice) {
   toast.success(`Draft ${invoice.document_number} berhasil ${selectedInvoice.value ? 'diperbarui' : 'dibuat'}.`)
+  initialReceiptId.value = undefined
+  initialSupplierId.value = undefined
   selectedInvoice.value = undefined
   await refetch()
 }
+
+function consumeReceiptQuery(receiptParam: unknown, supplierParam: unknown) {
+  const receiptId = Number(receiptParam)
+  if (!Number.isFinite(receiptId) || receiptId <= 0) return
+  const supplierId = Number(supplierParam)
+  initialReceiptId.value = receiptId
+  initialSupplierId.value = Number.isFinite(supplierId) && supplierId > 0 ? supplierId : undefined
+  selectedInvoice.value = undefined
+  showForm.value = true
+  const { create_receipt_id: _r, supplier_id: _s, ...restQuery } = route.query
+  void router.replace({ query: restQuery })
+}
+
+watch(showForm, isOpen => {
+  if (!isOpen) {
+    initialReceiptId.value = undefined
+    initialSupplierId.value = undefined
+    selectedInvoice.value = undefined
+  }
+})
+
+watch(showPaymentForm, isOpen => {
+  if (!isOpen) {
+    paymentSourceInvoice.value = undefined
+    paymentSupplierId.value = undefined
+    paymentInvoiceId.value = undefined
+  }
+})
+
+watch(() => route.query.create_receipt_id, receiptId => {
+  if (receiptId) consumeReceiptQuery(receiptId, route.query.supplier_id)
+})
 
 function startPayment(invoice: PurchaseInvoiceListItem) {
   paymentSourceInvoice.value = invoice
@@ -188,7 +241,12 @@ async function onPaymentSaved(payment: PurchasePayment) {
   if (sourceInvoice) await openDetail(sourceInvoice)
 }
 
-onMounted(loadSuppliers)
+onMounted(async () => {
+  await loadSuppliers()
+  if (route.query.create_receipt_id) {
+    consumeReceiptQuery(route.query.create_receipt_id, route.query.supplier_id)
+  }
+})
 </script>
 
 <template>
@@ -204,7 +262,7 @@ onMounted(loadSuppliers)
         </div>
       </div>
       <div class="flex items-center justify-between gap-3 sm:justify-end">
-        <p class="text-sm text-muted-foreground"><span class="font-medium text-foreground">{{ formattedTotal }}</span> faktur</p>
+        <p class="text-sm text-muted-foreground tabular-nums"><span class="font-medium text-foreground">{{ formattedTotal }}</span> faktur</p>
         <Button v-if="can('purchase.invoice.create')" :disabled="suppliersLoading || suppliersFailed" @click="startCreate">
           <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Faktur Baru
         </Button>
@@ -276,6 +334,8 @@ onMounted(loadSuppliers)
       v-model:open="showForm"
       :selected-invoice="selectedInvoice"
       :suppliers="suppliers"
+      :initial-receipt-id="initialReceiptId"
+      :initial-supplier-id="initialSupplierId"
       @saved="onSaved"
     />
     <PurchaseInvoiceDetailDialog

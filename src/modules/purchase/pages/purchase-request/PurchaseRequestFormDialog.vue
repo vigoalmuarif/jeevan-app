@@ -17,14 +17,29 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
-import MoneyInput from "@/components/ui/input-group/MoneyInput.vue";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  MoneyInput,
+} from "@/components/ui/input-group";
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "@/components/ui/number-field";
+import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import ServerComboBox from "@/components/server-combobox/ServerComboBox.vue";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { normalizeError } from "@/lib/errors";
 import { toast } from "vue-sonner";
+import { useCan } from "@/core/composables/useCan";
 import type { ComboboxFetcher } from "@/core/composables/useComboBox";
 import { purchaseRequestService } from "../../services/purchase-request.service";
 import type {
@@ -34,16 +49,20 @@ import type {
   PurchaseRequestOptions,
   PurchaseRequestPayload,
   PurchaseRequestProductOption,
+  PurchaseRequestSource,
 } from "../../types/purchase-request.types";
 
 const open = defineModel<boolean>("open", { default: false });
 const props = defineProps<{
-  selectedRequest?: PurchaseRequestListItem;
+  selectedRequest?: PurchaseRequestListItem | PurchaseRequest;
   options: PurchaseRequestOptions;
 }>();
 const emit = defineEmits<{ saved: [request: PurchaseRequest] }>();
 
+let nextRowUid = 1
+
 type DraftItem = {
+  uid: number;
   selection: string | null;
   product_variant_id: number | null;
   unit_id: number | null;
@@ -57,13 +76,15 @@ type DraftItem = {
 type Draft = {
   warehouse_id: string;
   branch_id: string;
-  request_date: string;
-  required_date: string;
+  request_date: string | null;
+  required_date: string | null;
+  source: PurchaseRequestSource;
   notes: string;
   items: DraftItem[];
 };
 
 const emptyItem = (): DraftItem => ({
+  uid: nextRowUid++,
   selection: "",
   product_variant_id: null,
   unit_id: null,
@@ -78,25 +99,85 @@ const initialDraft = (): Draft => ({
   warehouse_id: "",
   branch_id: "",
   request_date: new Date().toISOString().slice(0, 10),
-  required_date: "",
+  required_date: null,
+  source: "manual",
   notes: "",
   items: [emptyItem()],
 });
 
+const { can } = useCan();
 const form = reactive<Draft>(initialDraft());
 const selectedProductOptions = reactive<
   Record<string, PurchaseRequestProductOption>
 >({});
 const loading = ref(false);
+const loadingLowStock = ref(false);
 const loadingFetch = ref(false);
 const loadingFetchError = ref(false);
+const includeUnassigned = ref(false);
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
+
+const prProductScope = computed(
+  () => props.options.settings.pr_product_scope ?? "branch_soft",
+);
+const selectedWarehouseType = computed(() => {
+  const wh = props.options.warehouses.find(
+    (w) => String(w.id) === form.warehouse_id,
+  );
+  return wh?.type ?? "storage";
+});
+const canToggleUnassigned = computed(
+  () => prProductScope.value === "branch_soft" && Boolean(form.branch_id),
+);
+const scopeHint = computed(() => {
+  if (prProductScope.value === "all") {
+    return form.branch_id
+      ? "Mode bebas: seluruh produk yang dapat dibeli tampil (katalog cabang diprioritaskan di atas)."
+      : "Mode PR Gudang: seluruh produk stok aktif yang dapat dibeli tersedia.";
+  }
+  if (prProductScope.value === "branch_strict") {
+    return form.branch_id
+      ? "Mode ketat cabang: hanya produk katalog cabang & bahan/non-jual yang dapat dipilih."
+      : "Mode PR Gudang: seluruh produk stok aktif yang dapat dibeli tersedia.";
+  }
+  if (prProductScope.value === "warehouse_type") {
+    return selectedWarehouseType.value === "distribution_center"
+      ? "Gudang Distribusi: seluruh produk stok aktif yang dapat dibeli tersedia."
+      : "Gudang Penyimpanan: mengikuti katalog cabang terhubung & produk bahan/non-jual.";
+  }
+  return form.branch_id
+    ? "Prioritas katalog cabang & bahan/non-jual (aktifkan toggle untuk memilih produk di luar katalog cabang)."
+    : "Mode PR Gudang: seluruh produk stok aktif yang dapat dibeli tersedia.";
+});
 
 const isEdit = computed(() => !!props.selectedRequest);
 const numberFormat = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 4,
 });
+const subtotalNumberFormat = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 0,
+});
+const currencyFormat = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  maximumFractionDigits: 0,
+});
+function itemSubtotal(item: DraftItem): number {
+  const qty = Number(item.unit_quantity) || 0;
+  const price = Number(item.estimated_unit_price) || 0;
+  return Math.round(qty * price * 100) / 100;
+}
+
+const estimatedTotal = computed(() =>
+  form.items.reduce((sum, item) => sum + itemSubtotal(item), 0),
+);
+const filledItemCount = computed(
+  () => form.items.filter((item) => item.product_variant_id !== null).length,
+);
+const totalRequestedQty = computed(() =>
+  form.items.reduce((sum, item) => sum + (Number(item.unit_quantity) || 0), 0),
+);
 const warehouseOptions = computed(() =>
   props.options.warehouses.map((warehouse) => ({
     value: String(warehouse.id),
@@ -141,6 +222,7 @@ function getProductUnitsFetcher(item: DraftItem): ComboboxFetcher {
         ...params,
         warehouse_id: form.warehouse_id || undefined,
         branch_id: form.branch_id || undefined,
+        include_unassigned: includeUnassigned.value ? 1 : undefined,
         exclude_variant_ids: selectedProductIds(item),
       },
       requestOptions,
@@ -188,11 +270,14 @@ function setSelectedOption(
     toast.warning("Produk tersebut sudah ada dalam daftar Purchase Request.");
     return;
   }
+  const previousVariantId = item.product_variant_id;
   item.selection = String(option.product_variant_id);
   selectedProductOptions[item.selection] = option;
   item.product_variant_id = option.product_variant_id;
   item.on_hand_base_quantity = option.on_hand_stock ?? 0;
-  if (option.suggested_supplier_id && !item.suggested_supplier_id) {
+  if (previousVariantId !== option.product_variant_id) {
+    item.suggested_supplier_id = option.suggested_supplier_id ?? null;
+  } else if (option.suggested_supplier_id && !item.suggested_supplier_id) {
     item.suggested_supplier_id = option.suggested_supplier_id;
   }
   const baseUnit = option.units.find((unit) => unit.is_base) ?? option.units[0];
@@ -227,6 +312,7 @@ function resetForm() {
   Object.keys(selectedProductOptions).forEach(
     (key) => delete selectedProductOptions[key],
   );
+  includeUnassigned.value = false;
   errors.value = {};
   generalError.value = "";
   loadingFetchError.value = false;
@@ -234,6 +320,70 @@ function resetForm() {
 
 function addItem() {
   form.items.push(emptyItem());
+}
+
+async function fillFromLowStock() {
+  const warehouseId = Number(form.warehouse_id);
+  if (!warehouseId || loadingLowStock.value) {
+    toast.warning("Pilih gudang kebutuhan terlebih dahulu.");
+    return;
+  }
+
+  loadingLowStock.value = true;
+  try {
+    const branchId = form.branch_id ? Number(form.branch_id) : null;
+    const suggestions = await purchaseRequestService.getLowStockSuggestions(
+      warehouseId,
+      branchId,
+    );
+
+    if (suggestions.length === 0) {
+      toast.info("Tidak ada produk di bawah stok minimum pada gudang ini.");
+      return;
+    }
+
+    const existingVariantIds = new Set(
+      form.items
+        .map((i) => i.product_variant_id)
+        .filter((id): id is number => id !== null),
+    );
+
+    const newRows: DraftItem[] = [];
+    for (const s of suggestions) {
+      if (existingVariantIds.has(s.product_variant_id)) continue;
+      selectedProductOptions[String(s.product_variant_id)] = s;
+      newRows.push({
+        uid: nextRowUid++,
+        selection: String(s.product_variant_id),
+        product_variant_id: s.product_variant_id,
+        unit_id: s.suggested_unit_id,
+        unit_quantity: s.suggested_quantity,
+        on_hand_base_quantity: s.on_hand_stock,
+        suggested_supplier_id: s.suggested_supplier_id,
+        estimated_unit_price: s.estimated_unit_price,
+        notes: `Stok ${s.on_hand_stock} < Min ${s.min_quantity}`,
+      });
+    }
+
+    if (newRows.length === 0) {
+      toast.info("Seluruh produk stok minimum sudah ada di daftar item.");
+      return;
+    }
+
+    // Ganti baris pertama jika masih kosong
+    if (form.items.length === 1 && form.items[0]?.product_variant_id === null) {
+      form.items.splice(0, 1, ...newRows);
+    } else {
+      form.items.push(...newRows);
+    }
+
+    form.source = "low_stock";
+    toast.success(`${newRows.length} item stok minimum berhasil ditambahkan.`);
+  } catch (err) {
+    toast.error(normalizeError(err).message);
+  } finally {
+    loadingLowStock.value = false;
+  }
 }
 
 function removeItem(index: number) {
@@ -245,6 +395,10 @@ function itemError(index: number) {
     errors.value[`items.${index}.unit_quantity`] ??
     errors.value[`items.${index}.unit_id`] ??
     errors.value[`items.${index}.product_variant_id`] ??
+    errors.value[`items.${index}.estimated_unit_price`] ??
+    errors.value[`items.${index}.suggested_supplier_id`] ??
+    errors.value[`items.${index}.on_hand_base_quantity`] ??
+    errors.value[`items.${index}.notes`] ??
     ""
   );
 }
@@ -253,10 +407,24 @@ async function fetchRequest() {
   if (!props.selectedRequest) return;
   loadingFetch.value = true;
   loadingFetchError.value = false;
+  generalError.value = "";
   try {
     const pr = await purchaseRequestService.show(props.selectedRequest.id);
     const items = pr.items.map((item) => {
       const selection = String(item.product_variant_id);
+      const fallbackUnit = {
+        unit_id: item.unit_id,
+        unit_name: item.unit_name ?? "Satuan tidak tersedia",
+        unit_code: item.unit_code ?? "",
+        conversion_rate: Number(item.conversion_rate) || 1,
+        is_base: Number(item.conversion_rate) === 1,
+        unit_cost: Number(item.estimated_unit_price) || 0,
+      };
+      const resolvedUnits =
+        item.available_units && item.available_units.length > 0
+          ? item.available_units
+          : [fallbackUnit];
+
       const option: PurchaseRequestProductOption = {
         selection,
         label: `${item.product_name ?? "Produk tidak tersedia"}${item.variant_name ? ` / ${item.variant_name}` : ""} · SKU ${item.sku ?? "-"}`,
@@ -265,22 +433,14 @@ async function fetchRequest() {
         product_variant_id: item.product_variant_id,
         variant_name: item.variant_name,
         sku: item.sku ?? "",
-        can_be_sold: true,
+        can_be_sold: item.can_be_sold ?? true,
         on_hand_stock: Number(item.on_hand_base_quantity) || 0,
         suggested_supplier_id: item.suggested_supplier_id,
-        units: [
-          {
-            unit_id: item.unit_id,
-            unit_name: item.unit_name ?? "Satuan tidak tersedia",
-            unit_code: item.unit_code ?? "",
-            conversion_rate: Number(item.conversion_rate) || 1,
-            is_base: true,
-            unit_cost: Number(item.estimated_unit_price) || 0,
-          },
-        ],
+        units: resolvedUnits,
       };
       selectedProductOptions[selection] = option;
       return {
+        uid: nextRowUid++,
         selection,
         product_variant_id: item.product_variant_id,
         unit_id: item.unit_id,
@@ -296,7 +456,8 @@ async function fetchRequest() {
       warehouse_id: String(pr.warehouse_id),
       branch_id: pr.branch_id ? String(pr.branch_id) : "",
       request_date: pr.request_date,
-      required_date: pr.required_date ?? "",
+      required_date: pr.required_date ?? null,
+      source: pr.source ?? "manual",
       notes: pr.notes ?? "",
       items: items.length > 0 ? items : [emptyItem()],
     });
@@ -328,6 +489,18 @@ async function submit() {
     return;
   }
 
+  if (
+    form.required_date &&
+    form.request_date &&
+    form.required_date < form.request_date
+  ) {
+    errors.value = {
+      required_date:
+        "Tanggal dibutuhkan tidak boleh lebih awal dari tanggal permintaan.",
+    };
+    return;
+  }
+
   loading.value = true;
   errors.value = {};
   generalError.value = "";
@@ -335,9 +508,10 @@ async function submit() {
   const payload: PurchaseRequestPayload = {
     warehouse_id: Number(form.warehouse_id),
     branch_id: form.branch_id ? Number(form.branch_id) : null,
-    request_date: form.request_date,
+    request_date: form.request_date ?? "",
     required_date: form.required_date || null,
-    notes: form.notes || undefined,
+    source: form.source,
+    notes: form.notes.trim() ? form.notes : null,
     items: form.items.map(
       (item): PurchaseRequestItemPayload => ({
         product_variant_id: Number(item.product_variant_id),
@@ -347,7 +521,10 @@ async function submit() {
         suggested_supplier_id: item.suggested_supplier_id
           ? Number(item.suggested_supplier_id)
           : null,
-        estimated_unit_price: Number(item.estimated_unit_price) || null,
+        estimated_unit_price:
+          item.estimated_unit_price === ""
+            ? null
+            : Number(item.estimated_unit_price),
         notes: item.notes || undefined,
       }),
     ),
@@ -374,7 +551,7 @@ async function submit() {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-7xl"
+      class="h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-8xl"
     >
       <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
@@ -471,9 +648,9 @@ async function submit() {
 
               <Field :data-invalid="!!errors.request_date">
                 <FieldLabel required>Tanggal Permintaan</FieldLabel>
-                <Input
+                <DatePicker
                   v-model="form.request_date"
-                  type="date"
+                  placeholder="Pilih tanggal permintaan"
                   :aria-invalid="!!errors.request_date"
                 />
                 <FieldError :errors="[errors.request_date]" />
@@ -481,9 +658,11 @@ async function submit() {
 
               <Field :data-invalid="!!errors.required_date">
                 <FieldLabel>Tanggal Dibutuhkan</FieldLabel>
-                <Input
+                <DatePicker
                   v-model="form.required_date"
-                  type="date"
+                  placeholder="Pilih tanggal dibutuhkan"
+                  :min-date="form.request_date || undefined"
+                  clearable
                   :aria-invalid="!!errors.required_date"
                 />
                 <FieldError :errors="[errors.required_date]" />
@@ -500,31 +679,56 @@ async function submit() {
             <div class="min-w-0">
               <h3 class="text-sm font-semibold">Item Purchase Request</h3>
               <p class="text-xs text-muted-foreground">
-                Tentukan produk, varian, dan kuantitas yang dibutuhkan.
+                {{ scopeHint }}
               </p>
             </div>
-            <Button type="button" variant="outline" size="sm" @click="addItem">
-              <HugeiconsIcon
-                :icon="Add01Icon"
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-              Tambah Item
-            </Button>
+            <div class="flex flex-wrap items-center gap-2">
+              <label
+                v-if="canToggleUnassigned"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground select-none"
+              >
+                <input
+                  v-model="includeUnassigned"
+                  type="checkbox"
+                  class="size-3.5 rounded border-input accent-primary"
+                />
+                <span>Tampilkan di luar katalog cabang</span>
+              </label>
+              <Button
+                v-if="can('purchase.request.recommend') || can('purchase.request.create') || can('purchase.request.update')"
+                type="button"
+                variant="secondary"
+                size="sm"
+                :disabled="!form.warehouse_id || isWarehouseBranchMismatch || loadingLowStock"
+                @click="fillFromLowStock"
+              >
+                <Spinner v-if="loadingLowStock" class="mr-1.5 size-3.5" />
+                Isi dari Stok Minimum
+              </Button>
+              <Button type="button" variant="outline" size="sm" @click="addItem">
+                <HugeiconsIcon
+                  :icon="Add01Icon"
+                  data-icon="inline-start"
+                  aria-hidden="true"
+                />
+                Tambah Item
+              </Button>
+            </div>
           </header>
 
           <div
             class="w-full min-w-0 max-w-full overflow-x-auto overflow-y-visible rounded-b-xl border-t overscroll-x-contain"
           >
-            <table class="w-full min-w-[1180px] table-fixed text-left text-sm">
+            <table class="w-full min-w-[1260px] table-fixed text-left text-sm">
               <colgroup>
-                <col class="w-[5%]" />
-                <col class="w-[30%]" />
-                <col class="w-[12%]" />
-                <col class="w-[9%]" />
+                <col class="w-[4%]" />
+                <col class="w-[23%]" />
+                <col class="w-[11%]" />
+                <col class="w-[11%]" />
                 <col class="w-[14%]" />
-                <col class="w-[16%]" />
-                <col class="w-[10%]" />
+                <col class="w-[11%]" />
+                <col class="w-[13%]" />
+                <col class="w-[9%]" />
                 <col class="w-[4%]" />
               </colgroup>
               <thead class="border-b bg-muted/95 text-xs text-muted-foreground">
@@ -532,8 +736,9 @@ async function submit() {
                   <th class="w-12 p-3 text-center">No.</th>
                   <th class="p-3">Produk / Varian</th>
                   <th class="p-3">Satuan</th>
-                  <th class="p-3 text-right">Jumlah</th>
+                  <th class="p-3 text-center">Jumlah</th>
                   <th class="p-3 text-right">Estimasi Harga</th>
+                  <th class="p-3 text-right">Subtotal</th>
                   <th class="p-3">Supplier Usulan</th>
                   <th class="p-3">Catatan Item</th>
                   <th class="p-3 text-center"></th>
@@ -542,15 +747,15 @@ async function submit() {
               <tbody class="divide-y">
                 <tr
                   v-for="(item, index) in form.items"
-                  :key="index"
+                  :key="item.uid"
                   class="align-top hover:bg-muted/10"
                 >
                   <td class="p-2 text-center align-top text-muted-foreground">
                     {{ index + 1 }}
                   </td>
-                  <td class="w-[30%] min-w-0 p-2 align-top">
+                  <td class="w-[27%] min-w-0 p-2 align-top">
                     <ServerComboBox
-                      :key="`combobox-${index}-${form.branch_id || 'all'}-${form.warehouse_id || 'all'}-${selectedProductIds(item).join(',')}`"
+                      :key="`combobox-${item.uid}-${form.branch_id || 'all'}-${form.warehouse_id || 'all'}-${includeUnassigned ? 'unassigned' : 'scoped'}`"
                       v-model="item.selection"
                       :fetcher="getProductUnitsFetcher(item)"
                       value-key="selection"
@@ -580,6 +785,12 @@ async function submit() {
                         :class="findOption(item.selection)?.can_be_sold ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground border'"
                       >
                         {{ findOption(item.selection)?.can_be_sold ? "Dijual" : "Non-Jual / Bahan" }}
+                      </span>
+                      <span
+                        v-if="findOption(item.selection)?.can_be_sold && findOption(item.selection)?.is_in_branch_catalog === false"
+                        class="inline-flex items-center rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+                      >
+                        Di Luar Katalog Cabang
                       </span>
                       <span>Stok gudang: <strong class="text-foreground">{{ numberFormat.format(Number(item.on_hand_base_quantity) || 0) }}</strong></span>
                     </div>
@@ -611,14 +822,32 @@ async function submit() {
                   </td>
 
                   <td class="min-w-0 p-2 text-right align-top">
-                    <Input
-                      v-model="item.unit_quantity"
-                      type="number"
-                      step="any"
-                      min="0"
-                      class="text-right"
-                      placeholder="0"
-                    />
+                    <NumberField
+                      :model-value="
+                        item.unit_quantity === ''
+                          ? undefined
+                          : Number(item.unit_quantity)
+                      "
+                      :min="0"
+                      :step="1"
+                      :format-options="{ maximumFractionDigits: 4 }"
+                      locale="id-ID"
+                      @update:model-value="
+                        (val) =>
+                          (item.unit_quantity =
+                            val === undefined || Number.isNaN(val) ? '' : val)
+                      "
+                    >
+                      <NumberFieldContent>
+                        <NumberFieldDecrement />
+                        <NumberFieldInput
+                          placeholder="0"
+                          class="tabular-nums"
+                          :aria-invalid="!!errors[`items.${index}.unit_quantity`]"
+                        />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
                   </td>
 
                   <td class="min-w-0 p-2 text-right align-top">
@@ -627,6 +856,18 @@ async function submit() {
                       class="text-right"
                       placeholder="0"
                     />
+                  </td>
+
+                  <td class="min-w-0 p-2 text-right align-top">
+                    <InputGroup class="bg-muted/30">
+                      <InputGroupAddon><span>Rp</span></InputGroupAddon>
+                      <InputGroupInput
+                        :model-value="subtotalNumberFormat.format(itemSubtotal(item))"
+                        readonly
+                        tabindex="-1"
+                        class="text-right font-medium tabular-nums"
+                      />
+                    </InputGroup>
                   </td>
 
                   <td class="min-w-0 p-2 align-top">
@@ -674,27 +915,65 @@ async function submit() {
           </div>
         </section>
 
-        <!-- Catatan PR -->
-        <section class="min-w-0 shrink-0 overflow-hidden rounded-xl border">
-          <header class="min-w-0 bg-primary/5 px-4 py-3">
-            <h3 class="text-sm font-semibold">Catatan Purchase Request</h3>
-            <p class="text-xs text-muted-foreground">
-              Tambahkan alasan permintaan atau informasi penting lainnya.
-            </p>
-          </header>
-          <div class="min-w-0 p-4">
-            <Field class="min-w-0" :data-invalid="!!errors.notes">
-              <Textarea
-                v-model="form.notes"
-                rows="2"
-                placeholder="Alasan permintaan, target penggunaan, atau informasi penting lainnya..."
-                class="w-full min-w-0 resize-y"
-                :aria-invalid="!!errors.notes"
-              />
-              <FieldError :errors="[errors.notes]" />
-            </Field>
-          </div>
-        </section>
+        <!-- Catatan & Ringkasan PR -->
+        <div class="grid min-w-0 shrink-0 grid-cols-1 gap-4 lg:grid-cols-3">
+          <section class="min-w-0 overflow-hidden rounded-xl border lg:col-span-2 flex flex-col">
+            <header class="min-w-0 bg-primary/5 px-4 py-3">
+              <h3 class="text-sm font-semibold">Catatan Purchase Request</h3>
+              <p class="text-xs text-muted-foreground">
+                Tambahkan alasan permintaan atau informasi penting lainnya.
+              </p>
+            </header>
+            <div class="min-w-0 flex-1 p-4">
+              <Field class="min-w-0 h-full" :data-invalid="!!errors.notes">
+                <Textarea
+                  v-model="form.notes"
+                  rows="4"
+                  placeholder="Alasan permintaan, target penggunaan, atau informasi penting lainnya..."
+                  class="w-full min-w-0 resize-y"
+                  :aria-invalid="!!errors.notes"
+                />
+                <FieldError :errors="[errors.notes]" />
+              </Field>
+            </div>
+          </section>
+
+          <section class="min-w-0 overflow-hidden rounded-xl border flex flex-col">
+            <header class="min-w-0 bg-primary/5 px-4 py-3">
+              <h3 class="text-sm font-semibold">Ringkasan PR</h3>
+              <p class="text-xs text-muted-foreground">
+                Estimasi nilai permintaan pembelian.
+              </p>
+            </header>
+            <div class="flex flex-1 flex-col justify-between gap-3 p-4 text-sm">
+              <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-muted-foreground">Jumlah Item</span>
+                  <span class="font-medium tabular-nums">
+                    {{ numberFormat.format(filledItemCount) }} item
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-muted-foreground">Total Qty Diminta</span>
+                  <span class="font-medium tabular-nums">
+                    {{ numberFormat.format(totalRequestedQty) }}
+                  </span>
+                </div>
+              </div>
+              <div class="flex flex-col gap-2">
+                <Separator />
+                <div class="flex items-baseline justify-between gap-2 pt-1">
+                  <span class="text-sm font-medium text-muted-foreground">
+                    Total Estimasi
+                  </span>
+                  <span class="text-base font-semibold text-foreground tabular-nums">
+                    {{ currencyFormat.format(estimatedTotal) }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
 
         </div>
         <DialogFooter class="mx-0 mb-0 shrink-0 border-t px-4 py-4 sm:px-6">

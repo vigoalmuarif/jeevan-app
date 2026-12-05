@@ -12,16 +12,27 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import ComboboxSelect from "@/components/ui/combobox/ComboboxSelect.vue";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import MoneyInput from "@/components/ui/input-group/MoneyInput.vue";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  MoneyInput,
+} from "@/components/ui/input-group";
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "@/components/ui/number-field";
 import { Textarea } from "@/components/ui/textarea";
 import ServerComboBox from "@/components/server-combobox/ServerComboBox.vue";
 import {
@@ -47,12 +58,16 @@ import type { GoodsReceiptProductOption } from "../../types/goods-receipt.types"
 
 const open = defineModel<boolean>("open", { default: false });
 const props = defineProps<{
-  selectedOrder?: PurchaseOrderListItem;
+  selectedOrder?: PurchaseOrderListItem | PurchaseOrder;
   options: PurchaseOrderOptions;
 }>();
 const emit = defineEmits<{ saved: [order: PurchaseOrder] }>();
 
+let nextRowUid = 1;
+
 type DraftItem = {
+  uid: number;
+  id?: number;
   selection: string | null;
   product_variant_id: number | null;
   unit_id: number | null;
@@ -68,8 +83,8 @@ type Draft = {
   supplier_id: string;
   warehouse_id: string;
   branch_id: string;
-  order_date: string;
-  expected_date: string;
+  order_date: string | null;
+  expected_date: string | null;
   is_tax_inclusive: boolean;
   discount_type: "percent" | "amount" | "";
   discount_value: number | string;
@@ -85,6 +100,7 @@ function currentLocalDate() {
 }
 
 const emptyItem = (): DraftItem => ({
+  uid: nextRowUid++,
   selection: "",
   product_variant_id: null,
   unit_id: null,
@@ -101,7 +117,7 @@ const initialDraft = (): Draft => ({
   warehouse_id: "",
   branch_id: "",
   order_date: currentLocalDate(),
-  expected_date: "",
+  expected_date: null,
   is_tax_inclusive: props.options.settings?.prices_include_tax ?? false,
   discount_type: "",
   discount_value: 0,
@@ -123,6 +139,12 @@ const sourcePurchaseRequests = ref<
 >([]);
 
 const isEdit = computed(() => !!props.selectedOrder);
+const isPrLinkedEdit = computed(
+  () => isEdit.value && sourcePurchaseRequests.value.length > 0,
+);
+const subtotalNumberFormat = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 0,
+});
 const currencyFormat = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
@@ -179,15 +201,29 @@ const fetchProductUnits: ComboboxFetcher = (search, params, requestOptions) =>
   );
 
 function setHeaderDiscountType(value: unknown) {
-  form.discount_type = value === "percent" || value === "amount" ? value : "";
+  const next = value === "percent" || value === "amount" ? value : "";
+  if (form.discount_type !== next) {
+    form.discount_type = next;
+    form.discount_value = 0;
+  }
 }
 
 function setItemDiscountType(item: DraftItem, value: unknown) {
-  item.discount_type = value === "percent" || value === "amount" ? value : "";
+  const next = value === "percent" || value === "amount" ? value : "";
+  if (item.discount_type !== next) {
+    item.discount_type = next;
+    item.discount_value = 0;
+  }
 }
 
 function findOption(selection: string | null) {
   return selection ? selectedProductOptions[selection] : undefined;
+}
+
+function isOutsideSupplierCatalog(item: DraftItem): boolean {
+  if (!form.supplier_id || !item.selection) return false;
+  const ids = findOption(item.selection)?.catalog_supplier_ids ?? [];
+  return ids.length > 0 && !ids.includes(Number(form.supplier_id));
 }
 
 function selectedProductIds(item: DraftItem) {
@@ -205,7 +241,8 @@ function setSelectedOption(
   option: GoodsReceiptProductOption | null,
 ) {
   if (!option) {
-    Object.assign(item, emptyItem());
+    const preservedUid = item.uid;
+    Object.assign(item, emptyItem(), { uid: preservedUid, id: undefined });
     return;
   }
   if (selectedProductIds(item).includes(option.product_variant_id)) {
@@ -220,8 +257,17 @@ function setSelectedOption(
   item.product_variant_id = option.product_variant_id;
   const baseUnit = option.units.find((unit) => unit.is_base) ?? option.units[0];
   item.unit_id = baseUnit?.unit_id ?? null;
-  // Prefill default purchase cost dari data unit
-  item.unit_price = Number(baseUnit?.unit_cost) || 0;
+  // Prefill harga beli: prioritas harga kontrak -> harga beli terakhir -> master cost
+  item.unit_price = Number(baseUnit?.suggested_unit_price ?? baseUnit?.unit_cost) || 0;
+  // Auto-isi estimasi tiba dari lead_time_days katalog supplier jika expected_date masih kosong
+  const leadTimeDays = option.supplier_catalog?.lead_time_days;
+  if (!form.expected_date && leadTimeDays && leadTimeDays > 0 && form.order_date) {
+    const dt = new Date(`${form.order_date}T00:00:00`);
+    dt.setDate(dt.getDate() + leadTimeDays);
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getDate()).padStart(2, "0");
+    form.expected_date = `${dt.getFullYear()}-${mm}-${dd}`;
+  }
   item.tax_rate =
     option.tax_rate === null || option.tax_rate === undefined
       ? Number(props.options.settings?.default_tax_rate ?? 11)
@@ -231,8 +277,16 @@ function setSelectedOption(
 watch(
   () => form.supplier_id,
   (supplierId, previousSupplierId) => {
-    if (previousSupplierId && supplierId !== previousSupplierId) {
-      for (const item of form.items) setSelectedOption(item, null);
+    if (
+      !loadingFetch.value &&
+      previousSupplierId &&
+      supplierId &&
+      supplierId !== previousSupplierId &&
+      form.items.some((item) => item.product_variant_id !== null)
+    ) {
+      toast.info(
+        "Supplier diganti. Pastikan harga beli setiap item sudah sesuai dengan supplier baru.",
+      );
     }
   },
 );
@@ -243,12 +297,13 @@ function setSelectedUnit(item: DraftItem, value: unknown) {
   const selectedUnit = findOption(item.selection)?.units.find(
     (unit) => unit.unit_id === item.unit_id,
   );
+  const resolvedPrice = selectedUnit?.suggested_unit_price ?? selectedUnit?.unit_cost;
   if (
     selectedUnit &&
-    selectedUnit.unit_cost !== null &&
-    selectedUnit.unit_cost !== undefined
+    resolvedPrice !== null &&
+    resolvedPrice !== undefined
   ) {
-    item.unit_price = Number(selectedUnit.unit_cost) || 0;
+    item.unit_price = Number(resolvedPrice) || 0;
   }
 }
 
@@ -296,11 +351,26 @@ function lineSubtotal(item: DraftItem) {
 
 const summary = computed(() => {
   const rowValues = form.items.map((item) => {
+    const gross =
+      Math.max(0, Number(item.unit_quantity) || 0) *
+      Math.max(0, Number(item.unit_price) || 0);
+    const itemDiscount = discount(
+      gross,
+      item.discount_type,
+      Number(item.discount_value) || 0,
+    );
     return {
-      afterDiscount: lineSubtotal(item),
+      gross,
+      itemDiscount,
+      afterDiscount: gross - itemDiscount,
       taxRate: Math.max(0, Number(item.tax_rate) || 0),
     };
   });
+  const grossTotal = rowValues.reduce((sum, row) => sum + row.gross, 0);
+  const itemDiscountTotal = rowValues.reduce(
+    (sum, row) => sum + row.itemDiscount,
+    0,
+  );
   const basis = rowValues.reduce((sum, row) => sum + row.afterDiscount, 0);
   const totalDiscount = discount(
     basis,
@@ -325,7 +395,13 @@ const summary = computed(() => {
     },
     { subtotal: 0, tax: 0, total: 0 },
   );
-  return { ...totals, basis, discount: totalDiscount };
+  return {
+    ...totals,
+    gross: grossTotal,
+    itemDiscount: itemDiscountTotal,
+    basis,
+    discount: totalDiscount,
+  };
 });
 
 function validateForm(): boolean {
@@ -345,13 +421,15 @@ function validateForm(): boolean {
     validationErrors.expected_date =
       "Estimasi kedatangan tidak boleh sebelum tanggal order.";
   }
-  if (
-    form.discount_type &&
-    (Number(form.discount_value) < 0 ||
-      !Number.isFinite(Number(form.discount_value)))
-  ) {
-    validationErrors.discount_value =
-      "Nilai diskon harus berupa angka nol atau lebih.";
+  if (form.discount_type) {
+    const headerDiscount = Number(form.discount_value);
+    if (!Number.isFinite(headerDiscount) || headerDiscount < 0) {
+      validationErrors.discount_value =
+        "Nilai diskon harus berupa angka nol atau lebih.";
+    } else if (form.discount_type === "percent" && headerDiscount > 100) {
+      validationErrors.discount_value =
+        "Diskon persentase tidak boleh melebihi 100%.";
+    }
   }
   if (form.items.length === 0)
     validationErrors.items = "Tambahkan minimal satu barang.";
@@ -381,13 +459,15 @@ function validateForm(): boolean {
       validationErrors[`${prefix}.unit_price`] =
         "Harga beli harus berupa angka nol atau lebih.";
     }
-    if (
-      item.discount_type &&
-      (!Number.isFinite(Number(item.discount_value)) ||
-        Number(item.discount_value) < 0)
-    ) {
-      validationErrors[`${prefix}.discount_value`] =
-        "Nilai diskon harus berupa angka nol atau lebih.";
+    if (item.discount_type) {
+      const itemDiscount = Number(item.discount_value);
+      if (!Number.isFinite(itemDiscount) || itemDiscount < 0) {
+        validationErrors[`${prefix}.discount_value`] =
+          "Nilai diskon harus berupa angka nol atau lebih.";
+      } else if (item.discount_type === "percent" && itemDiscount > 100) {
+        validationErrors[`${prefix}.discount_value`] =
+          "Diskon persentase tidak boleh melebihi 100%.";
+      }
     }
     if (item.tax_rate !== "") {
       const taxRate = Number(item.tax_rate);
@@ -408,14 +488,37 @@ function validateForm(): boolean {
   return true;
 }
 
+let fetchRequestSeq = 0;
+
 async function fetchOrder() {
   if (!props.selectedOrder) return;
+  const seq = ++fetchRequestSeq;
   loadingFetch.value = true;
   loadingFetchError.value = false;
+  generalError.value = "";
+  errors.value = {};
+  sourcePurchaseRequests.value = [];
+  Object.keys(selectedProductOptions).forEach(
+    (key) => delete selectedProductOptions[key],
+  );
   try {
     const order = await purchaseOrderService.show(props.selectedOrder.id);
+    if (seq !== fetchRequestSeq || !open.value) return;
     const items = order.items.map((item) => {
       const selection = String(item.product_variant_id);
+      const fallbackUnit = {
+        unit_id: item.unit_id,
+        unit_name: item.unit_name ?? "Satuan tidak tersedia",
+        unit_code: item.unit_code ?? "",
+        conversion_rate: item.conversion_rate,
+        is_base: Number(item.conversion_rate) === 1,
+        unit_cost: item.unit_price,
+      };
+      const resolvedUnits =
+        item.available_units && item.available_units.length > 0
+          ? item.available_units
+          : [fallbackUnit];
+
       const option: GoodsReceiptProductOption = {
         selection,
         label: `${item.product_name ?? "Produk tidak tersedia"}${item.variant_name ? ` / ${item.variant_name}` : ""} · SKU ${item.sku ?? "-"}`,
@@ -424,20 +527,14 @@ async function fetchOrder() {
         product_variant_id: item.product_variant_id,
         variant_name: item.variant_name ?? null,
         sku: item.sku ?? "",
-        units: [
-          {
-            unit_id: item.unit_id,
-            unit_name: item.unit_name ?? "Satuan tidak tersedia",
-            unit_code: item.unit_code ?? "",
-            conversion_rate: item.conversion_rate,
-            is_base: false,
-            unit_cost: item.unit_price,
-          },
-        ],
+        units: resolvedUnits,
         tax_rate: Number(item.tax_rate),
+        catalog_supplier_ids: item.catalog_supplier_ids ?? [],
       };
       selectedProductOptions[selection] = option;
       return {
+        uid: nextRowUid++,
+        id: item.id,
         selection,
         product_variant_id: item.product_variant_id,
         unit_id: item.unit_id,
@@ -455,7 +552,7 @@ async function fetchOrder() {
       warehouse_id: String(order.warehouse_id),
       branch_id: order.branch_id ? String(order.branch_id) : "",
       order_date: order.order_date,
-      expected_date: order.expected_date ?? "",
+      expected_date: order.expected_date ?? null,
       is_tax_inclusive: order.is_tax_inclusive,
       discount_type: order.discount_type ?? "",
       discount_value: Number(order.discount_value),
@@ -464,10 +561,13 @@ async function fetchOrder() {
     });
     sourcePurchaseRequests.value = order.purchase_requests ?? [];
   } catch (error) {
+    if (seq !== fetchRequestSeq || !open.value) return;
     loadingFetchError.value = true;
     generalError.value = normalizeError(error).message;
   } finally {
-    loadingFetch.value = false;
+    if (seq === fetchRequestSeq) {
+      loadingFetch.value = false;
+    }
   }
 }
 
@@ -476,9 +576,13 @@ watch(open, (isOpen) => {
     if (props.selectedOrder) {
       void fetchOrder();
     } else {
+      fetchRequestSeq += 1;
+      loadingFetch.value = false;
       resetForm();
     }
   } else {
+    fetchRequestSeq += 1;
+    loadingFetch.value = false;
     resetForm();
   }
 });
@@ -494,22 +598,23 @@ async function submit() {
     supplier_id: Number(form.supplier_id),
     warehouse_id: Number(form.warehouse_id),
     branch_id: form.branch_id ? Number(form.branch_id) : null,
-    order_date: form.order_date,
+    order_date: form.order_date ?? "",
     expected_date: form.expected_date || null,
     is_tax_inclusive: form.is_tax_inclusive,
-    discount_type: form.discount_type || undefined,
+    discount_type: form.discount_type || null,
     discount_value: form.discount_type ? Number(form.discount_value) : 0,
-    notes: form.notes || undefined,
+    notes: form.notes.trim() ? form.notes : null,
     items: form.items.map(
       (item): PurchaseOrderItemPayload => ({
+        ...(item.id ? { id: item.id } : {}),
         product_variant_id: Number(item.product_variant_id),
         unit_id: Number(item.unit_id),
         unit_quantity: Number(item.unit_quantity),
         unit_price: Number(item.unit_price),
-        discount_type: item.discount_type || undefined,
+        discount_type: item.discount_type || null,
         discount_value: item.discount_type ? Number(item.discount_value) : 0,
         tax_rate: item.tax_rate !== "" ? Number(item.tax_rate) : undefined,
-        notes: item.notes || undefined,
+        notes: item.notes.trim() ? item.notes : null,
       }),
     ),
   };
@@ -535,9 +640,10 @@ async function submit() {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-7xl"
+      class="flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-7xl"
+      @interact-outside.prevent
     >
-      <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
+      <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
           <div
             class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
@@ -560,17 +666,43 @@ async function submit() {
 
       <div
         v-if="loadingFetch"
-        class="flex min-h-60 items-center justify-center"
+        class="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        <Spinner class="size-8" />
+        <div
+          class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-12 text-muted-foreground sm:px-6"
+        >
+          <Spinner class="size-8" />
+          <p class="text-sm">Memuat detail Purchase Order...</p>
+        </div>
+        <div class="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
+          <Button type="button" variant="outline" @click="open = false">
+            Batal
+          </Button>
+          <Button type="button" disabled>
+            <Spinner data-icon="inline-start" />
+            Simpan Perubahan
+          </Button>
+        </div>
       </div>
 
-      <div v-else-if="loadingFetchError" class="flex flex-col gap-4 py-4">
-        <Alert variant="destructive">
-          <AlertTitle>Gagal memuat Purchase Order</AlertTitle>
-          <AlertDescription>{{ generalError }}</AlertDescription>
-        </Alert>
-        <Button variant="outline" @click="fetchOrder">Coba lagi</Button>
+      <div
+        v-else-if="loadingFetchError"
+        class="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 sm:px-6">
+          <Alert variant="destructive">
+            <AlertTitle>Gagal memuat Purchase Order</AlertTitle>
+            <AlertDescription>{{ generalError }}</AlertDescription>
+          </Alert>
+          <div>
+            <Button variant="outline" @click="fetchOrder">Coba lagi</Button>
+          </div>
+        </div>
+        <div class="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
+          <Button type="button" variant="outline" @click="open = false">
+            Tutup
+          </Button>
+        </div>
       </div>
 
       <form
@@ -581,6 +713,16 @@ async function submit() {
         <div
           class="min-h-0 flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
         >
+        <Alert
+          v-if="isPrLinkedEdit"
+          class="border-primary/25 bg-primary/5 text-foreground"
+        >
+          <AlertTitle>PO Hasil Konversi Purchase Request</AlertTitle>
+          <AlertDescription class="text-muted-foreground">
+            Anda dapat meninjau dan menyesuaikan <strong>Supplier, Harga Beli, Diskon, Pajak, Inklusif Pajak, Tanggal, dan Catatan</strong> sesuai hasil negosiasi. Field <strong>Gudang, Cabang, Produk, Satuan, dan Jumlah</strong> dikunci agar pelacakan sisa qty PR tetap akurat.
+          </AlertDescription>
+        </Alert>
+
         <Alert v-if="generalError" variant="destructive">
           <AlertTitle>Terjadi kesalahan</AlertTitle>
           <AlertDescription>{{ generalError }}</AlertDescription>
@@ -642,6 +784,7 @@ async function submit() {
                   :options="warehouseOptions"
                   placeholder="Pilih gudang"
                   search-placeholder="Cari gudang..."
+                  :disabled="isPrLinkedEdit"
                   :aria-invalid="!!errors.warehouse_id"
                 />
                 <FieldError :errors="[errors.warehouse_id]" />
@@ -649,9 +792,9 @@ async function submit() {
 
               <Field :data-invalid="!!errors.order_date">
                 <FieldLabel required>Tanggal Order</FieldLabel>
-                <Input
+                <DatePicker
                   v-model="form.order_date"
-                  type="date"
+                  placeholder="Pilih tanggal order"
                   :aria-invalid="!!errors.order_date"
                 />
                 <FieldError :errors="[errors.order_date]" />
@@ -659,9 +802,11 @@ async function submit() {
 
               <Field :data-invalid="!!errors.expected_date">
                 <FieldLabel>Estimasi Kedatangan</FieldLabel>
-                <Input
+                <DatePicker
                   v-model="form.expected_date"
-                  type="date"
+                  placeholder="Pilih estimasi tiba"
+                  :min-date="form.order_date || undefined"
+                  clearable
                   :aria-invalid="!!errors.expected_date"
                 />
                 <FieldError :errors="[errors.expected_date]" />
@@ -681,6 +826,7 @@ async function submit() {
                   :options="branchOptions"
                   placeholder="Pilih cabang"
                   search-placeholder="Cari cabang..."
+                  :disabled="isPrLinkedEdit"
                   :aria-invalid="!!errors.branch_id"
                 />
                 <FieldError :errors="[errors.branch_id]" />
@@ -689,9 +835,9 @@ async function submit() {
               <Field orientation="horizontal" class="items-center pt-6">
                 <Checkbox
                   id="is_tax_inclusive"
-                  v-model:checked="form.is_tax_inclusive"
+                  v-model="form.is_tax_inclusive"
                 />
-                <FieldLabel for="is_tax_inclusive" class="font-normal">
+                <FieldLabel for="is_tax_inclusive" class="font-normal cursor-pointer">
                   Harga Satuan Termasuk Pajak (Inklusif)
                 </FieldLabel>
               </Field>
@@ -711,7 +857,13 @@ async function submit() {
                 setiap baris.
               </p>
             </div>
-            <Button type="button" variant="outline" size="sm" @click="addItem">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="isPrLinkedEdit"
+              @click="addItem"
+            >
               <HugeiconsIcon
                 :icon="Add01Icon"
                 data-icon="inline-start"
@@ -730,32 +882,33 @@ async function submit() {
                   <th class="w-12 p-3 text-center">No.</th>
                   <th class="min-w-64 p-3">Produk / Varian</th>
                   <th class="w-32 p-3">Satuan</th>
-                  <th class="w-28 p-3 text-right">Jumlah</th>
-                  <th class="w-36 p-3 text-right">Harga Beli</th>
-                  <th class="w-32 p-3">Diskon</th>
-                  <th class="w-24 p-3 text-right">Pajak (%)</th>
-                  <th class="w-36 p-3 text-right">Subtotal</th>
+                  <th class="w-32 p-3 text-center">Jumlah</th>
+                  <th class="w-40 p-3 text-right">Harga Beli</th>
+                  <th class="w-44 p-3">Diskon</th>
+                  <th class="w-28 p-3 text-center">Pajak (%)</th>
+                  <th class="w-40 p-3 text-right">Subtotal</th>
                   <th class="w-12 p-3 text-center"></th>
                 </tr>
               </thead>
               <tbody class="divide-y">
                 <tr
                   v-for="(item, index) in form.items"
-                  :key="index"
+                  :key="item.uid"
                   class="align-top hover:bg-muted/10"
                 >
-                  <td class="p-2 text-center align-top text-muted-foreground">
+                  <td class="p-2 text-center align-top text-muted-foreground tabular-nums">
                     {{ index + 1 }}
                   </td>
                   <td class="p-2">
                     <ServerComboBox
-                      :key="`combobox-${form.supplier_id || 'all'}-${index}`"
+                      :key="`combobox-${item.uid}-${form.supplier_id || 'all'}`"
                       v-model="item.selection"
                       :fetcher="fetchProductUnits"
                       value-key="selection"
                       label-key="label"
                       :exclude-values="selectedProductIds(item)"
                       :initial-option="findOption(item.selection)"
+                      :disabled="isPrLinkedEdit"
                       placeholder="Cari produk / SKU..."
                       :aria-invalid="
                         !!errors[`items.${index}.product_variant_id`]
@@ -771,6 +924,12 @@ async function submit() {
                     <FieldError
                       :errors="[errors[`items.${index}.product_variant_id`]]"
                     />
+                    <p
+                      v-if="isOutsideSupplierCatalog(item)"
+                      class="mt-1 text-[11px] text-amber-600 dark:text-amber-400"
+                    >
+                      Belum terdaftar di katalog supplier ini
+                    </p>
                   </td>
 
                   <td class="p-2">
@@ -779,7 +938,7 @@ async function submit() {
                       :options="unitOptions(item)"
                       placeholder="Satuan"
                       search-placeholder="Cari satuan..."
-                      :disabled="!item.selection"
+                      :disabled="!item.selection || isPrLinkedEdit"
                       class=""
                       :aria-invalid="!!errors[`items.${index}.unit_id`]"
                       @update:model-value="(val) => setSelectedUnit(item, val)"
@@ -787,7 +946,7 @@ async function submit() {
                     <FieldError :errors="[errors[`items.${index}.unit_id`]]" />
                     <p
                       v-if="baseQuantity(item) > 0"
-                      class="mt-1 text-[11px] text-muted-foreground"
+                      class="mt-1 text-[11px] text-muted-foreground tabular-nums"
                     >
                       = {{ numberFormat.format(baseQuantity(item)) }} satuan
                       dasar
@@ -795,15 +954,33 @@ async function submit() {
                   </td>
 
                   <td class="p-2 text-right">
-                    <Input
-                      v-model="item.unit_quantity"
-                      type="number"
-                      step="any"
-                      min="0"
-                      class="text-right"
-                      placeholder="0"
-                      :aria-invalid="!!errors[`items.${index}.unit_quantity`]"
-                    />
+                    <NumberField
+                      :model-value="
+                        item.unit_quantity === ''
+                          ? undefined
+                          : Number(item.unit_quantity)
+                      "
+                      :min="0"
+                      :step="1"
+                      :disabled="isPrLinkedEdit"
+                      :format-options="{ maximumFractionDigits: 4 }"
+                      locale="id-ID"
+                      @update:model-value="
+                        (val) =>
+                          (item.unit_quantity =
+                            val === undefined || Number.isNaN(val) ? '' : val)
+                      "
+                    >
+                      <NumberFieldContent>
+                        <NumberFieldDecrement />
+                        <NumberFieldInput
+                          placeholder="0"
+                          class="tabular-nums"
+                          :aria-invalid="!!errors[`items.${index}.unit_quantity`]"
+                        />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
                     <FieldError
                       :errors="[errors[`items.${index}.unit_quantity`]]"
                     />
@@ -822,29 +999,53 @@ async function submit() {
                   </td>
 
                   <td class="p-2">
-                    <div class="flex gap-1">
+                    <div class="flex items-center gap-1">
                       <ComboboxSelect
                         :model-value="item.discount_type || 'none'"
                         :options="itemDiscountOptions"
                         placeholder="Diskon"
                         search-placeholder="Cari diskon..."
-                        class="w-18"
+                        class="w-18 shrink-0"
                         @update:model-value="
                           (val) =>
                             setItemDiscountType(item, val === 'none' ? '' : val)
                         "
                       />
-                      <Input
-                        v-if="item.discount_type"
+                      <MoneyInput
+                        v-if="item.discount_type === 'amount'"
                         v-model="item.discount_value"
-                        type="number"
-                        step="any"
-                        min="0"
-                        class="w-20 text-right"
-                        :aria-invalid="
-                          !!errors[`items.${index}.discount_value`]
-                        "
+                        class="w-32 text-right"
+                        placeholder="0"
                       />
+                      <NumberField
+                        v-else-if="item.discount_type === 'percent'"
+                        class="w-28"
+                        :model-value="
+                          item.discount_value === ''
+                            ? undefined
+                            : Number(item.discount_value)
+                        "
+                        :min="0"
+                        :max="100"
+                        :step="1"
+                        :format-options="{ maximumFractionDigits: 2 }"
+                        locale="id-ID"
+                        @update:model-value="
+                          (val) =>
+                            (item.discount_value =
+                              val === undefined || Number.isNaN(val) ? 0 : val)
+                        "
+                      >
+                        <NumberFieldContent>
+                          <NumberFieldDecrement />
+                          <NumberFieldInput
+                            placeholder="0"
+                            class="tabular-nums"
+                            :aria-invalid="!!errors[`items.${index}.discount_value`]"
+                          />
+                          <NumberFieldIncrement />
+                        </NumberFieldContent>
+                      </NumberField>
                     </div>
                     <FieldError
                       :errors="[errors[`items.${index}.discount_value`]]"
@@ -852,21 +1053,46 @@ async function submit() {
                   </td>
 
                   <td class="p-2 text-right">
-                    <Input
-                      v-model="item.tax_rate"
-                      type="number"
-                      step="any"
-                      min="0"
-                      max="100"
-                      class="text-right"
-                      placeholder="11"
-                      :aria-invalid="!!errors[`items.${index}.tax_rate`]"
-                    />
+                    <NumberField
+                      :model-value="
+                        item.tax_rate === ''
+                          ? undefined
+                          : Number(item.tax_rate)
+                      "
+                      :min="0"
+                      :max="100"
+                      :step="1"
+                      :format-options="{ maximumFractionDigits: 2 }"
+                      locale="id-ID"
+                      @update:model-value="
+                        (val) =>
+                          (item.tax_rate =
+                            val === undefined || Number.isNaN(val) ? '' : val)
+                      "
+                    >
+                      <NumberFieldContent>
+                        <NumberFieldDecrement />
+                        <NumberFieldInput
+                          placeholder="11"
+                          class="tabular-nums"
+                          :aria-invalid="!!errors[`items.${index}.tax_rate`]"
+                        />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
                     <FieldError :errors="[errors[`items.${index}.tax_rate`]]" />
                   </td>
 
-                  <td class="p-2 text-right font-medium whitespace-nowrap pt-3">
-                    {{ currencyFormat.format(lineSubtotal(item)) }}
+                  <td class="p-2 text-right">
+                    <InputGroup class="bg-muted/30">
+                      <InputGroupAddon><span>Rp</span></InputGroupAddon>
+                      <InputGroupInput
+                        :model-value="subtotalNumberFormat.format(Math.round(lineSubtotal(item)))"
+                        readonly
+                        tabindex="-1"
+                        class="text-right font-medium tabular-nums"
+                      />
+                    </InputGroup>
                   </td>
 
                   <td class="p-2 text-center pt-2.5">
@@ -875,7 +1101,8 @@ async function submit() {
                       variant="ghost"
                       size="icon"
                       class="size-8 text-destructive hover:bg-destructive/10"
-                      :disabled="form.items.length <= 1"
+                      :aria-label="`Hapus item baris ${index + 1}`"
+                      :disabled="form.items.length <= 1 || isPrLinkedEdit"
                       @click="removeItem(index)"
                     >
                       <HugeiconsIcon :icon="Delete03Icon" aria-hidden="true" />
@@ -914,16 +1141,41 @@ async function submit() {
                       (val) => setHeaderDiscountType(val === 'none' ? '' : val)
                     "
                   />
-                  <Input
-                    v-if="form.discount_type"
+                  <MoneyInput
+                    v-if="form.discount_type === 'amount'"
                     v-model="form.discount_value"
-                    type="number"
-                    step="any"
-                    min="0"
-                    class="w-36 text-right"
+                    class="w-44 text-right"
                     placeholder="0"
-                    :aria-invalid="!!errors.discount_value"
                   />
+                  <NumberField
+                    v-else-if="form.discount_type === 'percent'"
+                    class="w-36"
+                    :model-value="
+                      form.discount_value === ''
+                        ? undefined
+                        : Number(form.discount_value)
+                    "
+                    :min="0"
+                    :max="100"
+                    :step="1"
+                    :format-options="{ maximumFractionDigits: 2 }"
+                    locale="id-ID"
+                    @update:model-value="
+                      (val) =>
+                        (form.discount_value =
+                          val === undefined || Number.isNaN(val) ? 0 : val)
+                    "
+                  >
+                    <NumberFieldContent>
+                      <NumberFieldDecrement />
+                      <NumberFieldInput
+                        placeholder="0"
+                        class="tabular-nums"
+                        :aria-invalid="!!errors.discount_value"
+                      />
+                      <NumberFieldIncrement />
+                    </NumberFieldContent>
+                  </NumberField>
                 </div>
                 <FieldError :errors="[errors.discount_value]" />
               </Field>
@@ -950,23 +1202,30 @@ async function submit() {
                     Perkiraan nilai sebelum dokumen disimpan.
                   </p>
                 </div>
-                <div class="flex justify-between text-muted-foreground">
-                  <span>Subtotal Barang:</span>
-                  <span>{{ currencyFormat.format(summary.basis) }}</span>
+                <div class="flex justify-between text-muted-foreground tabular-nums">
+                  <span>{{ summary.itemDiscount > 0 ? 'Subtotal Bruto:' : 'Subtotal Barang:' }}</span>
+                  <span>{{ currencyFormat.format(summary.gross) }}</span>
+                </div>
+                <div
+                  v-if="summary.itemDiscount > 0"
+                  class="flex justify-between text-destructive tabular-nums"
+                >
+                  <span>Diskon Per Item:</span>
+                  <span>-{{ currencyFormat.format(summary.itemDiscount) }}</span>
                 </div>
                 <div
                   v-if="summary.discount > 0"
-                  class="flex justify-between text-destructive"
+                  class="flex justify-between text-destructive tabular-nums"
                 >
-                  <span>Diskon Header:</span>
+                  <span>Diskon Dokumen:</span>
                   <span>-{{ currencyFormat.format(summary.discount) }}</span>
                 </div>
-                <div class="flex justify-between text-muted-foreground">
-                  <span>Pajak (PPN):</span>
+                <div class="flex justify-between text-muted-foreground tabular-nums">
+                  <span>Pajak (PPN){{ form.is_tax_inclusive ? ' (Inklusif)' : '' }}:</span>
                   <span>{{ currencyFormat.format(summary.tax) }}</span>
                 </div>
                 <div
-                  class="flex justify-between border-t pt-2 font-semibold text-foreground"
+                  class="flex justify-between border-t pt-2 font-semibold text-foreground tabular-nums"
                 >
                   <span class="text-base">Grand Total:</span>
                   <span class="text-lg text-primary">{{
@@ -980,7 +1239,7 @@ async function submit() {
 
         </div>
 
-        <DialogFooter class="mx-0 mb-0 shrink-0 border-t px-4 py-4 sm:px-6">
+        <div class="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
           <Button
             type="button"
             variant="outline"
@@ -993,7 +1252,7 @@ async function submit() {
             <Spinner v-if="loading" data-icon="inline-start" />
             {{ isEdit ? "Simpan Perubahan" : "Simpan Draft PO" }}
           </Button>
-        </DialogFooter>
+        </div>
       </form>
     </DialogContent>
   </Dialog>

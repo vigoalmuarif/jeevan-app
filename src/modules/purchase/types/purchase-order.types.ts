@@ -1,6 +1,14 @@
+import type {
+  CurrentApprovalStep,
+  PurchaseApprovalStep,
+} from '../services/purchase-approval-rule.service'
+
 export type PurchaseOrderStatus =
   | 'draft'
+  | 'pending_approval'
+  | 'revision_requested'
   | 'approved'
+  | 'rejected'
   | 'partially_received'
   | 'received'
   | 'closed'
@@ -19,6 +27,7 @@ export interface PurchaseOrderItem {
   conversion_rate: number | string
   base_quantity: number | string
   received_base_quantity: number | string
+  received_unit_quantity?: number | string
   returned_unit_quantity?: number | string
   returned_base_quantity?: number | string
   net_received_base_quantity?: number | string
@@ -33,6 +42,15 @@ export interface PurchaseOrderItem {
   tax_amount: number | string
   line_total: number | string
   notes?: string | null
+  available_units?: Array<{
+    unit_id: number
+    unit_name: string
+    unit_code: string
+    conversion_rate: number
+    is_base: boolean
+    unit_cost: number
+  }>
+  catalog_supplier_ids?: number[]
 }
 
 export interface PurchaseOrder {
@@ -58,9 +76,22 @@ export interface PurchaseOrder {
   tax_amount: number | string
   grand_total: number | string
   notes?: string | null
+  submitted_at?: string | null
+  submitted_by_name?: string | null
   approved_at?: string | null
+  approved_by_name?: string | null
+  rejected_at?: string | null
+  rejected_by_name?: string | null
+  reject_reason?: string | null
+  revision_notes?: string | null
   cancelled_at?: string | null
+  cancelled_by_name?: string | null
   cancel_reason?: string | null
+  created_by_name?: string | null
+  updated_by_name?: string | null
+  approval_steps?: PurchaseApprovalStep[]
+  current_approval_step?: CurrentApprovalStep | null
+  can_current_user_approve?: boolean | null
   created_at?: string
   updated_at?: string
   has_returns?: boolean
@@ -101,16 +132,20 @@ export interface PurchaseOrderListItem {
 }
 
 export interface PurchaseOrderOptions {
-  suppliers: Array<{ id: number; name: string; code: string; payment_term_days: number }>
-  warehouses: Array<{ id: number; name: string; code: string }>
-  branches: Array<{ id: number; name: string; code: string }>
+  suppliers: Array<{ id: number; name: string; code: string | null; payment_term_days: number }>
+  warehouses: Array<{ id: number; name: string; code: string | null }>
+  branches: Array<{ id: number; name: string; code: string | null }>
   settings: {
     default_tax_rate: string
+    tax_in_cost?: boolean
+    prices_include_tax?: boolean
     require_po?: boolean
+    separate_approver?: boolean
   }
 }
 
 export interface PurchaseOrderItemPayload {
+  id?: number
   product_variant_id: number
   unit_id: number
   unit_quantity: number

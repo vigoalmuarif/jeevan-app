@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Add01Icon, Alert02Icon, CreditCardIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -30,6 +30,7 @@ const suppliersLoading = ref(false)
 const suppliersFailed = ref(false)
 const supplierFilter = ref<string>()
 const statusFilter = ref<string>()
+const methodFilter = ref<string>()
 const selectedPayment = ref<PurchasePaymentListItem>()
 const selectedDetail = ref<PurchasePayment>()
 const initialSupplierId = ref<number>()
@@ -40,9 +41,20 @@ const showConfirm = ref(false)
 const confirmLoading = ref(false)
 const voidReason = ref('')
 
+let detailRequestSeq = 0
+
 const statusLabels: Record<string, string> = { posted: 'Diposting', voided: 'Dibatalkan' }
+const methodLabels: Record<string, string> = {
+  cash: 'Tunai',
+  transfer: 'Transfer Bank',
+  giro: 'Giro / Cek',
+  debit_note: 'Potong Retur (Debit Note)',
+  supplier_credit: 'Saldo Kredit / Deposit Supplier',
+  other: 'Lainnya',
+}
 const filters: DataTableFilterDef[] = [
   { id: 'status', label: 'Status', value: statusFilter, format: value => statusLabels[value] ?? value },
+  { id: 'payment_method', label: 'Metode', value: methodFilter, format: value => methodLabels[value] ?? value },
   {
     id: 'supplier_id',
     label: 'Supplier',
@@ -75,10 +87,14 @@ async function loadSuppliers() {
 }
 
 async function openDetail(row: PurchasePaymentListItem) {
+  const seq = ++detailRequestSeq
   try {
-    selectedDetail.value = await purchasePaymentService.show(row.id)
+    const detail = await purchasePaymentService.show(row.id)
+    if (seq !== detailRequestSeq) return
+    selectedDetail.value = detail
     showDetail.value = true
   } catch (error) {
+    if (seq !== detailRequestSeq) return
     toast.error(normalizeError(error).message)
   }
 }
@@ -125,6 +141,13 @@ async function onSaved(payment: PurchasePayment) {
   await refetch()
 }
 
+watch(showForm, isOpen => {
+  if (!isOpen) {
+    initialSupplierId.value = undefined
+    initialInvoiceId.value = undefined
+  }
+})
+
 onMounted(loadSuppliers)
 </script>
 
@@ -141,7 +164,7 @@ onMounted(loadSuppliers)
         </div>
       </div>
       <div class="flex items-center justify-between gap-3 sm:justify-end">
-        <p class="text-sm text-muted-foreground"><span class="font-medium text-foreground">{{ formattedTotal }}</span> pembayaran</p>
+        <p class="text-sm text-muted-foreground"><span class="font-medium text-foreground tabular-nums">{{ formattedTotal }}</span> pembayaran</p>
         <Button v-if="can('purchase.payment.create')" :disabled="suppliersLoading || suppliersFailed" @click="startCreate()">
           <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Pembayaran Baru
         </Button>
@@ -163,6 +186,17 @@ onMounted(loadSuppliers)
           <SelectContent>
             <SelectItem value="posted">Diposting</SelectItem>
             <SelectItem value="voided">Dibatalkan</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select v-model="methodFilter">
+          <SelectTrigger class="h-8 w-[175px]" aria-label="Filter metode"><SelectValue placeholder="Semua metode" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="cash">Tunai</SelectItem>
+            <SelectItem value="transfer">Transfer Bank</SelectItem>
+            <SelectItem value="giro">Giro / Cek</SelectItem>
+            <SelectItem value="debit_note">Potong Retur (Debit Note)</SelectItem>
+            <SelectItem value="supplier_credit">Saldo Kredit / Deposit</SelectItem>
+            <SelectItem value="other">Lainnya</SelectItem>
           </SelectContent>
         </Select>
         <Select v-model="supplierFilter" :disabled="suppliersLoading || suppliersFailed">

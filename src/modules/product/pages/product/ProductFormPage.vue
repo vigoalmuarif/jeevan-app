@@ -1,24 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import {
   ArrowLeft,
-  Boxes,
   CheckCircle2,
   CircleDollarSign,
-  Images,
-  Layers,
+  History,
   Package,
+  Plus,
+  SlidersHorizontal,
   Store,
-  Truck,
 } from "@lucide/vue";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { normalizeError } from "@/lib/errors";
@@ -31,42 +32,29 @@ import {
 import {
   useProductFormLookups,
   type PriceListItem,
+  type ProductFormTab,
 } from "../../composables/useProductFormLookups";
-import ProductGeneralTab from "../../components/form/ProductGeneralTab.vue";
-import ProductSuppliersTab, {
-  type SelectedSupplierItem,
-} from "../../components/form/ProductSuppliersTab.vue";
-import ProductVariantsTab, {
+import ProductDetailTab, {
+  type ProductDetailFormState,
+} from "../../components/form/ProductDetailTab.vue";
+import {
   createEmptyVariantDraft,
   toVariantPayload,
-  type VariantDraft,
 } from "../../components/form/ProductVariantsTab.vue";
-import ProductInventoryTab from "../../components/form/ProductInventoryTab.vue";
-import ProductBranchesTab from "../../components/form/ProductBranchesTab.vue";
-import ProductPricingTab from "../../components/form/ProductPricingTab.vue";
-import ProductMediaTab from "../../components/form/ProductMediaTab.vue";
+import type { SelectedSupplierItem } from "../../components/form/ProductSuppliersTab.vue";
+import { modifierGroupService } from "../../services/modifier-group.service";
 
-type FormDraft = {
-  type: "product" | "service";
-  name: string;
-  description: string;
-  brand_id: number | "";
-  category_ids: number[];
-  supplier_ids: number[];
-  track_stock: boolean;
-  can_be_sold: boolean;
-  is_taxable: boolean;
-  tax_rate: number | "";
-  min_stock: number | "";
-  weight: number | "";
-  is_active: boolean;
-  sku: string;
-  base_unit_id: number | "";
-  barcode: string;
-  cost: number | "";
-  default_price: number | "";
-  variants: VariantDraft[];
-};
+const AsyncProductBranchesTab = defineAsyncComponent(
+  () => import("../../components/form/ProductBranchesTab.vue"),
+);
+const AsyncProductModifiersTab = defineAsyncComponent(
+  () => import("../../components/form/ProductModifiersTab.vue"),
+);
+const AsyncProductPricingTab = defineAsyncComponent(
+  () => import("../../components/form/ProductPricingTab.vue"),
+);
+
+const DRAFT_STORAGE_KEY = "jeevan:product-create-draft:v1";
 
 const route = useRoute();
 const router = useRouter();
@@ -74,10 +62,12 @@ const router = useRouter();
 const productId = computed(() => Number(route.params.productId) || null);
 const isEdit = computed(() => productId.value !== null);
 const loading = ref(false);
+const savingAndContinuing = ref(false);
 const pageLoading = ref(false);
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
-const activeTab = ref<string>("general");
+const activeTab = ref<ProductFormTab>("details");
+const visitedTabs = ref<Set<ProductFormTab>>(new Set(["details"]));
 const mode = ref<"simple" | "variants">("simple");
 
 const {
@@ -86,7 +76,6 @@ const {
   priceLists,
   lookupError,
   loadingUnits,
-  loadingBranches,
   loadingPricing,
   ensureTabLookups,
 } = useProductFormLookups();
@@ -97,10 +86,18 @@ watch(lookupError, (message) => {
 
 const managedProduct = ref<Product>();
 const selectedSuppliers = ref<SelectedSupplierItem[]>([]);
-const branchesTabRef = ref<InstanceType<typeof ProductBranchesTab> | null>(null);
+const selectedModifierGroupIds = ref<number[]>([]);
+const createBranchOverrides = ref<Record<number, "include" | "exclude">>({});
+const branchesTabRef = ref<{ refreshAvailability?: () => Promise<void> } | null>(
+  null,
+);
 const selectedImages = ref<Array<{ file: File; preview: string }>>([]);
 const removedImageIds = ref<number[]>([]);
 const imageError = ref("");
+
+// Draft recovery banner state (Create mode)
+const recoverableDraft = ref<{ name: string; savedAt: string; data: Record<string, unknown> } | null>(null);
+let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const imageServerError = computed(
   () =>
@@ -134,69 +131,77 @@ const inactiveVariants = computed(
     [],
 );
 
+const branchOverrideCount = computed(
+  () => Object.keys(createBranchOverrides.value).length,
+);
+
 const tabErrors = computed(() => {
   const errs = errors.value;
   return {
-    general: Boolean(
+    details: Boolean(
       errs.name ||
         errs.type ||
         errs.brand_id ||
         errs.category_ids ||
         errs.description ||
-        errs.can_be_sold,
-    ),
-    suppliers: Boolean(
-      errs.supplier_ids ||
-        Object.keys(errs).some((k) => k.startsWith("supplier_ids.")),
-    ),
-    variants: Boolean(
-      errs.sku ||
+        errs.can_be_sold ||
+        errs.supplier_ids ||
+        errs.sku ||
         errs.base_unit_id ||
         errs.barcode ||
         errs.cost ||
         errs.default_price ||
         errs.variants ||
-        Object.keys(errs).some((k) => k.startsWith("variants.")),
-    ),
-    inventory: Boolean(errs.track_stock || errs.min_stock || errs.weight),
-    branches: false,
-    pricing: Boolean(errs.is_taxable || errs.tax_rate),
-    media: Boolean(
-      imageError.value ||
+        errs.track_stock ||
+        errs.min_stock ||
+        errs.weight ||
+        errs.is_taxable ||
+        errs.tax_rate ||
+        imageError.value ||
         imageServerError.value ||
         Object.keys(errs).some(
           (k) =>
-            k.startsWith("images.") ||
-            k === "images" ||
-            k === "remove_image_ids",
+            k.startsWith("variants.") ||
+            k.startsWith("supplier_ids.") ||
+            k.startsWith("images."),
         ),
     ),
+    branches: Boolean(
+      errs.branch_overrides ||
+        Object.keys(errs).some((k) => k.startsWith("branch_overrides.")),
+    ),
+    modifiers: false,
+    pricing: false,
   };
 });
 
-const freshForm = (): FormDraft => ({
-  type: "product",
-  name: "",
-  description: "",
-  brand_id: "",
-  category_ids: [],
-  supplier_ids: [],
-  track_stock: true,
-  can_be_sold: true,
-  is_taxable: false,
-  tax_rate: "",
-  min_stock: "",
-  weight: "",
-  is_active: true,
-  sku: "",
-  base_unit_id: "",
-  barcode: "",
-  cost: 0,
-  default_price: 0,
-  variants: [createEmptyVariantDraft()],
-});
+const freshForm = (): ProductDetailFormState => {
+  const isRawMaterial = !isEdit.value && route.query.type === "raw_material";
+  return {
+    type: isRawMaterial ? "raw_material" : "product",
+    name: "",
+    description: "",
+    brand_id: "",
+    category_ids: [],
+    supplier_ids: [],
+    track_stock: true,
+    can_be_sold: !isRawMaterial,
+    can_be_purchased: true,
+    is_taxable: false,
+    tax_rate: "",
+    min_stock: "",
+    weight: "",
+    is_active: true,
+    sku: "",
+    base_unit_id: "",
+    barcode: "",
+    cost: 0,
+    default_price: 0,
+    variants: [createEmptyVariantDraft()],
+  };
+};
 
-const form = ref<FormDraft>(freshForm());
+const form = ref<ProductDetailFormState>(freshForm());
 const initialSnapshot = ref("");
 const bypassLeaveGuard = ref(false);
 
@@ -208,11 +213,12 @@ function serializeEditSnapshot() {
     brand_id: form.value.brand_id === "" ? null : Number(form.value.brand_id),
     category_ids: [...form.value.category_ids].map(Number).sort((a, b) => a - b),
     supplier_ids:
-      form.value.type === "product"
+      form.value.type !== "service"
         ? [...form.value.supplier_ids].map(Number).sort((a, b) => a - b)
         : [],
     track_stock: form.value.type === "service" ? false : form.value.track_stock,
     can_be_sold: form.value.can_be_sold,
+    can_be_purchased: form.value.can_be_purchased,
     is_taxable: form.value.is_taxable,
     tax_rate:
       form.value.is_taxable && form.value.tax_rate !== ""
@@ -229,8 +235,25 @@ const hasMediaChanges = computed(
   () => selectedImages.value.length > 0 || removedImageIds.value.length > 0,
 );
 
+const isCreateDirty = computed(() => {
+  const f = form.value;
+  return Boolean(
+    f.name.trim() ||
+      f.sku.trim() ||
+      f.description.trim() ||
+      f.barcode.trim() ||
+      Number(f.cost || 0) > 0 ||
+      Number(f.default_price || 0) > 0 ||
+      f.category_ids.length > 0 ||
+      f.supplier_ids.length > 0 ||
+      selectedImages.value.length > 0 ||
+      selectedModifierGroupIds.value.length > 0 ||
+      branchOverrideCount.value > 0,
+  );
+});
+
 const isDirty = computed(() => {
-  if (!isEdit.value) return true;
+  if (!isEdit.value) return isCreateDirty.value;
   if (!initialSnapshot.value) return false;
   return hasMediaChanges.value || serializeEditSnapshot() !== initialSnapshot.value;
 });
@@ -238,11 +261,111 @@ const isDirty = computed(() => {
 const isInstantSaveTab = computed(
   () =>
     isEdit.value &&
-    ["variants", "branches", "pricing"].includes(activeTab.value),
+    ["branches", "modifiers", "pricing"].includes(activeTab.value),
 );
 
+function selectTab(tab: ProductFormTab) {
+  activeTab.value = tab;
+  if (!visitedTabs.value.has(tab)) {
+    visitedTabs.value = new Set([...visitedTabs.value, tab]);
+  }
+  void ensureTabLookups(tab);
+}
+
+// Draft auto-save (Create mode only)
+function persistCreateDraft() {
+  if (isEdit.value || !isCreateDirty.value) return;
+  try {
+    const payload = {
+      savedAt: new Date().toISOString(),
+      name: form.value.name.trim() || "Produk Tanpa Nama",
+      data: {
+        form: {
+          ...form.value,
+          variants: form.value.variants.map((v) => ({ ...v, images: [] })),
+        },
+        mode: mode.value,
+        selectedSuppliers: selectedSuppliers.value,
+        selectedModifierGroupIds: selectedModifierGroupIds.value,
+        createBranchOverrides: createBranchOverrides.value,
+      },
+    };
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function clearSavedDraft() {
+  recoverableDraft.value = null;
+  try {
+    sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+function checkRecoverableDraft() {
+  if (isEdit.value) {
+    recoverableDraft.value = null;
+    return;
+  }
+  try {
+    const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed?.data?.form) {
+      recoverableDraft.value = parsed;
+    }
+  } catch {
+    clearSavedDraft();
+  }
+}
+
+function restoreSavedDraft() {
+  const draft = recoverableDraft.value?.data as Record<string, any> | undefined;
+  if (!draft) return;
+  if (draft.form) {
+    form.value = { ...freshForm(), ...draft.form };
+  }
+  if (draft.mode === "simple" || draft.mode === "variants") {
+    mode.value = draft.mode;
+  }
+  if (Array.isArray(draft.selectedSuppliers)) {
+    selectedSuppliers.value = draft.selectedSuppliers;
+  }
+  if (Array.isArray(draft.selectedModifierGroupIds)) {
+    selectedModifierGroupIds.value = draft.selectedModifierGroupIds;
+  }
+  if (draft.createBranchOverrides && typeof draft.createBranchOverrides === "object") {
+    createBranchOverrides.value = draft.createBranchOverrides;
+  }
+  recoverableDraft.value = null;
+  toast.success("Draft produk berhasil dipulihkan.");
+}
+
+watch(
+  [form, mode, selectedModifierGroupIds, createBranchOverrides],
+  () => {
+    if (isEdit.value || pageLoading.value) return;
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(persistCreateDraft, 500);
+  },
+  { deep: true },
+);
+
+// Keyboard shortcut: Ctrl+S / Cmd+S
+function handleKeydown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    if (!loading.value && !pageLoading.value && (!isEdit.value || isDirty.value)) {
+      void submit(false);
+    }
+  }
+}
+
 function handleBeforeUnload(event: BeforeUnloadEvent) {
-  if (isEdit.value && isDirty.value && !bypassLeaveGuard.value) {
+  if (isDirty.value && !bypassLeaveGuard.value) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -250,24 +373,23 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
 
 onMounted(() => {
   window.addEventListener("beforeunload", handleBeforeUnload);
+  window.addEventListener("keydown", handleKeydown);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", handleBeforeUnload);
+  window.removeEventListener("keydown", handleKeydown);
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
 });
 
 onBeforeRouteLeave(() => {
-  if (isEdit.value && isDirty.value && !bypassLeaveGuard.value) {
+  if (isDirty.value && !bypassLeaveGuard.value) {
     return window.confirm(
       "Masih ada perubahan yang belum disimpan. Yakin ingin meninggalkan halaman ini?",
     );
   }
   return true;
 });
-
-function messageFor(key: string) {
-  return errors.value[key] ?? "";
-}
 
 function addSelectedSupplier(supplier: SelectedSupplierItem) {
   if (!form.value.supplier_ids.includes(supplier.id)) {
@@ -338,6 +460,8 @@ function resetForm() {
     variant.images.forEach((image) => URL.revokeObjectURL(image.preview)),
   );
   selectedSuppliers.value = [];
+  selectedModifierGroupIds.value = [];
+  createBranchOverrides.value = {};
   managedProduct.value = undefined;
   initialSnapshot.value = "";
   bypassLeaveGuard.value = false;
@@ -345,9 +469,12 @@ function resetForm() {
   mode.value = "simple";
   errors.value = {};
   generalError.value = "";
+  activeTab.value = "details";
+  visitedTabs.value = new Set(["details"]);
 }
 
 function hydrateEdit(product: Product) {
+  selectedModifierGroupIds.value = (product.modifier_groups ?? []).map((g) => g.id);
   selectedSuppliers.value = (product.suppliers ?? []).map((supplier) => ({
     id: supplier.id,
     code: supplier.code,
@@ -367,6 +494,7 @@ function hydrateEdit(product: Product) {
     supplier_ids: product.suppliers?.map((supplier) => supplier.id) ?? [],
     track_stock: product.track_stock,
     can_be_sold: product.can_be_sold !== undefined ? product.can_be_sold : true,
+    can_be_purchased: product.can_be_purchased !== undefined ? product.can_be_purchased : true,
     is_taxable: product.is_taxable,
     tax_rate:
       product.tax_rate === null || product.tax_rate === undefined
@@ -393,7 +521,7 @@ async function loadPage() {
   if (productId.value) {
     managedProduct.value = undefined;
     resetForm();
-    void ensureTabLookups(activeTab.value);
+    void ensureTabLookups("details");
     try {
       const product = await productService.show(productId.value);
       managedProduct.value = product;
@@ -405,7 +533,8 @@ async function loadPage() {
     }
   } else {
     resetForm();
-    void ensureTabLookups(activeTab.value);
+    void ensureTabLookups("details");
+    checkRecoverableDraft();
     pageLoading.value = false;
   }
 }
@@ -413,18 +542,17 @@ async function loadPage() {
 async function refreshManagedProduct() {
   if (!managedProduct.value) return;
   managedProduct.value = await productService.show(managedProduct.value.id);
-  await branchesTabRef.value?.refreshAvailability();
+  await branchesTabRef.value?.refreshAvailability?.();
 }
 
 watch(() => route.params.productId, loadPage, { immediate: true });
-watch(activeTab, (tab) => {
-  void ensureTabLookups(tab);
-});
 
-async function submit() {
+async function submit(saveAndAddAnother = false) {
   loading.value = true;
+  savingAndContinuing.value = saveAndAddAnother;
   errors.value = {};
   generalError.value = "";
+
   const common = {
     type: form.value.type,
     name: form.value.name.trim(),
@@ -432,15 +560,17 @@ async function submit() {
     brand_id: form.value.brand_id === "" ? null : Number(form.value.brand_id),
     category_ids: form.value.category_ids.map(Number),
     supplier_ids:
-      form.value.type === "product" ? form.value.supplier_ids.map(Number) : [],
+      form.value.type !== "service" ? form.value.supplier_ids.map(Number) : [],
     track_stock: form.value.type === "service" ? false : form.value.track_stock,
     can_be_sold: form.value.can_be_sold,
+    can_be_purchased: form.value.can_be_purchased,
     is_taxable: form.value.is_taxable,
     tax_rate: form.value.is_taxable ? Number(form.value.tax_rate) : null,
     min_stock:
       form.value.min_stock === "" ? null : Number(form.value.min_stock),
     weight: form.value.weight === "" ? null : Number(form.value.weight),
   };
+
   try {
     let product: Product;
     if (isEdit.value && productId.value) {
@@ -451,6 +581,15 @@ async function submit() {
         removedImageIds.value,
       );
     } else {
+      const branchOverridesList = form.value.can_be_sold
+        ? Object.entries(createBranchOverrides.value).map(
+            ([branchId, overrideType]) => ({
+              branch_id: Number(branchId),
+              override_type: overrideType,
+            }),
+          )
+        : [];
+
       const payload: ProductPayload =
         mode.value === "simple" || form.value.type === "service"
           ? {
@@ -471,16 +610,42 @@ async function submit() {
                   0,
                 ),
               ],
+              ...(branchOverridesList.length > 0
+                ? { branch_overrides: branchOverridesList }
+                : {}),
             }
-          : { ...common, variants: form.value.variants.map(toVariantPayload) };
+          : {
+              ...common,
+              variants: form.value.variants.map(toVariantPayload),
+              ...(branchOverridesList.length > 0
+                ? { branch_overrides: branchOverridesList }
+                : {}),
+            };
+
       product = await productService.storeWithImages(
         payload,
         selectedImages.value.map((image) => image.file),
       );
+
+      if (selectedModifierGroupIds.value.length > 0) {
+        await modifierGroupService.syncProductGroups(
+          product.id,
+          selectedModifierGroupIds.value,
+        );
+      }
+      clearSavedDraft();
     }
+
     toast.success(
-      `Produk ${product.name} berhasil ${isEdit.value ? "diperbarui" : "ditambahkan"}.`,
+      `Produk "${product.name}" berhasil ${isEdit.value ? "diperbarui" : "ditambahkan"}.`,
     );
+
+    if (!isEdit.value && saveAndAddAnother) {
+      resetForm();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
     bypassLeaveGuard.value = true;
     await router.push({ name: "products.index" });
   } catch (error) {
@@ -488,229 +653,327 @@ async function submit() {
     if (normalized.status === 422) {
       errors.value = normalized.errors;
       generalError.value = normalized.message;
-      if (tabErrors.value.general) activeTab.value = "general";
-      else if (tabErrors.value.suppliers) activeTab.value = "suppliers";
-      else if (tabErrors.value.variants) activeTab.value = "variants";
-      else if (tabErrors.value.inventory) activeTab.value = "inventory";
-      else if (tabErrors.value.pricing) activeTab.value = "pricing";
-      else if (tabErrors.value.media) activeTab.value = "media";
+      if (tabErrors.value.details) selectTab("details");
+      else if (tabErrors.value.branches) selectTab("branches");
     } else {
       generalError.value = normalized.message;
     }
   } finally {
     loading.value = false;
+    savingAndContinuing.value = false;
   }
 }
+
+const navTabs = computed(() => {
+  const base: Array<{
+    id: ProductFormTab;
+    label: string;
+    icon: typeof Package;
+    badge?: string | number | null;
+    hasError?: boolean;
+  }> = [
+    {
+      id: "details",
+      label: "Detail Produk",
+      icon: Package,
+      hasError: tabErrors.value.details,
+    },
+    {
+      id: "branches",
+      label: "Cabang",
+      icon: Store,
+      badge: !isEdit.value && branchOverrideCount.value > 0 ? branchOverrideCount.value : null,
+      hasError: tabErrors.value.branches,
+    },
+    {
+      id: "modifiers",
+      label: "Pilihan & Topping",
+      icon: SlidersHorizontal,
+      badge:
+        selectedModifierGroupIds.value.length > 0
+          ? selectedModifierGroupIds.value.length
+          : null,
+      hasError: tabErrors.value.modifiers,
+    },
+  ];
+
+  if (isEdit.value) {
+    base.push({
+      id: "pricing",
+      label: "Harga Khusus",
+      icon: CircleDollarSign,
+      hasError: tabErrors.value.pricing,
+    });
+  }
+
+  return base;
+});
 </script>
 
 <template>
-  <main class="mx-auto flex w-full max-w-7xl flex-col gap-6 pb-12">
-    <header class="flex flex-wrap items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          class="size-9 p-0"
-          @click="router.push({ name: 'products.index' })"
-        >
-          <ArrowLeft class="size-4" />
-        </Button>
-        <div>
-          <h1 class="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <Package class="size-6 text-primary" />
-            {{ isEdit ? "Ubah Produk" : "Tambah Produk Baru" }}
-          </h1>
-          <p class="mt-1 text-sm text-muted-foreground">
-            Lengkapi informasi katalog, varian satuan, stok gudang, dan ketersediaan cabang.
-          </p>
+  <main class="mx-auto flex w-full max-w-6xl flex-col gap-5 pb-24 sm:pb-12">
+    <!-- STICKY EXECUTIVE HEADER -->
+    <header
+      class="sticky top-0 z-20 -mx-4 border-b border-border/70 bg-background/95 px-4 pt-3 backdrop-blur-md sm:-mx-6 sm:px-6"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3">
+        <div class="flex min-w-0 items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            class="size-8 shrink-0 rounded-lg"
+            aria-label="Kembali ke daftar produk"
+            @click="router.push({ name: 'products.index' })"
+          >
+            <ArrowLeft class="size-4" />
+          </Button>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="truncate text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                {{ isEdit ? managedProduct?.name || "Ubah Produk" : "Tambah Produk Baru" }}
+              </h1>
+              <Badge
+                v-if="isEdit && managedProduct"
+                :variant="form.can_be_sold ? 'secondary' : 'outline'"
+                class="hidden h-5 px-2 text-[11px] font-medium sm:inline-flex"
+                :class="
+                  form.can_be_sold
+                    ? 'border border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-400'
+                    : 'border-amber-200/80 bg-amber-50 text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400'
+                "
+              >
+                {{ form.can_be_sold ? "Tampil di Kasir" : "Khusus Internal" }}
+              </Badge>
+              <span
+                v-if="isEdit && isDirty"
+                class="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400"
+              >
+                <span class="size-1.5 animate-pulse rounded-full bg-amber-500" />
+                Belum disimpan
+              </span>
+              <span
+                v-else-if="isEdit && managedProduct && !isDirty"
+                class="hidden items-center gap-1 text-[11px] font-medium text-emerald-600 sm:inline-flex dark:text-emerald-400"
+              >
+                <CheckCircle2 class="size-3.5" />
+                Tersimpan
+              </span>
+            </div>
+            <p class="mt-0.5 hidden text-xs text-muted-foreground sm:block">
+              {{
+                isInstantSaveTab
+                  ? "Setiap perubahan di halaman ini langsung tersimpan otomatis."
+                  : isEdit
+                    ? `${managedProduct?.variants?.length ?? 0} varian · ${imageCount}/5 foto`
+                    : "Lengkapi informasi produk dalam satu halaman, atau atur cabang dan pilihan tambahan."
+              }}
+            </p>
+          </div>
+        </div>
+
+        <!-- DESKTOP ACTIONS -->
+        <div class="hidden items-center gap-2 sm:flex">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            :disabled="loading"
+            @click="router.push({ name: 'products.index' })"
+          >
+            {{ isEdit && !isDirty ? "Kembali" : "Batal" }}
+          </Button>
+          <Button
+            v-if="!isEdit"
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="loading || pageLoading"
+            @click="submit(true)"
+          >
+            <Spinner v-if="loading && savingAndContinuing" class="mr-1.5 size-3.5" />
+            <Plus v-else class="mr-1.5 size-3.5" />
+            Simpan &amp; Tambah Lagi
+          </Button>
+          <Button
+            v-if="!isInstantSaveTab || isDirty"
+            type="button"
+            size="sm"
+            title="Simpan (Ctrl+S)"
+            :disabled="loading || pageLoading || (isEdit && !isDirty)"
+            @click="submit(false)"
+          >
+            <Spinner v-if="loading && !savingAndContinuing" class="mr-1.5 size-3.5" />
+            <span>
+              {{
+                loading && !savingAndContinuing
+                  ? "Menyimpan…"
+                  : isEdit
+                    ? "Simpan Perubahan"
+                    : "Simpan Produk"
+              }}
+            </span>
+          </Button>
         </div>
       </div>
-      <div
-        v-if="isEdit && managedProduct"
-        class="flex flex-wrap items-center gap-2"
+
+      <!-- CLEAN UNDERLINE TABS (Vercel / GitHub Style) -->
+      <nav
+        aria-label="Navigasi form produk"
+        class="-mb-px flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
-        <span
-          class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
+        <button
+          v-for="tab in navTabs"
+          :key="tab.id"
+          type="button"
+          class="group relative inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm"
           :class="
-            form.can_be_sold
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-              : 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
+            activeTab === tab.id
+              ? 'border-primary text-foreground'
+              : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
           "
+          @click="selectTab(tab.id)"
         >
-          {{ form.can_be_sold ? "Siap Dijual (POS)" : "Internal (Gudang Only)" }}
-        </span>
-        <div class="rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground">
-          {{ managedProduct.variants?.length ?? 0 }} varian · {{ imageCount }}/5 gambar
-        </div>
-      </div>
+          <component
+            :is="tab.icon"
+            class="size-4 shrink-0 transition-colors"
+            :class="
+              activeTab === tab.id
+                ? 'text-primary'
+                : 'text-muted-foreground group-hover:text-foreground'
+            "
+          />
+          <span>{{ tab.label }}</span>
+          <span
+            v-if="tab.badge"
+            class="rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums"
+            :class="
+              activeTab === tab.id
+                ? 'bg-primary/10 text-primary'
+                : 'bg-muted text-muted-foreground'
+            "
+          >
+            {{ tab.badge }}
+          </span>
+          <span
+            v-if="tab.hasError"
+            class="size-1.5 shrink-0 rounded-full bg-destructive"
+          />
+        </button>
+      </nav>
     </header>
 
+    <!-- DRAFT RECOVERY BANNER (Create Mode) -->
+    <div
+      v-if="!isEdit && recoverableDraft && !pageLoading"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.03] px-4 py-3 text-xs"
+    >
+      <div class="flex items-center gap-2.5">
+        <History class="size-4 shrink-0 text-primary" />
+        <span>
+          Data produk yang belum sempat disimpan:
+          <strong class="text-foreground">{{ recoverableDraft.name }}</strong>
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <Button type="button" variant="ghost" size="sm" class="h-7 text-xs" @click="clearSavedDraft">
+          Hapus
+        </Button>
+        <Button type="button" size="sm" class="h-7 text-xs" @click="restoreSavedDraft">
+          Lanjutkan Pengisian
+        </Button>
+      </div>
+    </div>
+
+    <!-- INITIAL PAGE LOADER -->
     <div
       v-if="pageLoading"
-      class="flex min-h-60 items-center justify-center gap-3 rounded-xl border bg-card text-sm text-muted-foreground"
+      class="flex min-h-64 items-center justify-center gap-3 rounded-2xl border bg-card text-sm text-muted-foreground"
     >
       <Spinner /> Memuat data produk…
     </div>
+
+    <!-- GLOBAL ERROR ALERT -->
     <Alert v-if="generalError" variant="destructive">
       <AlertTitle>{{
-        pageLoading ? "Memuat data produk" : "Gagal memuat atau menyimpan"
+        pageLoading ? "Gagal memuat data produk" : "Periksa kembali data produk"
       }}</AlertTitle>
       <AlertDescription>{{ generalError }}</AlertDescription>
     </Alert>
 
-    <form v-if="!pageLoading" class="space-y-6" @submit.prevent="submit">
-      <Tabs v-model="activeTab" class="w-full space-y-6">
-        <div
-          class="flex items-center overflow-x-auto py-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
-        >
-          <TabsList
-            class="inline-flex h-auto items-center justify-start gap-1 rounded-xl border border-border/60 bg-muted/60 p-1.5 text-muted-foreground"
-          >
-            <TabsTrigger
-              value="general"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Package class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Informasi Umum</span>
-              <span v-if="tabErrors.general" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
+    <!-- MAIN FORM CANVAS (Mount-on-first-visit + v-show for instant tab switching) -->
+    <form v-if="!pageLoading" class="space-y-6" @submit.prevent="submit(false)">
+      <div v-show="activeTab === 'details'">
+        <ProductDetailTab
+          :form="form"
+          :mode="mode"
+          :is-edit="isEdit"
+          :managed-product="managedProduct"
+          :active-variants="activeVariants"
+          :inactive-variants="inactiveVariants"
+          :units="units"
+          :loading-units="loadingUnits"
+          :selected-suppliers="selectedSuppliers"
+          :existing-images="existingImages"
+          :selected-images="selectedImages"
+          :image-count="imageCount"
+          :image-error="imageError"
+          :image-server-error="imageServerError"
+          :errors="errors"
+          @update:mode="mode = $event"
+          @update:errors="errors = $event"
+          @refresh-product="refreshManagedProduct"
+          @add-supplier="addSelectedSupplier"
+          @remove-supplier="removeSelectedSupplier"
+          @select-images="onImagesSelected"
+          @remove-existing-image="removeExistingImage"
+          @remove-selected-image="removeSelectedImage"
+        />
+      </div>
 
-            <TabsTrigger
-              value="suppliers"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Truck class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Pemasok</span>
-              <span
-                v-if="form.type === 'product' && form.supplier_ids.length"
-                class="rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground group-data-[state=active]:bg-primary/10 group-data-[state=active]:text-primary"
-              >
-                {{ form.supplier_ids.length }}
-              </span>
-              <span v-if="tabErrors.suppliers" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-
-            <TabsTrigger
-              value="variants"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Layers class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>{{ isEdit ? "Varian & Satuan" : "Varian / SKU" }}</span>
-              <span v-if="tabErrors.variants" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-
-            <TabsTrigger
-              value="inventory"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Boxes class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Stok & Gudang</span>
-              <span v-if="tabErrors.inventory" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-
-            <TabsTrigger
-              value="branches"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Store class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Cabang</span>
-              <span v-if="tabErrors.branches" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-
-            <TabsTrigger
-              value="pricing"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <CircleDollarSign class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Harga & Pajak</span>
-              <span v-if="tabErrors.pricing" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-
-            <TabsTrigger
-              value="media"
-              class="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-medium transition-all hover:text-foreground data-[state=active]:border data-[state=active]:border-border/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:after:hidden sm:text-sm"
-            >
-              <Images class="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary" />
-              <span>Gambar</span>
-              <span
-                class="rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground group-data-[state=active]:bg-primary/10 group-data-[state=active]:text-primary"
-              >
-                {{ imageCount }}/5
-              </span>
-              <span v-if="tabErrors.media" class="size-1.5 shrink-0 rounded-full bg-destructive" />
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        <TabsContent value="general" class="space-y-6">
-          <ProductGeneralTab
-            :form="form"
-            :is-edit="isEdit"
-            :managed-product="managedProduct"
-            :errors="errors"
-            @next="activeTab = 'suppliers'"
-          />
-        </TabsContent>
-
-        <TabsContent value="suppliers" class="space-y-6">
-          <ProductSuppliersTab
-            :product-type="form.type"
-            :supplier-ids="form.supplier_ids"
-            :selected-suppliers="selectedSuppliers"
-            :error-message="messageFor('supplier_ids')"
-            @add="addSelectedSupplier"
-            @remove="removeSelectedSupplier"
-            @prev="activeTab = 'general'"
-            @next="activeTab = 'variants'"
-          />
-        </TabsContent>
-
-        <TabsContent value="variants" class="space-y-6">
-          <ProductVariantsTab
-            :form="form"
-            :mode="mode"
-            :is-edit="isEdit"
-            :managed-product="managedProduct"
-            :active-variants="activeVariants"
-            :inactive-variants="inactiveVariants"
-            :units="units"
-            :loading-units="loadingUnits"
-            :errors="errors"
-            @update:mode="mode = $event"
-            @update:errors="errors = $event"
-            @refresh-product="refreshManagedProduct"
-            @prev="activeTab = 'suppliers'"
-            @next="activeTab = 'inventory'"
-          />
-        </TabsContent>
-
-        <TabsContent value="inventory" class="space-y-6">
-          <ProductInventoryTab
-            :form="form"
-            :errors="errors"
-            @prev="activeTab = 'variants'"
-            @next="activeTab = 'branches'"
-          />
-        </TabsContent>
-
-        <TabsContent value="branches" class="space-y-6">
-          <ProductBranchesTab
+      <!-- TAB CABANG: Server-side Lazy Load (only mounts when user clicks Cabang) -->
+      <div v-if="visitedTabs.has('branches')" v-show="activeTab === 'branches'">
+        <Suspense>
+          <AsyncProductBranchesTab
             ref="branchesTabRef"
+            v-model:create-overrides="createBranchOverrides"
             :is-edit="isEdit"
             :can-be-sold="form.can_be_sold"
             :product-id="productId"
             :active-variants="activeVariants"
-            :branches="branches"
-            :loading-branches="loadingBranches"
-            @prev="activeTab = 'inventory'"
-            @next="activeTab = 'pricing'"
           />
-        </TabsContent>
+          <template #fallback>
+            <div class="flex h-48 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
+              <Spinner class="size-4" /> Menyiapkan daftar cabang…
+            </div>
+          </template>
+        </Suspense>
+      </div>
 
-        <TabsContent value="pricing" class="space-y-6">
-          <ProductPricingTab
-            :form="form"
+      <!-- TAB MODIFIER: Lazy Load + Inline Modal (Zero Data-Loss) -->
+      <div v-if="visitedTabs.has('modifiers')" v-show="activeTab === 'modifiers'">
+        <Suspense>
+          <AsyncProductModifiersTab
+            v-model="selectedModifierGroupIds"
+            :is-edit="isEdit"
+            :product-id="productId"
+          />
+          <template #fallback>
+            <div class="flex h-48 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
+              <Spinner class="size-4" /> Memuat grup modifier…
+            </div>
+          </template>
+        </Suspense>
+      </div>
+
+      <!-- TAB HARGA KHUSUS (Edit Mode Only, Lazy Load) -->
+      <div
+        v-if="isEdit && visitedTabs.has('pricing')"
+        v-show="activeTab === 'pricing'"
+      >
+        <Suspense>
+          <AsyncProductPricingTab
+            :form="form as any"
             :is-edit="isEdit"
             :product-id="productId"
             :active-variants="activeVariants"
@@ -720,89 +983,47 @@ async function submit() {
             :errors="errors"
             @refresh-product="refreshManagedProduct"
             @price-list-created="handlePriceListCreated"
-            @prev="activeTab = 'branches'"
-            @next="activeTab = 'media'"
           />
-        </TabsContent>
-
-        <TabsContent value="media" class="space-y-6">
-          <ProductMediaTab
-            :existing-images="existingImages"
-            :selected-images="selectedImages"
-            :image-count="imageCount"
-            :image-error="imageError"
-            :image-server-error="imageServerError"
-            :images-field-error="messageFor('images')"
-            @select-images="onImagesSelected"
-            @remove-existing="removeExistingImage"
-            @remove-selected="removeSelectedImage"
-            @prev="activeTab = 'pricing'"
-          />
-        </TabsContent>
-      </Tabs>
-
-      <!-- STICKY ACTION BAR -->
-      <div
-        class="sticky bottom-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t bg-background/95 px-4 py-4 shadow-lg backdrop-blur sm:-mx-6 sm:px-6"
-      >
-        <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <span class="font-medium text-foreground">
-            {{ form.name || "Produk Baru" }}
-          </span>
-          <span>·</span>
-          <span>
-            {{
-              form.type === "service"
-                ? "Jasa"
-                : form.can_be_sold
-                  ? "Produk Fisik (Dijual)"
-                  : "Barang Internal"
-            }}
-          </span>
-          <template v-if="isEdit">
-            <span
-              v-if="isDirty"
-              class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
-            >
-              <span class="size-1.5 animate-pulse rounded-full bg-amber-500" />
-              Perubahan belum disimpan
-            </span>
-            <span
-              v-else
-              class="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-            >
-              <CheckCircle2 class="size-3.5" />
-              Tersimpan
-            </span>
-            <span
-              v-if="isInstantSaveTab && !isDirty"
-              class="hidden text-xs text-muted-foreground lg:inline"
-            >
-              · Perubahan pada tab ini tersimpan langsung per aksi
-            </span>
+          <template #fallback>
+            <div class="flex h-48 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
+              <Spinner class="size-4" /> Memuat daftar harga khusus…
+            </div>
           </template>
-        </div>
-        <div class="flex items-center gap-3">
+        </Suspense>
+      </div>
+
+      <!-- MOBILE STICKY FOOTER BAR (Hidden on instant-save tabs when no pending edits) -->
+      <div
+        v-if="!isInstantSaveTab || isDirty"
+        class="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t bg-background/95 px-4 py-3 shadow-lg backdrop-blur-md sm:hidden"
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="loading"
+          @click="router.push({ name: 'products.index' })"
+        >
+          {{ isEdit && !isDirty ? "Kembali" : "Batal" }}
+        </Button>
+        <div class="flex items-center gap-2">
           <Button
+            v-if="!isEdit"
             type="button"
             variant="outline"
-            :disabled="loading"
-            @click="router.push({ name: 'products.index' })"
+            size="sm"
+            :disabled="loading || pageLoading"
+            @click="submit(true)"
           >
-            {{ isEdit && !isDirty ? "Kembali" : "Batal" }}
+            + Lagi
           </Button>
           <Button
             type="submit"
+            size="sm"
             :disabled="loading || pageLoading || (isEdit && !isDirty)"
           >
-            <Spinner v-if="loading" />
-            {{
-              loading
-                ? "Menyimpan…"
-                : isEdit
-                  ? "Simpan perubahan"
-                  : "Simpan produk"
-            }}
+            <Spinner v-if="loading && !savingAndContinuing" class="mr-1.5 size-3.5" />
+            {{ isEdit ? "Simpan" : "Simpan Produk" }}
           </Button>
         </div>
       </div>

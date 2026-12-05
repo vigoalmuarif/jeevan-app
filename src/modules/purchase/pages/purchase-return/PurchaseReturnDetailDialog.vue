@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useCan } from '@/core/composables/useCan'
+import PurchasePdfActions from '../../components/PurchasePdfActions.vue'
 import type { PurchaseReturn } from '../../types/purchase-return.types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -216,6 +217,24 @@ const statusIcon = computed(() => {
               {{ returnData.purchase_invoice_number }}
             </span>
           </div>
+          <div v-if="returnData?.settlement_method === 'cash_refund'" class="col-span-2 sm:col-span-4 rounded-lg border bg-background p-3 text-xs grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <span class="text-muted-foreground block">Metode Refund</span>
+              <span class="font-semibold uppercase">{{ returnData.refund_method || 'cash' }}</span>
+            </div>
+            <div>
+              <span class="text-muted-foreground block">Akun Kas/Bank</span>
+              <span class="font-semibold">{{ returnData.refund_account_name || '—' }}</span>
+            </div>
+            <div>
+              <span class="text-muted-foreground block">No. Referensi</span>
+              <span class="font-semibold font-mono">{{ returnData.refund_reference_number || '—' }}</span>
+            </div>
+            <div>
+              <span class="text-muted-foreground block">Tanggal Terima Dana</span>
+              <span class="font-semibold">{{ formatDate(returnData.refund_received_at) }}</span>
+            </div>
+          </div>
           <div v-if="returnData?.notes" class="col-span-2 sm:col-span-4 border-t pt-2 text-xs">
             <span class="text-muted-foreground block">Catatan Tambahan:</span>
             <p class="font-medium text-foreground mt-0.5">{{ returnData.notes }}</p>
@@ -341,6 +360,11 @@ const statusIcon = computed(() => {
             Batalkan Retur (Void)
           </Button>
         </template>
+        <PurchasePdfActions
+          type="return"
+          :document-id="returnData?.id"
+          :document-number="returnData?.document_number"
+        />
       </DialogFooter>
     </DialogContent>
   </Dialog>

@@ -2,6 +2,7 @@ export interface WarehouseStockListItem {
   id: number
   product_id: number
   product_name: string
+  product_type?: string
   product_variant_id: number
   variant_name: string | null
   sku: string

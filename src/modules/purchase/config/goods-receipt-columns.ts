@@ -22,25 +22,49 @@ const statusVariants: Record<string, 'secondary' | 'default' | 'destructive'> = 
   posted: 'default',
   voided: 'destructive',
 }
-const { can } = useCan()
 
-export const goodsReceiptColumns = (actions: GoodsReceiptActions): ColumnDef<GoodsReceiptListItem, any>[] => [
-  plainColumn<GoodsReceiptListItem>('document_number', 'No. Dokumen', row => row.document_number),
-  plainColumn<GoodsReceiptListItem>('receipt_date', 'Tanggal', row => dateFormat.format(new Date(row.receipt_date))),
-  plainColumn<GoodsReceiptListItem>('supplier_name', 'Supplier', row => row.supplier_name ?? '—'),
-  plainColumn<GoodsReceiptListItem>('warehouse_name', 'Gudang', row => row.warehouse_name ?? '—'),
-  plainColumn<GoodsReceiptListItem>('items_count', 'Item', row => String(row.items_count)),
-  plainColumn<GoodsReceiptListItem>('grand_total', 'Total', row => currencyFormat.format(Number(row.grand_total))),
-  plainColumn<GoodsReceiptListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
-    cell: ({ row }) => h(Badge, { variant: statusVariants[row.original.status] ?? 'secondary' }, () => statuses[row.original.status] ?? row.original.status),
-  }),
-  ...(can('purchase.receipt.view') || can('purchase.receipt.create') || can('purchase.receipt.update') || can('purchase.receipt.delete') || can('purchase.receipt.post') || can('purchase.receipt.void')
-    ? [actionColumn<GoodsReceiptListItem>(GoodsReceiptTableAction, {
-        onShow: actions.onShow,
-        onEdit: actions.onEdit,
-        onDelete: actions.onDelete,
-        onPost: actions.onPost,
-        onVoid: actions.onVoid,
-      })]
-    : []),
-]
+function formatDateOnly(value: string | null | undefined): string {
+  if (!value) return '—'
+  const datePart = value.slice(0, 10)
+  const parsed = new Date(`${datePart}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed)
+}
+
+export const goodsReceiptColumns = (actions: GoodsReceiptActions): ColumnDef<GoodsReceiptListItem, unknown>[] => {
+  const { can } = useCan()
+  const hasAnyAction =
+    can('purchase.receipt.view') ||
+    can('purchase.receipt.update') ||
+    can('purchase.receipt.delete') ||
+    can('purchase.receipt.post') ||
+    can('purchase.receipt.void')
+
+  return [
+    plainColumn<GoodsReceiptListItem>('document_number', 'No. Dokumen', row => row.document_number),
+    plainColumn<GoodsReceiptListItem>('receipt_date', 'Tanggal', row => formatDateOnly(row.receipt_date), {
+      cell: ({ row }) => h('span', { class: 'tabular-nums' }, formatDateOnly(row.original.receipt_date)),
+    }),
+    plainColumn<GoodsReceiptListItem>('supplier_name', 'Supplier', row => row.supplier_name ?? '—'),
+    plainColumn<GoodsReceiptListItem>('warehouse_name', 'Gudang', row => row.warehouse_name ?? '—'),
+    plainColumn<GoodsReceiptListItem>('items_count', 'Item', row => String(row.items_count), {
+      header: () => h('div', { class: 'text-right' }, 'Item'),
+      cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, String(row.original.items_count)),
+    }),
+    plainColumn<GoodsReceiptListItem>('grand_total', 'Total', row => currencyFormat.format(Number(row.grand_total)), {
+      header: () => h('div', { class: 'text-right' }, 'Total'),
+      cell: ({ row }) => h('div', { class: 'text-right tabular-nums font-medium' }, currencyFormat.format(Number(row.original.grand_total))),
+    }),
+    plainColumn<GoodsReceiptListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
+      cell: ({ row }) => h(Badge, { variant: statusVariants[row.original.status] ?? 'secondary' }, () => statuses[row.original.status] ?? row.original.status),
+    }),
+    ...(hasAnyAction
+      ? [actionColumn<GoodsReceiptListItem>(GoodsReceiptTableAction, {
+          onShow: actions.onShow,
+          onEdit: actions.onEdit,
+          onDelete: actions.onDelete,
+          onPost: actions.onPost,
+          onVoid: actions.onVoid,
+        })]
+      : []),
+  ]
+}

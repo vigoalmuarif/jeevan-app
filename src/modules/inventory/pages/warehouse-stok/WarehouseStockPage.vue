@@ -18,11 +18,18 @@ import { warehouseStockService } from '../../services/warehouse-stock.service'
 
 const branchFilter = ref<string>()
 const warehouseFilter = ref<string>()
+const productTypeFilter = ref<string>()
 const filterOptions = ref<WarehouseStockFilterOptions>({ branches: [], warehouses: [] })
 const optionsLoading = ref(false)
 const optionsFailed = ref(false)
 
 const filters: DataTableFilterDef[] = [
+  {
+    id: 'product_type',
+    label: 'Jenis',
+    value: productTypeFilter,
+    format: value => (value === 'raw_material' ? 'Bahan Baku' : 'Produk Jadi'),
+  },
   {
     id: 'branch_id',
     label: 'Cabang',
@@ -105,6 +112,15 @@ onMounted(loadFilterOptions)
         :loading="loading || optionsLoading"
       >
         <template #filters>
+          <Select v-model="productTypeFilter">
+            <SelectTrigger class="h-8 w-[145px]" aria-label="Filter jenis item">
+              <SelectValue placeholder="Semua jenis" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="product">Produk Jadi</SelectItem>
+              <SelectItem value="raw_material">Bahan Baku</SelectItem>
+            </SelectContent>
+          </Select>
           <Select v-model="branchFilter" :disabled="optionsLoading || optionsFailed">
             <SelectTrigger class="h-8 w-[170px]" aria-label="Filter cabang">
               <SelectValue placeholder="Semua cabang" />

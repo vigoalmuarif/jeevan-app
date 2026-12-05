@@ -24,6 +24,13 @@ api.interceptors.response.use(
       // biarkan komponen/store yang handle redirect,
       // hindari side-effect global di sini agar tidak bentrok dgn router guard
     }
+    if (
+      error.response?.status === 423 &&
+      error.response?.data?.error?.code === 'POS_PIN_LOCKED' &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(new CustomEvent('jeevan:pos-pin-locked'))
+    }
     return Promise.reject(error)
   }
 )

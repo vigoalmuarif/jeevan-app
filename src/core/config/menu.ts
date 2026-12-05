@@ -1,63 +1,77 @@
-// import { salesMenu }     from '@/modules/sales/menu'
-// import { purchaseMenu }  from '@/modules/purchase/menu'
-// import { inventoryMenu } from '@/modules/inventory/menu'
-// import { customerMenu }  from '@/modules/customer/menu'
-// import { reportMenu }    from '@/modules/report/menu'
+import { LayoutDashboard, SlidersHorizontal } from '@lucide/vue'
+import type { MenuNode, MenuSection } from '../types/menu.types'
+import { productMenu } from '@/modules/product/config/product.menu'
+import { purchaseMenu } from '@/modules/purchase/config/purchase.menu'
+import { operationalMenu } from '@/modules/operational/config/operational.menu'
+import { partnerMenu } from '@/modules/partner/config/partner.menu'
+import { inventoryMenu } from '@/modules/inventory/menus/inventory.menu'
+import {
+  salesDisplayMenu,
+  salesMenu,
+  salesPosMenuItem,
+  salesTableMenuItem,
+} from '@/modules/sales/menus/sales.menu'
 
-import { productMenu } from "@/modules/product/config/product.menu";
-import { purchaseMenu } from "@/modules/purchase/config/purchase.menu";
-import type { MenuNode } from "../types/menu.types";
-import { operationalMenu } from "@/modules/operational/config/operational.menu";
-import { partnerMenu } from "@/modules/partner/config/partner.menu";
-import { inventoryMenu } from "@/modules/inventory/menus/inventory.menu";
+const outletMenu: MenuNode = {
+  ...operationalMenu,
+  children: [
+    ...(operationalMenu.children ?? []),
+    salesTableMenuItem,
+  ],
+}
 
 /**
- * Composition root seluruh menu aplikasi.
- *
- * Urutan array = urutan tampil di sidebar.
- * Tambah module baru = import fragment + tambah ke array.
- *
- *   Dashboard     → selalu tampil, tanpa gate
- *   Produk        → daftar produk + master produk (kategori, satuan, merek)
- *   Penjualan     → transaksi + retur (module: sales)
- *   Pembelian     → penerimaan, purchase order, faktur, dan pembayaran
- *   Inventori     → stok + mutasi (module: inventory)
- *   Pelanggan     → CRM (module: customer)
- *   Operasional   → cabang + gudang (infrastruktur merchant)
- *   Laporan       → semua report
- *   Pengaturan    → konfigurasi sistem
+ * Composition root struktur navigasi sidebar dalam 4 zona semantik:
+ * 1. Utama               → Dashboard, Kasir POS, & dropdown Display (KDS, Layar Antrian)
+ * 2. Transaksi           → Penjualan, Pembelian, Inventori
+ * 3. Katalog & Mitra     → Produk & Mitra (Pelanggan, Supplier)
+ * 4. Outlet & Pengaturan → Outlet & Gudang (termasuk Denah & Meja) serta Pengaturan POS
  */
-export const appMenu: MenuNode[] = [
-  // ── Dashboard ────────────────────────────────────────────────
+export const appMenuSections: MenuSection[] = [
   {
-    key: 'dashboard',
-    label: 'Dashboard',
-    icon: 'LayoutDashboard',
-    routeName: 'dashboard',
+    key: 'primary',
+    label: 'Utama',
+    items: [
+      {
+        key: 'dashboard',
+        label: 'Dashboard',
+        icon: LayoutDashboard,
+        routeName: 'dashboard',
+      },
+      salesPosMenuItem,
+      salesDisplayMenu,
+    ],
   },
-
-  // ── Produk (daftar + master produk) ──────────────────────────
-  productMenu,
-
-  // ── Business Modules ─────────────────────────────────────────
-  // salesMenu,
-  purchaseMenu,
-  inventoryMenu,
-  // customerMenu,
-
-  // ── Infrastruktur Merchant ────────────────────────────────────
-  operationalMenu,
-  partnerMenu,
-
-  // ── Laporan ──────────────────────────────────────────────────
-  // reportMenu,
-
-  // ── Pengaturan ───────────────────────────────────────────────
   {
-    key: 'settings',
-    label: 'Pengaturan',
-    icon: 'Settings',
-    routeName: 'settings.index',
-    permission: 'setting.view',
+    key: 'transactions',
+    label: 'Transaksi',
+    items: [
+      salesMenu,
+      purchaseMenu,
+      inventoryMenu,
+    ],
+  },
+  {
+    key: 'catalog',
+    label: 'Katalog & Mitra',
+    items: [
+      productMenu,
+      partnerMenu,
+    ],
+  },
+  {
+    key: 'outlet',
+    label: 'Outlet & Pengaturan',
+    items: [
+      outletMenu,
+      {
+        key: 'settings',
+        label: 'Pengaturan',
+        icon: SlidersHorizontal,
+        routeName: 'settings.index',
+      },
+    ],
   },
 ]
+
+export const appMenu: MenuNode[] = appMenuSections.flatMap((section) => section.items)

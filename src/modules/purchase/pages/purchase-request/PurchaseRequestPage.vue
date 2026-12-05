@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   Add01Icon,
   Alert02Icon,
@@ -49,6 +50,7 @@ import PurchaseRequestDetailDialog from './PurchaseRequestDetailDialog.vue'
 import PurchaseRequestFormDialog from './PurchaseRequestFormDialog.vue'
 
 const { can } = useCan()
+const router = useRouter()
 
 const options = ref<PurchaseRequestOptions>({
   warehouses: [],
@@ -57,13 +59,20 @@ const options = ref<PurchaseRequestOptions>({
   settings: {
     request_enabled: false,
     separate_approver: true,
+    prices_include_tax: false,
+    default_tax_rate: 11,
   },
 })
 
 const optionsLoading = ref(false)
 const optionsFailed = ref(false)
+const optionsLoaded = ref(false)
 const statusFilter = ref<string>()
 const warehouseFilter = ref<string>()
+const branchFilter = ref<string>()
+const sourceFilter = ref<string>()
+
+const isRequestDisabled = computed(() => optionsLoaded.value && !optionsFailed.value && !options.value.settings.request_enabled)
 
 const selectedRequest = ref<PurchaseRequestListItem | PurchaseRequest>()
 const selectedDetail = ref<PurchaseRequest>()
@@ -73,7 +82,7 @@ const showConvert = ref(false)
 const convertInitialPrId = ref<number>()
 
 const showConfirm = ref(false)
-const confirmAction = ref<'delete' | 'submit' | 'approve' | 'reject' | 'cancel' | 'close'>('delete')
+const confirmAction = ref<'delete' | 'submit' | 'approve' | 'reject' | 'revision' | 'cancel' | 'close'>('delete')
 const confirmLoading = ref(false)
 const confirmReason = ref('')
 const confirmError = ref('')
@@ -87,6 +96,7 @@ const filters: DataTableFilterDef[] = [
       const map: Record<string, string> = {
         draft: 'Draft',
         submitted: 'Diajukan',
+        revision_requested: 'Perlu Revisi',
         approved: 'Disetujui',
         rejected: 'Ditolak',
         partially_ordered: 'Dipesan Sebagian',
@@ -103,6 +113,18 @@ const filters: DataTableFilterDef[] = [
     value: warehouseFilter,
     format: val => options.value.warehouses.find(item => String(item.id) === val)?.name ?? val,
   },
+  {
+    id: 'branch_id',
+    label: 'Cabang',
+    value: branchFilter,
+    format: val => options.value.branches.find(item => String(item.id) === val)?.name ?? val,
+  },
+  {
+    id: 'source',
+    label: 'Sumber',
+    value: sourceFilter,
+    format: val => (val === 'low_stock' ? 'Stok Minimum' : val === 'manual' ? 'Manual' : String(val ?? '')),
+  },
 ]
 
 const columns = purchaseRequestColumns({
@@ -114,12 +136,13 @@ const columns = purchaseRequestColumns({
   onDelete: row => openConfirm('delete', row),
   onSubmit: row => openConfirm('submit', row),
   onApprove: row => openConfirm('approve', row),
+  onRequestRevision: row => openConfirm('revision', row),
   onReject: row => openConfirm('reject', row),
   onCancel: row => openConfirm('cancel', row),
   onClose: row => openConfirm('close', row),
 })
 
-const { table, refetch, loading, total, search, clearFilter, clearAllFilters } = useDataTable({
+const { table, refetch, loading, failedFetch, total, search, clearFilter, clearAllFilters } = useDataTable({
   endpoint: '/purchase-requests',
   columns,
   filters,
@@ -132,6 +155,7 @@ const confirmTitle = computed(() => ({
   submit: 'Ajukan Purchase Request?',
   approve: 'Setujui Purchase Request?',
   reject: 'Tolak Purchase Request?',
+  revision: 'Minta Revisi Purchase Request?',
   cancel: 'Batalkan Purchase Request?',
   close: 'Tutup Purchase Request?',
 }[confirmAction.value]))
@@ -139,8 +163,9 @@ const confirmTitle = computed(() => ({
 const confirmDescription = computed(() => ({
   delete: `Draft ${selectedRequest.value?.document_number} akan dihapus secara permanen.`,
   submit: `Purchase Request ${selectedRequest.value?.document_number} akan diajukan ke approver untuk disetujui.`,
-  approve: `Purchase Request ${selectedRequest.value?.document_number} akan disetujui dan siap dikonversi menjadi Purchase Order.`,
-  reject: `Purchase Request ${selectedRequest.value?.document_number} akan ditolak. Masukkan alasan penolakan di bawah.`,
+  approve: `Purchase Request ${selectedRequest.value?.document_number} akan diproses sesuai alur persetujuan yang berlaku.`,
+  reject: `Purchase Request ${selectedRequest.value?.document_number} akan ditolak (status final). Masukkan alasan penolakan di bawah.`,
+  revision: `Purchase Request ${selectedRequest.value?.document_number} akan dikembalikan untuk direvisi. Masukkan catatan revisi di bawah.`,
   cancel: `Purchase Request ${selectedRequest.value?.document_number} akan dibatalkan. Masukkan alasan pembatalan di bawah.`,
   close: `Purchase Request ${selectedRequest.value?.document_number} akan ditutup. Sisa item yang belum dipesan tidak dapat dijadikan PO lagi.`,
 }[confirmAction.value]))
@@ -150,6 +175,7 @@ async function loadOptions() {
   optionsFailed.value = false
   try {
     options.value = await purchaseRequestService.getOptions()
+    optionsLoaded.value = true
   } catch (error) {
     optionsFailed.value = true
     toast.error(normalizeError(error).message)
@@ -158,7 +184,7 @@ async function loadOptions() {
   }
 }
 
-function openConfirm(action: 'delete' | 'submit' | 'approve' | 'reject' | 'cancel' | 'close', row: PurchaseRequestListItem | PurchaseRequest) {
+function openConfirm(action: 'delete' | 'submit' | 'approve' | 'reject' | 'revision' | 'cancel' | 'close', row: PurchaseRequestListItem | PurchaseRequest) {
   selectedRequest.value = row
   confirmAction.value = action
   confirmReason.value = ''
@@ -166,11 +192,17 @@ function openConfirm(action: 'delete' | 'submit' | 'approve' | 'reject' | 'cance
   showConfirm.value = true
 }
 
+let detailRequestSeq = 0
+
 async function openDetail(row: PurchaseRequestListItem) {
+  const seq = ++detailRequestSeq
   try {
-    selectedDetail.value = await purchaseRequestService.show(row.id)
+    const detail = await purchaseRequestService.show(row.id)
+    if (seq !== detailRequestSeq) return
+    selectedDetail.value = detail
     showDetail.value = true
   } catch (error) {
+    if (seq !== detailRequestSeq) return
     toast.error(normalizeError(error).message)
   }
 }
@@ -182,8 +214,8 @@ function openConvert(prId?: number) {
 
 async function executeConfirm() {
   if (!selectedRequest.value) return
-  if ((confirmAction.value === 'reject' || confirmAction.value === 'cancel') && !confirmReason.value.trim()) {
-    confirmError.value = 'Alasan wajib diisi.'
+  if ((confirmAction.value === 'reject' || confirmAction.value === 'revision' || confirmAction.value === 'cancel') && !confirmReason.value.trim()) {
+    confirmError.value = 'Alasan/catatan wajib diisi.'
     return
   }
 
@@ -199,11 +231,18 @@ async function executeConfirm() {
       await purchaseRequestService.submit(id)
       toast.success(`PR ${selectedRequest.value.document_number} berhasil diajukan`)
     } else if (confirmAction.value === 'approve') {
-      await purchaseRequestService.approve(id)
-      toast.success(`PR ${selectedRequest.value.document_number} berhasil disetujui`)
+      const updated = await purchaseRequestService.approve(id)
+      toast.success(
+        updated.status === 'submitted'
+          ? `Tahap persetujuan PR ${selectedRequest.value.document_number} tercatat, menunggu level berikutnya`
+          : `PR ${selectedRequest.value.document_number} berhasil disetujui`,
+      )
     } else if (confirmAction.value === 'reject') {
       await purchaseRequestService.reject(id, confirmReason.value)
       toast.success(`PR ${selectedRequest.value.document_number} telah ditolak`)
+    } else if (confirmAction.value === 'revision') {
+      await purchaseRequestService.requestRevision(id, confirmReason.value)
+      toast.success(`Permintaan revisi PR ${selectedRequest.value.document_number} berhasil dikirim`)
     } else if (confirmAction.value === 'cancel') {
       await purchaseRequestService.cancel(id, confirmReason.value)
       toast.success(`PR ${selectedRequest.value.document_number} berhasil dibatalkan`)
@@ -256,6 +295,7 @@ onMounted(() => {
         <Button
           v-if="can('purchase.request.convert') || can('purchase.order.create')"
           variant="outline"
+          :disabled="isRequestDisabled"
           @click="openConvert()"
         >
           <HugeiconsIcon :icon="PackageCheck" data-icon="inline-start" /> Konversi PR ke PO
@@ -263,12 +303,27 @@ onMounted(() => {
 
         <Button
           v-if="can('purchase.request.create')"
+          :disabled="isRequestDisabled"
           @click="selectedRequest = undefined; showForm = true"
         >
           <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Buat Purchase Request
         </Button>
       </div>
     </header>
+
+    <!-- Banner jika fitur PR belum diaktifkan di Pengaturan Pembelian -->
+    <Alert v-if="isRequestDisabled" variant="default" class="border-amber-500/40 bg-amber-500/5">
+      <HugeiconsIcon :icon="Alert02Icon" class="text-amber-600 dark:text-amber-400" aria-hidden="true" />
+      <AlertTitle>Fitur Purchase Request Belum Diaktifkan</AlertTitle>
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+        <span>
+          Aktifkan opsi <strong>Purchase Request (PR)</strong> pada menu Pengaturan Pembelian untuk mulai membuat, mengajukan, dan mengonversi permintaan pembelian.
+        </span>
+        <Button variant="outline" size="sm" @click="router.push({ name: 'settings.index' })">
+          Buka Pengaturan Pembelian
+        </Button>
+      </AlertDescription>
+    </Alert>
 
     <!-- Toolbar & Filter -->
     <DataTableToolbar
@@ -290,6 +345,7 @@ onMounted(() => {
             <SelectGroup>
               <SelectItem value="draft">Draft</SelectItem>
               <SelectItem value="submitted">Diajukan</SelectItem>
+              <SelectItem value="revision_requested">Perlu Revisi</SelectItem>
               <SelectItem value="approved">Disetujui</SelectItem>
               <SelectItem value="rejected">Ditolak</SelectItem>
               <SelectItem value="partially_ordered">Dipesan Sebagian</SelectItem>
@@ -317,6 +373,37 @@ onMounted(() => {
             </SelectGroup>
           </SelectContent>
         </Select>
+
+        <!-- Filter Cabang -->
+        <Select v-if="options.branches.length > 0" v-model="branchFilter">
+          <SelectTrigger class="h-8 w-[160px]">
+            <SelectValue placeholder="Cabang" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem
+                v-for="b in options.branches"
+                :key="b.id"
+                :value="String(b.id)"
+              >
+                {{ b.name }}
+              </SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+
+        <!-- Filter Sumber -->
+        <Select v-model="sourceFilter">
+          <SelectTrigger class="h-8 w-[150px]">
+            <SelectValue placeholder="Sumber" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="manual">Manual</SelectItem>
+              <SelectItem value="low_stock">Stok Minimum</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </template>
     </DataTableToolbar>
 
@@ -327,6 +414,16 @@ onMounted(() => {
       <AlertDescription class="flex items-center gap-2">
         <span>Tidak dapat memuat daftar gudang atau cabang.</span>
         <Button variant="outline" size="sm" @click="loadOptions">Coba lagi</Button>
+      </AlertDescription>
+    </Alert>
+
+    <!-- Error state jika fetch tabel gagal -->
+    <Alert v-if="failedFetch" variant="destructive">
+      <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+      <AlertTitle>Gagal memuat daftar Purchase Request</AlertTitle>
+      <AlertDescription class="flex items-center gap-2">
+        <span>Terjadi kendala saat mengambil data Purchase Request.</span>
+        <Button variant="outline" size="sm" @click="refetch">Coba lagi</Button>
       </AlertDescription>
     </Alert>
 
@@ -351,6 +448,7 @@ onMounted(() => {
       @submit="row => { showDetail = false; openConfirm('submit', row as any) }"
       @approve="row => { showDetail = false; openConfirm('approve', row as any) }"
       @reject="row => { showDetail = false; openConfirm('reject', row as any) }"
+      @request-revision="row => { showDetail = false; openConfirm('revision', row as any) }"
       @cancel="row => { showDetail = false; openConfirm('cancel', row as any) }"
       @close-request="row => { showDetail = false; openConfirm('close', row as any) }"
       @convert="row => { showDetail = false; openConvert(row.id) }"
@@ -377,18 +475,18 @@ onMounted(() => {
           <AlertDescription>{{ confirmError }}</AlertDescription>
         </Alert>
 
-        <!-- Input Alasan untuk Penolakan / Pembatalan -->
+        <!-- Input Alasan untuk Penolakan / Revisi / Pembatalan -->
         <Field
-          v-if="confirmAction === 'reject' || confirmAction === 'cancel'"
+          v-if="confirmAction === 'reject' || confirmAction === 'revision' || confirmAction === 'cancel'"
           :data-invalid="!confirmReason.trim() && !!confirmError"
         >
           <FieldLabel for="confirm-reason">
-            Alasan <span class="text-destructive">*</span>
+            {{ confirmAction === 'revision' ? 'Catatan Revisi' : 'Alasan' }} <span class="text-destructive">*</span>
           </FieldLabel>
           <Textarea
             id="confirm-reason"
             v-model="confirmReason"
-            placeholder="Tuliskan alasan secara jelas..."
+            placeholder="Tuliskan alasan atau catatan revisi secara jelas..."
             rows="3"
             :aria-invalid="!confirmReason.trim() && !!confirmError"
           />
@@ -398,7 +496,7 @@ onMounted(() => {
           <AlertDialogCancel :disabled="confirmLoading">Batal</AlertDialogCancel>
           <Button
             :variant="confirmAction === 'delete' || confirmAction === 'reject' || confirmAction === 'cancel' ? 'destructive' : 'default'"
-            :disabled="confirmLoading || ((confirmAction === 'reject' || confirmAction === 'cancel') && !confirmReason.trim())"
+            :disabled="confirmLoading || ((confirmAction === 'reject' || confirmAction === 'revision' || confirmAction === 'cancel') && !confirmReason.trim())"
             @click="executeConfirm"
           >
             <Spinner v-if="confirmLoading" data-icon="inline-start" />

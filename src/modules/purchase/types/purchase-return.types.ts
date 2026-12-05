@@ -8,6 +8,11 @@ export interface PurchaseReturnListItem {
   return_date: string
   status: DocumentStatus
   settlement_method: SettlementMethod
+  refund_method?: 'cash' | 'transfer' | 'qris' | 'other' | null
+  refund_account_name?: string | null
+  refund_reference_number?: string | null
+  refund_received_at?: string | null
+  refund_amount?: number | string | null
   reason_code: ReturnReason
   supplier_id: number
   supplier_name: string
@@ -50,6 +55,11 @@ export interface PurchaseReturn {
   return_date: string
   status: DocumentStatus
   settlement_method: SettlementMethod
+  refund_method?: 'cash' | 'transfer' | 'qris' | 'other' | null
+  refund_account_name?: string | null
+  refund_reference_number?: string | null
+  refund_received_at?: string | null
+  refund_amount?: number | string | null
   reason_code: ReturnReason
   supplier_id: number
   supplier?: {
@@ -129,6 +139,11 @@ export interface PurchaseReturnPayload {
   branch_id?: number
   return_date: string
   settlement_method: SettlementMethod
+  refund_method?: 'cash' | 'transfer' | 'qris' | 'other' | null
+  refund_account_name?: string | null
+  refund_reference_number?: string | null
+  refund_received_at?: string | null
+  refund_amount?: number | string | null
   reason_code: ReturnReason
   notes?: string
   items: {

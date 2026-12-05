@@ -12,8 +12,8 @@ import type {
 } from '@/core/types/branch.types'
 
 export const branchService = {
-  async getData() {
-    const { data } = await api.get<ServerTableResponse<BranchInfo>>('/branches')
+  async getData(params?: Record<string, unknown>) {
+    const { data } = await api.get<ServerTableResponse<BranchInfo>>('/branches', { params })
     return data
   },
 

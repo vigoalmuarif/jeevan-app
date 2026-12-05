@@ -20,12 +20,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/core/composables/useCan";
+import PurchaseAttachmentsPanel from "../../components/PurchaseAttachmentsPanel.vue";
+import PurchasePdfActions from "../../components/PurchasePdfActions.vue";
 import type { GoodsReceipt } from "../../types/goods-receipt.types";
 
 const open = defineModel<boolean>("open", { default: false });
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   post: [receipt: GoodsReceipt];
   void: [receipt: GoodsReceipt];
   createReturn: [receipt: GoodsReceipt];
+  createInvoice: [receipt: GoodsReceipt];
 }>();
 const { can } = useCan();
 
@@ -54,6 +56,22 @@ const quantityFormat = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 4,
 });
 const dateFormat = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
+const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatDateOnly(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(`${value.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed);
+}
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : dateTimeFormat.format(parsed);
+}
 const statusLabels: Record<string, string> = {
   draft: "Draft",
   posted: "Diposting",
@@ -74,6 +92,15 @@ const settlementLabels: Record<string, string> = {
 const statusLabel = computed(
   () => statusLabels[props.receipt?.status ?? "draft"],
 );
+const itemDiscountTotal = computed(() =>
+  (props.receipt?.items ?? []).reduce(
+    (sum, item) => sum + (Number(item.discount_amount) || 0),
+    0,
+  ),
+);
+const grossSubtotal = computed(
+  () => (Number(props.receipt?.items_subtotal) || 0) + itemDiscountTotal.value,
+);
 const statusIcon = computed(() => {
   switch (props.receipt?.status) {
     case "posted":
@@ -89,9 +116,9 @@ const statusIcon = computed(() => {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="!flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl"
+      class="!flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-8xl"
     >
-      <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
+      <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
           <div
             class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
@@ -304,61 +331,92 @@ const statusIcon = computed(() => {
                 </p>
               </div>
             </div>
+
+            <!-- Jejak Audit Dokumen -->
+            <div class="col-span-full grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div class="min-w-0">
+                <p class="text-muted-foreground">Dibuat Oleh</p>
+                <p class="mt-0.5 truncate font-medium text-foreground">
+                  {{ receipt.created_by_name || "—" }}
+                </p>
+                <p class="text-[11px] text-muted-foreground tabular-nums">
+                  {{ formatDateTime(receipt.created_at) }}
+                </p>
+              </div>
+
+              <div v-if="receipt.posted_at" class="min-w-0">
+                <p class="text-muted-foreground">Diposting Oleh</p>
+                <p class="mt-0.5 truncate font-medium text-emerald-600 dark:text-emerald-400">
+                  {{ receipt.posted_by_name || "—" }}
+                </p>
+                <p class="text-[11px] text-muted-foreground tabular-nums">
+                  {{ formatDateTime(receipt.posted_at) }}
+                </p>
+              </div>
+
+              <div v-if="receipt.voided_at" class="min-w-0">
+                <p class="text-muted-foreground">Dibatalkan Oleh</p>
+                <p class="mt-0.5 truncate font-medium text-destructive">
+                  {{ receipt.voided_by_name || "—" }}
+                </p>
+                <p class="text-[11px] text-muted-foreground tabular-nums">
+                  {{ formatDateTime(receipt.voided_at) }}
+                </p>
+              </div>
+
+              <div
+                v-if="receipt.updated_by_name && receipt.updated_at !== receipt.created_at"
+                class="min-w-0"
+              >
+                <p class="text-muted-foreground">Diubah Terakhir</p>
+                <p class="mt-0.5 truncate font-medium text-foreground">
+                  {{ receipt.updated_by_name }}
+                </p>
+                <p class="text-[11px] text-muted-foreground tabular-nums">
+                  {{ formatDateTime(receipt.updated_at) }}
+                </p>
+              </div>
+            </div>
           </div>
         </section>
 
         <!-- TABS: Pemisah Item Penerimaan dan Item Retur -->
-        <Tabs v-model="activeTab" class="w-full min-w-0">
-          <div class="border-b">
-            <TabsList
-              variant="line"
-              class="flex h-auto w-full justify-start gap-2 rounded-none bg-transparent p-0 sm:gap-6"
-            >
-              <TabsTrigger
-                value="items"
-                class="group relative flex items-center gap-2 border-b-2 border-transparent pb-3 pt-2 text-sm font-medium text-muted-foreground transition-all hover:text-foreground data-active:border-primary data-active:text-foreground"
-              >
-                <HugeiconsIcon
-                  :icon="PackageCheck"
-                  class="size-4 shrink-0 transition-colors group-data-active:text-primary"
-                  aria-hidden="true"
-                />
-                <span>Item Penerimaan Barang</span>
-                <Badge variant="secondary" class="ml-1 px-1.5 py-0 text-[10px] font-semibold">
-                  {{ receipt.items.length }}
-                </Badge>
-              </TabsTrigger>
+        <Tabs v-model="activeTab" class="w-full min-w-0 mb-5 md:mb-0">
+          <TabsList
+            variant="line"
+            class="grid h-auto w-full grid-cols-2 rounded-none border-b sm:flex sm:w-fit space-x-4"
+          >
+            <TabsTrigger value="items" class="min-w-0">
+              <HugeiconsIcon
+                :icon="PackageCheck"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Item Penerimaan Barang
+              <Badge variant="secondary" class="ml-1 px-1.5 py-0 text-[10px]">
+                {{ receipt.items.length }}
+              </Badge>
+            </TabsTrigger>
 
-              <TabsTrigger
-                value="returns"
-                class="group relative flex items-center gap-2 border-b-2 border-transparent pb-3 pt-2 text-sm font-medium text-muted-foreground transition-all hover:text-foreground data-active:border-primary data-active:text-foreground"
+            <TabsTrigger value="returns" class="min-w-0">
+              <HugeiconsIcon
+                :icon="RotateCcw"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Item Retur Pembelian
+              <Badge
+                v-if="receipt.returns && receipt.returns.length > 0"
+                variant="secondary"
+                class="ml-1 px-1.5 py-0 text-[10px]"
               >
-                <HugeiconsIcon
-                  :icon="RotateCcw"
-                  class="size-4 shrink-0 transition-colors group-data-active:text-primary"
-                  aria-hidden="true"
-                />
-                <span>Item Retur Pembelian</span>
-                <Badge
-                  v-if="receipt.returns && receipt.returns.length > 0"
-                  variant="outline"
-                  class="ml-1 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-semibold text-amber-700 dark:text-amber-400"
-                >
-                  {{ receipt.returns.length }}
-                </Badge>
-                <Badge
-                  v-else
-                  variant="secondary"
-                  class="ml-1 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
-                >
-                  0
-                </Badge>
-              </TabsTrigger>
-            </TabsList>
-          </div>
+                {{ receipt.returns.length }}
+              </Badge>
+            </TabsTrigger>
+          </TabsList>
 
           <!-- TAB 1: ITEM PENERIMAAN BARANG -->
-          <TabsContent value="items" class="mt-5 min-w-0 space-y-4">
+          <TabsContent value="items" class="mt-4 min-w-0 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 class="text-sm font-semibold text-foreground">Daftar Barang Masuk</h4>
@@ -391,6 +449,18 @@ const statusIcon = computed(() => {
                       <div class="font-medium text-foreground">{{ item.product_name }}</div>
                       <div class="text-xs text-muted-foreground">
                         {{ item.variant_name || "Varian" }} · {{ item.sku }}
+                      </div>
+                      <div v-if="item.batches && item.batches.length > 0" class="mt-1.5 flex flex-wrap gap-1">
+                        <Badge
+                          v-for="(batch, bIdx) in item.batches"
+                          :key="batch.id ?? bIdx"
+                          variant="outline"
+                          class="text-[10px] font-normal tabular-nums"
+                        >
+                          Batch {{ batch.batch_number }}
+                          <template v-if="batch.expiry_date"> · Exp {{ formatDateOnly(batch.expiry_date) }}</template>
+                          ({{ quantityFormat.format(Number(batch.unit_quantity)) }})
+                        </Badge>
                       </div>
                     </td>
                     <td class="p-3.5 text-muted-foreground">
@@ -427,17 +497,26 @@ const statusIcon = computed(() => {
                         </div>
                       </div>
                     </td>
-                    <td class="p-3.5 text-right font-medium">
-                      {{ currencyFormat.format(Number(item.unit_price)) }}
+                    <td class="p-3.5 text-right font-medium tabular-nums">
+                      <div>{{ currencyFormat.format(Number(item.unit_price)) }}</div>
+                      <div class="text-[11px] font-normal text-muted-foreground">
+                        HPP: {{ currencyFormat.format(Number(item.unit_cost)) }}/dasar
+                      </div>
+                      <div
+                        v-if="Number(item.allocated_landed_cost ?? 0) > 0"
+                        class="text-[11px] font-normal text-primary"
+                      >
+                        +LC {{ currencyFormat.format(Number(item.allocated_landed_cost)) }}
+                      </div>
                     </td>
-                    <td class="p-3.5 text-right text-muted-foreground">
+                    <td class="p-3.5 text-right text-muted-foreground tabular-nums">
                       {{ currencyFormat.format(Number(item.discount_amount)) }}
                     </td>
-                    <td class="p-3.5 text-right text-muted-foreground">
+                    <td class="p-3.5 text-right text-muted-foreground tabular-nums">
                       {{ Number(item.tax_rate) }}% ·
                       {{ currencyFormat.format(Number(item.tax_amount)) }}
                     </td>
-                    <td class="p-3.5 text-right font-bold text-foreground">
+                    <td class="p-3.5 text-right font-bold text-foreground tabular-nums">
                       {{ currencyFormat.format(Number(item.line_total)) }}
                     </td>
                   </tr>
@@ -462,13 +541,17 @@ const statusIcon = computed(() => {
                 </div>
               </div>
 
-              <section class="w-full sm:w-80 overflow-hidden rounded-xl border bg-card p-4 space-y-2.5 text-sm shadow-sm">
+              <section class="w-full sm:w-80 overflow-hidden rounded-xl border bg-card p-4 space-y-2.5 text-sm shadow-sm tabular-nums">
                 <h4 class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                   Ringkasan Nilai Penerimaan
                 </h4>
                 <div class="flex justify-between text-muted-foreground">
-                  <span>Subtotal Item</span>
-                  <span class="font-medium text-foreground">{{ currencyFormat.format(Number(receipt.items_subtotal)) }}</span>
+                  <span>{{ itemDiscountTotal > 0 ? 'Subtotal Bruto' : 'Subtotal Item' }}</span>
+                  <span class="font-medium text-foreground">{{ currencyFormat.format(grossSubtotal) }}</span>
+                </div>
+                <div v-if="itemDiscountTotal > 0" class="flex justify-between text-muted-foreground">
+                  <span>Diskon Per Item</span>
+                  <span class="font-medium text-destructive">-{{ currencyFormat.format(itemDiscountTotal) }}</span>
                 </div>
                 <div v-if="Number(receipt.discount_amount) > 0" class="flex justify-between text-muted-foreground">
                   <span>Diskon Dokumen</span>
@@ -477,6 +560,10 @@ const statusIcon = computed(() => {
                 <div class="flex justify-between text-muted-foreground">
                   <span>Pajak</span>
                   <span class="font-medium text-foreground">{{ currencyFormat.format(Number(receipt.tax_amount)) }}</span>
+                </div>
+                <div v-if="Number(receipt.landed_cost_amount ?? 0) > 0" class="flex justify-between text-muted-foreground">
+                  <span>Landed Cost (Masuk HPP)</span>
+                  <span class="font-medium text-foreground">+{{ currencyFormat.format(Number(receipt.landed_cost_amount)) }}</span>
                 </div>
                 <div class="flex justify-between items-center border-t pt-2.5 font-bold text-base text-foreground">
                   <span>Total Nilai</span>
@@ -487,7 +574,7 @@ const statusIcon = computed(() => {
           </TabsContent>
 
           <!-- TAB 2: ITEM & DOKUMEN RETUR -->
-          <TabsContent value="returns" class="mt-5 min-w-0 space-y-4">
+          <TabsContent value="returns" class="mt-4 min-w-0 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 class="text-sm font-semibold text-foreground">Riwayat Dokumen & Item Retur</h4>
@@ -583,7 +670,7 @@ const statusIcon = computed(() => {
                     </div>
                     <div>
                       <span class="font-semibold text-foreground text-sm">{{ ret.document_number }}</span>
-                      <span class="ml-2 text-xs text-muted-foreground">· {{ dateFormat.format(new Date(ret.return_date)) }}</span>
+                      <span class="ml-2 text-xs text-muted-foreground tabular-nums">· {{ formatDateOnly(ret.return_date) }}</span>
                     </div>
                     <Badge
                       :variant="ret.status === 'posted' ? 'default' : ret.status === 'voided' ? 'destructive' : 'secondary'"
@@ -648,33 +735,63 @@ const statusIcon = computed(() => {
             </div>
           </TabsContent>
         </Tabs>
+
+        <PurchaseAttachmentsPanel
+          v-if="receipt"
+          class="mt-5"
+          document-type="goods_receipt"
+          :document-id="receipt.id"
+          :can-upload="can('purchase.receipt.update')"
+          :can-delete="can('purchase.receipt.update')"
+          title="Lampiran Surat Jalan & Foto Penerimaan"
+        />
       </div>
 
-      <DialogFooter class="mx-0 mb-0 shrink-0 border-t px-4 py-4 sm:px-6">
-        <!-- Tombol Aksi Cepat Buat Retur Barang -->
-        <Button
-          v-if="receipt?.status === 'posted' && can('purchase.return.create') && Number(receipt.remaining_returnable_quantity ?? 1) > 0"
-          variant="secondary"
-          class="gap-1.5"
-          @click="emit('createReturn', receipt)"
-        >
-          <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
-          Buat Retur Barang
-        </Button>
-
-        <Button
-          v-if="receipt?.status === 'draft' && can('purchase.receipt.post')"
-          @click="emit('post', receipt)"
-          >Posting</Button
-        >
-        <Button
-          v-if="receipt?.status === 'posted' && can('purchase.receipt.void')"
-          variant="destructive"
-          @click="emit('void', receipt)"
-          >Batalkan (void)</Button
-        >
+      <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
         <Button variant="outline" @click="open = false">Tutup</Button>
-      </DialogFooter>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <PurchasePdfActions
+            type="receipt"
+            :document-id="receipt?.id"
+            :document-number="receipt?.document_number"
+          />
+          <!-- Tombol Aksi Cepat Buat Faktur Pembelian -->
+          <Button
+            v-if="receipt?.status === 'posted' && can('purchase.invoice.create') && can('purchase.invoice.view')"
+            variant="outline"
+            class="gap-1.5"
+            @click="emit('createInvoice', receipt)"
+          >
+            <HugeiconsIcon :icon="File01Icon" class="size-4" aria-hidden="true" />
+            Buat Faktur
+          </Button>
+          <!-- Tombol Aksi Cepat Buat Retur Barang -->
+          <Button
+            v-if="receipt?.status === 'posted' && can('purchase.return.create') && Number(receipt.remaining_returnable_quantity ?? 1) > 0"
+            variant="secondary"
+            class="gap-1.5"
+            @click="emit('createReturn', receipt)"
+          >
+            <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
+            Buat Retur Barang
+          </Button>
+
+          <Button
+            v-if="receipt?.status === 'draft' && can('purchase.receipt.post')"
+            @click="emit('post', receipt)"
+          >
+            Posting
+          </Button>
+          <Button
+            v-if="receipt?.status === 'posted' && can('purchase.receipt.void')"
+            variant="destructive"
+            @click="emit('void', receipt)"
+          >
+            Batalkan (void)
+          </Button>
+        </div>
+      </div>
     </DialogContent>
   </Dialog>
 </template>

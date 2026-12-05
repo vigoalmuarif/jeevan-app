@@ -31,7 +31,7 @@ const showDetail = ref(false)
 const showArchive = ref(false)
 const savingArchive = ref(false)
 const filters: DataTableFilterDef[] = [
-  { id: 'type', label: 'Jenis', value: typeFilter, format: (value) => value === 'service' ? 'Jasa' : 'Produk fisik' },
+  { id: 'type', label: 'Jenis', value: typeFilter, format: (value) => value === 'service' ? 'Jasa' : value === 'raw_material' ? 'Bahan baku' : 'Produk jadi' },
   { id: 'can_be_sold', label: 'Peruntukan', value: canBeSoldFilter, format: (value) => value === '0' ? 'Internal' : 'Dijual' },
   { id: 'is_active', label: 'Status', value: statusFilter, format: (value) => value === '1' ? 'Aktif' : 'Nonaktif' },
 ]
@@ -90,7 +90,7 @@ async function archiveProduct() {
 
     <DataTableToolbar v-model:search="search" :table="table" :filters="filters" :on-clear-filter="clearFilter" :on-clear-all="clearAllFilters" :refresh="refetch" :loading="loading">
       <template #filters>
-        <Select v-model="typeFilter"><SelectTrigger class="h-8 w-[145px]"><SelectValue placeholder="Jenis" /></SelectTrigger><SelectContent><SelectItem value="product">Produk fisik</SelectItem><SelectItem value="service">Jasa</SelectItem></SelectContent></Select>
+        <Select v-model="typeFilter"><SelectTrigger class="h-8 w-[145px]"><SelectValue placeholder="Jenis" /></SelectTrigger><SelectContent><SelectItem value="product">Produk jadi</SelectItem><SelectItem value="raw_material">Bahan baku</SelectItem><SelectItem value="service">Jasa</SelectItem></SelectContent></Select>
         <Select v-model="canBeSoldFilter"><SelectTrigger class="h-8 w-[130px]"><SelectValue placeholder="Peruntukan" /></SelectTrigger><SelectContent><SelectItem value="1">Dijual</SelectItem><SelectItem value="0">Internal</SelectItem></SelectContent></Select>
         <Select v-model="statusFilter"><SelectTrigger class="h-8 w-[130px]"><SelectValue placeholder="Status" /></SelectTrigger><SelectContent><SelectItem value="1">Aktif</SelectItem><SelectItem value="0">Nonaktif</SelectItem></SelectContent></Select>
       </template>

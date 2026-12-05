@@ -1,6 +1,12 @@
+import type {
+  CurrentApprovalStep,
+  PurchaseApprovalStep,
+} from '../services/purchase-approval-rule.service'
+
 export type PurchaseRequestStatus =
   | 'draft'
   | 'submitted'
+  | 'revision_requested'
   | 'approved'
   | 'rejected'
   | 'partially_ordered'
@@ -22,6 +28,8 @@ export interface PurchaseRequestListItem {
   branch_id: number | null
   branch_name: string | null
   items_count: number
+  estimated_total?: string
+  created_by_name?: string | null
   notes: string | null
   created_at: string
 }
@@ -40,6 +48,7 @@ export interface PurchaseRequestItemDetail {
   product_name: string
   variant_name: string | null
   sku: string
+  can_be_sold?: boolean
   unit_id: number
   unit_name: string
   unit_code: string
@@ -53,6 +62,7 @@ export interface PurchaseRequestItemDetail {
   suggested_supplier_name: string | null
   estimated_unit_price: string | null
   notes: string | null
+  available_units?: PurchaseRequestProductUnitOption[]
   orders: PurchaseRequestLinkedOrder[]
 }
 
@@ -67,14 +77,26 @@ export interface PurchaseRequest {
   warehouse_name: string | null
   branch_id: number | null
   branch_name: string | null
+  estimated_total?: string
   notes: string | null
+  created_by?: number | null
+  created_by_name?: string | null
   submitted_at: string | null
+  submitted_by_name?: string | null
   approved_at: string | null
+  approved_by_name?: string | null
   rejected_at: string | null
+  rejected_by_name?: string | null
   reject_reason: string | null
+  revision_notes?: string | null
   cancelled_at: string | null
+  cancelled_by_name?: string | null
   cancel_reason: string | null
   closed_at: string | null
+  closed_by_name?: string | null
+  approval_steps?: PurchaseApprovalStep[]
+  current_approval_step?: CurrentApprovalStep | null
+  can_current_user_approve?: boolean | null
   items: PurchaseRequestItemDetail[]
   created_at: string
   updated_at: string
@@ -100,6 +122,15 @@ export interface PurchaseRequestPayload {
   items: PurchaseRequestItemPayload[]
 }
 
+export interface ApprovedItemSupplierCatalog {
+  supplier_id: number
+  contract_price: number | null
+  last_purchase_price: number | null
+  min_order_qty: number | null
+  lead_time_days: number | null
+  is_preferred: boolean
+}
+
 export interface ApprovedPurchaseRequestItem {
   purchase_request_item_id: number
   purchase_request_id: number
@@ -110,10 +141,12 @@ export interface ApprovedPurchaseRequestItem {
   warehouse_name: string | null
   branch_id: number | null
   branch_name: string | null
+  product_id?: number | null
   product_variant_id: number
   product_name: string
   variant_name: string | null
   sku: string
+  tax_rate?: number
   unit_id: number
   unit_name: string
   unit_code: string
@@ -123,6 +156,8 @@ export interface ApprovedPurchaseRequestItem {
   remaining_base_quantity: string
   suggested_supplier_id: number | null
   suggested_supplier_name: string | null
+  preferred_supplier_id?: number | null
+  supplier_catalogs?: ApprovedItemSupplierCatalog[]
   estimated_unit_price: string | null
   notes: string | null
 }
@@ -172,6 +207,7 @@ export interface PurchaseRequestProductOption extends Record<string, unknown> {
   variant_name: string | null
   sku: string
   can_be_sold: boolean
+  is_in_branch_catalog?: boolean
   on_hand_stock: number
   suggested_supplier_id: number | null
   label: string
@@ -179,7 +215,7 @@ export interface PurchaseRequestProductOption extends Record<string, unknown> {
 }
 
 export interface PurchaseRequestOptions {
-  warehouses: Array<{ id: number; name: string; code: string }>
+  warehouses: Array<{ id: number; name: string; code: string; type?: 'storage' | 'distribution_center' }>
   branches: Array<{ id: number; name: string; code: string }>
   branch_warehouses?: Array<{
     branch_id: number
@@ -190,5 +226,8 @@ export interface PurchaseRequestOptions {
   settings: {
     request_enabled: boolean
     separate_approver: boolean
+    prices_include_tax?: boolean
+    default_tax_rate?: number
+    pr_product_scope?: 'all' | 'branch_soft' | 'branch_strict' | 'warehouse_type'
   }
 }

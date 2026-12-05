@@ -18,11 +18,35 @@ import type { StockMutationFilterOptions } from '@/core/types/stock-mutation.typ
 
 const branchFilter = ref<string>()
 const warehouseFilter = ref<string>()
+const productTypeFilter = ref<string>()
+const mutationTypeFilter = ref<string>()
 const filterOptions = ref<StockMutationFilterOptions>({ branches: [], warehouses: [] })
 const optionsLoading = ref(false)
 const optionsFailed = ref(false)
 
+const MUTATION_TYPE_LABELS: Record<string, string> = {
+  recipe_out: 'Pemakaian Bahan Resep',
+  recipe_void: 'Pengembalian Bahan Resep',
+  sales_out: 'Penjualan POS',
+  sales_void: 'Void Penjualan POS',
+  purchase_receipt: 'Penerimaan Barang',
+  adjustment_in: 'Penyesuaian Masuk',
+  adjustment_out: 'Penyesuaian Keluar',
+}
+
 const filters: DataTableFilterDef[] = [
+  {
+    id: 'product_type',
+    label: 'Jenis',
+    value: productTypeFilter,
+    format: value => (value === 'raw_material' ? 'Bahan Baku' : 'Produk Jadi'),
+  },
+  {
+    id: 'mutation_type',
+    label: 'Tipe',
+    value: mutationTypeFilter,
+    format: value => MUTATION_TYPE_LABELS[value] ?? value,
+  },
   {
     id: 'branch_id',
     label: 'Cabang',
@@ -108,6 +132,29 @@ onMounted(loadFilterOptions)
         :loading="loading || optionsLoading"
       >
         <template #filters>
+          <Select v-model="productTypeFilter">
+            <SelectTrigger class="h-8 w-[140px]" aria-label="Filter jenis item">
+              <SelectValue placeholder="Semua jenis" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="product">Produk Jadi</SelectItem>
+              <SelectItem value="raw_material">Bahan Baku</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select v-model="mutationTypeFilter">
+            <SelectTrigger class="h-8 w-[180px]" aria-label="Filter tipe mutasi">
+              <SelectValue placeholder="Semua tipe mutasi" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="recipe_out">Pemakaian Bahan Resep</SelectItem>
+              <SelectItem value="recipe_void">Pengembalian Bahan Resep</SelectItem>
+              <SelectItem value="sales_out">Penjualan POS</SelectItem>
+              <SelectItem value="sales_void">Void Penjualan POS</SelectItem>
+              <SelectItem value="purchase_receipt">Penerimaan Barang</SelectItem>
+              <SelectItem value="adjustment_in">Penyesuaian Masuk</SelectItem>
+              <SelectItem value="adjustment_out">Penyesuaian Keluar</SelectItem>
+            </SelectContent>
+          </Select>
           <Select v-model="branchFilter" :disabled="optionsLoading || optionsFailed">
             <SelectTrigger class="h-8 w-[170px]" aria-label="Filter cabang">
               <SelectValue placeholder="Semua cabang" />

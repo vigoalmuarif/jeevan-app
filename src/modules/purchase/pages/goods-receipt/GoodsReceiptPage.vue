@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Add01Icon, PackageCheck, Alert02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
@@ -46,7 +46,7 @@ const confirmLoading = ref(false)
 const voidReason = ref('')
 
 const filters: DataTableFilterDef[] = [
-  { id: 'status', label: 'Status', value: statusFilter, format: value => ({ draft: 'Draft', posted: 'Diposting', voided: 'Dibatalkan' }[value] ?? value) },
+  { id: 'status', label: 'Status', value: statusFilter, format: value => ({ draft: 'Draft', posted: 'Diposting', voided: 'Dibatalkan' } as Record<string, string>)[String(value ?? '')] ?? String(value ?? '') },
   { id: 'supplier_id', label: 'Supplier', value: supplierFilter, format: value => options.value.suppliers.find(item => String(item.id) === value)?.name ?? value },
   { id: 'warehouse_id', label: 'Gudang', value: warehouseFilter, format: value => options.value.warehouses.find(item => String(item.id) === value)?.name ?? value },
 ]
@@ -95,11 +95,17 @@ function openConfirm(action: 'delete' | 'post' | 'void', row: GoodsReceiptListIt
   showConfirm.value = true
 }
 
+let detailRequestSeq = 0
+
 async function openDetail(row: GoodsReceiptListItem) {
+  const seq = ++detailRequestSeq
   try {
-    selectedDetail.value = await goodsReceiptService.show(row.id)
+    const detail = await goodsReceiptService.show(row.id)
+    if (seq !== detailRequestSeq) return
+    selectedDetail.value = detail
     showDetail.value = true
   } catch (error) {
+    if (seq !== detailRequestSeq) return
     toast.error(normalizeError(error).message)
   }
 }
@@ -109,6 +115,17 @@ function handleCreateReturn(receipt: GoodsReceipt) {
   router.push({
     name: 'purchase.returns.index',
     query: { create_receipt_id: String(receipt.id) },
+  })
+}
+
+function handleCreateInvoice(receipt: GoodsReceipt) {
+  showDetail.value = false
+  router.push({
+    name: 'purchase.invoices.index',
+    query: {
+      create_receipt_id: String(receipt.id),
+      supplier_id: String(receipt.supplier_id),
+    },
   })
 }
 
@@ -142,22 +159,41 @@ async function handleConfirm() {
 }
 
 function startCreate() {
+  initialPurchaseOrderId.value = undefined
   selectedReceipt.value = undefined
   showForm.value = true
 }
 
 async function onSaved(receipt: GoodsReceipt) {
   toast.success(`Draft ${receipt.document_number} berhasil ${selectedReceipt.value ? 'diperbarui' : 'dibuat'}.`)
+  initialPurchaseOrderId.value = undefined
   selectedReceipt.value = undefined
   await refetch()
 }
 
+function consumePoQuery(poIdParam: unknown) {
+  if (!poIdParam) return
+  initialPurchaseOrderId.value = String(poIdParam)
+  selectedReceipt.value = undefined
+  showForm.value = true
+  const { po_id: _removed, ...restQuery } = route.query
+  void router.replace({ query: restQuery })
+}
+
+watch(showForm, isOpen => {
+  if (!isOpen) {
+    initialPurchaseOrderId.value = undefined
+  }
+})
+
+watch(() => route.query.po_id, poId => {
+  if (poId) consumePoQuery(poId)
+})
+
 onMounted(async () => {
   await loadOptions()
   if (route.query.po_id) {
-    initialPurchaseOrderId.value = String(route.query.po_id)
-    selectedReceipt.value = undefined
-    showForm.value = true
+    consumePoQuery(route.query.po_id)
   }
 })
 </script>
@@ -207,9 +243,10 @@ onMounted(async () => {
     <GoodsReceiptDetailDialog
       v-model:open="showDetail"
       :receipt="selectedDetail"
-      @post="openConfirm('post', $event)"
-      @void="openConfirm('void', $event)"
+      @post="row => { showDetail = false; openConfirm('post', row) }"
+      @void="row => { showDetail = false; openConfirm('void', row) }"
       @create-return="handleCreateReturn"
+      @create-invoice="handleCreateInvoice"
     />
 
     <AlertDialog v-model:open="showConfirm">

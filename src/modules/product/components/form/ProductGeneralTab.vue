@@ -15,12 +15,13 @@ import { brandService } from "../../services/brand.service";
 import { categoryService } from "../../services/category.service";
 
 export interface GeneralFormState {
-  type: "product" | "service";
+  type: "product" | "raw_material" | "semi_finished" | "service";
   name: string;
   description: string;
   brand_id: number | "";
   category_ids: number[];
   can_be_sold: boolean;
+  can_be_purchased?: boolean;
   is_active: boolean;
 }
 
@@ -89,7 +90,8 @@ function messageFor(key: string) {
             id="product-type"
             v-model="form.type"
             :options="[
-              { value: 'product', label: 'Produk fisik' },
+              { value: 'product', label: 'Produk jadi / Menu' },
+              { value: 'raw_material', label: 'Bahan baku' },
               { value: 'service', label: 'Jasa' },
             ]"
             placeholder="Pilih jenis"

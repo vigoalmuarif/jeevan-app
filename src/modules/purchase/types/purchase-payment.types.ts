@@ -1,5 +1,5 @@
 export type PurchasePaymentStatus = 'posted' | 'voided'
-export type PurchasePaymentMethod = 'cash' | 'transfer' | 'giro' | 'other'
+export type PurchasePaymentMethod = 'cash' | 'transfer' | 'giro' | 'debit_note' | 'supplier_credit' | 'other'
 
 export interface PayablePurchaseInvoice {
   id: number
@@ -46,6 +46,10 @@ export interface PurchasePayment extends PurchasePaymentListItem {
   notes: string | null
   voided_at: string | null
   void_reason: string | null
+  created_by_name?: string | null
+  updated_by_name?: string | null
+  voided_by_name?: string | null
+  updated_at?: string | null
   allocations: PurchasePaymentAllocation[]
 }
 
