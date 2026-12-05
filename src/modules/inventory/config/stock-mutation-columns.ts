@@ -15,9 +15,25 @@ const formatDate = (value: string) => {
   return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)
 }
 
-const formatMutationType = (value: string) => value
-  .replace(/[_-]+/g, ' ')
-  .replace(/\b\w/g, character => character.toUpperCase())
+const MUTATION_LABELS: Record<string, string> = {
+  purchase_receipt: 'Penerimaan Barang',
+  purchase_receipt_void: 'Void Penerimaan',
+  purchase_return: 'Retur Pembelian',
+  purchase_return_void: 'Void Retur Pembelian',
+  sales_out: 'Penjualan POS',
+  sales_void: 'Void Penjualan POS',
+  sales_return: 'Retur Penjualan',
+  sales_return_void: 'Void Retur Penjualan',
+  recipe_out: 'Pemakaian Bahan Resep',
+  recipe_void: 'Pengembalian Bahan Resep',
+  adjustment_in: 'Penyesuaian Masuk',
+  adjustment_out: 'Penyesuaian Keluar',
+  transfer_in: 'Transfer Masuk',
+  transfer_out: 'Transfer Keluar',
+}
+
+const formatMutationType = (value: string) =>
+  MUTATION_LABELS[value] ?? value.replace(/[_-]+/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
 
 export const stockMutationColumns: ColumnDef<StockMutationListItem, any>[] = [
   plainColumn<StockMutationListItem>('mutated_at', 'Waktu', row => formatDate(row.mutated_at)),

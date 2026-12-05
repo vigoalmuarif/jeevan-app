@@ -61,6 +61,10 @@ const form = ref<{
   goods_receipt_id: number | null
   return_date: string
   settlement_method: SettlementMethod
+  refund_method: 'cash' | 'transfer' | 'qris' | 'other'
+  refund_account_name: string
+  refund_reference_number: string
+  refund_received_at: string
   reason_code: ReturnReason
   notes: string
   items: {
@@ -78,6 +82,10 @@ const form = ref<{
   goods_receipt_id: null,
   return_date: new Date().toISOString().split('T')[0] ?? '',
   settlement_method: 'invoice_deduction',
+  refund_method: 'transfer',
+  refund_account_name: '',
+  refund_reference_number: '',
+  refund_received_at: new Date().toISOString().split('T')[0] ?? '',
   reason_code: 'damaged',
   notes: '',
   items: [],
@@ -242,6 +250,10 @@ watch(open, async (newVal) => {
         goods_receipt_id: props.editReturn.goods_receipt_id,
         return_date: props.editReturn.return_date,
         settlement_method: props.editReturn.settlement_method,
+        refund_method: (props.editReturn.refund_method as any) ?? 'transfer',
+        refund_account_name: props.editReturn.refund_account_name ?? '',
+        refund_reference_number: props.editReturn.refund_reference_number ?? '',
+        refund_received_at: props.editReturn.refund_received_at ?? props.editReturn.return_date,
         reason_code: props.editReturn.reason_code,
         notes: props.editReturn.notes || '',
         items: props.editReturn.items.map(item => ({
@@ -272,6 +284,10 @@ watch(open, async (newVal) => {
         goods_receipt_id: props.initialGoodsReceiptId,
         return_date: new Date().toISOString().split('T')[0] ?? '',
         settlement_method: 'invoice_deduction',
+        refund_method: 'transfer',
+        refund_account_name: '',
+        refund_reference_number: '',
+        refund_received_at: new Date().toISOString().split('T')[0] ?? '',
         reason_code: 'damaged',
         notes: '',
         items: [],
@@ -292,6 +308,10 @@ watch(open, async (newVal) => {
         goods_receipt_id: null,
         return_date: new Date().toISOString().split('T')[0] ?? '',
         settlement_method: 'invoice_deduction',
+        refund_method: 'transfer',
+        refund_account_name: '',
+        refund_reference_number: '',
+        refund_received_at: new Date().toISOString().split('T')[0] ?? '',
         reason_code: 'damaged',
         notes: '',
         items: [],
@@ -333,6 +353,14 @@ async function handleSubmit() {
     goods_receipt_id: form.value.goods_receipt_id,
     return_date: form.value.return_date,
     settlement_method: form.value.settlement_method,
+    ...(form.value.settlement_method === 'cash_refund'
+      ? {
+          refund_method: form.value.refund_method,
+          refund_account_name: form.value.refund_account_name.trim() || null,
+          refund_reference_number: form.value.refund_reference_number.trim() || null,
+          refund_received_at: form.value.refund_received_at || null,
+        }
+      : {}),
     reason_code: form.value.reason_code,
     notes: form.value.notes,
     items: validItems,
@@ -481,6 +509,37 @@ async function handleSubmit() {
                 <p class="text-[11px] text-muted-foreground leading-snug">
                   {{ settlementDescription }}
                 </p>
+              </div>
+
+              <!-- Detail Pengembalian Dana (Cash Refund / GAP-PURCHASE-02) -->
+              <div
+                v-if="form.settlement_method === 'cash_refund'"
+                class="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3"
+              >
+                <div class="space-y-1">
+                  <Label class="text-xs font-semibold">Metode Terima Dana</Label>
+                  <Select v-model="form.refund_method">
+                    <SelectTrigger class="h-9 bg-background"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="transfer">Transfer Bank</SelectItem>
+                      <SelectItem value="cash">Tunai / Kas</SelectItem>
+                      <SelectItem value="qris">QRIS / E-Wallet</SelectItem>
+                      <SelectItem value="other">Lainnya</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div class="space-y-1">
+                  <Label class="text-xs font-semibold">Tanggal Terima Dana</Label>
+                  <Input v-model="form.refund_received_at" type="date" class="h-9 bg-background" />
+                </div>
+                <div class="space-y-1">
+                  <Label class="text-xs font-semibold">Akun Kas / Bank Tujuan</Label>
+                  <Input v-model="form.refund_account_name" placeholder="Contoh: BCA Operasional / Kas Kasir" class="h-9 bg-background" maxlength="100" />
+                </div>
+                <div class="space-y-1">
+                  <Label class="text-xs font-semibold">No. Referensi / Bukti Transfer</Label>
+                  <Input v-model="form.refund_reference_number" placeholder="Opsional" class="h-9 bg-background" maxlength="80" />
+                </div>
               </div>
 
               <!-- Catatan Tambahan -->

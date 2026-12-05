@@ -157,7 +157,7 @@ const branchSelectValue = computed({
               title="Menu Shift Kasir Aktif"
             >
               <span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              <span class="font-mono">{{ activeShift.shift_number }}</span>
+              <span class="tabular-nums">{{ activeShift.shift_number }}</span>
               <ChevronsUpDown class="w-3 h-3 opacity-70 shrink-0" />
             </button>
           </DropdownMenuTrigger>
@@ -170,7 +170,7 @@ const branchSelectValue = computed({
                     {{ activeShiftSummary.completed_transactions }} trx
                   </Badge>
                 </div>
-                <span class="text-xs font-mono font-semibold text-foreground">{{ activeShift.shift_number }}</span>
+                <span class="text-xs font-semibold text-foreground tabular-nums">{{ activeShift.shift_number }}</span>
                 <div
                   v-if="activeShiftSummary"
                   class="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/60 tabular-nums"

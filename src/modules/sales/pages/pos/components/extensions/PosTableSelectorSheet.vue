@@ -388,7 +388,7 @@ function cancelAction() {
           >
             <div class="flex items-start justify-between gap-1.5">
               <div class="min-w-0">
-                <p class="font-mono text-sm font-bold text-foreground truncate">{{ table.code }}</p>
+                <p class="text-sm font-bold text-foreground truncate tabular-nums">{{ table.code }}</p>
                 <p class="text-[11px] text-muted-foreground truncate">{{ table.name }}</p>
               </div>
               <Badge

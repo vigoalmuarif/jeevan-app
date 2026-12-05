@@ -9,6 +9,7 @@ import type {
   DiningTable,
   DiningTableShape,
   DiningTableStatus,
+  KdsHistoryResponse,
   KitchenStation,
   KitchenTicket,
   KitchenTicketStatus,
@@ -18,6 +19,7 @@ import type {
   PosCustomerOption,
   PosOptions,
   PosSoldOutMenuItem,
+  QueueBoardResponse,
   ReturnableTransaction,
   SalesChannelSummaryItem,
   SalesDiscountType,
@@ -542,6 +544,23 @@ export const salesService = {
     return data
   },
 
+  async updateKdsStation(
+    stationId: number,
+    payload: {
+      code?: string
+      name?: string
+      is_default?: boolean
+      is_active?: boolean
+      category_ids?: number[]
+    },
+  ): Promise<{ data: KitchenStation; message: string }> {
+    const { data } = await api.patch<{ data: KitchenStation; message: string }>(
+      `/sales/kds/stations/${stationId}`,
+      payload,
+    )
+    return data
+  },
+
   async deleteKdsStation(stationId: number): Promise<{ message: string }> {
     const { data } = await api.delete<{ message: string }>(`/sales/kds/stations/${stationId}`)
     return data
@@ -562,6 +581,25 @@ export const salesService = {
     return data.data
   },
 
+  async getKdsHistory(params: {
+    branch_id: number
+    station_id?: number | null
+    window_minutes?: number
+    include_voided?: boolean
+    limit?: number
+  }): Promise<KdsHistoryResponse> {
+    const { data } = await api.get<{ data: KdsHistoryResponse }>('/sales/kds/history', {
+      params: {
+        branch_id: params.branch_id,
+        station_id: params.station_id || undefined,
+        window_minutes: params.window_minutes,
+        include_voided: params.include_voided ? 1 : undefined,
+        limit: params.limit,
+      },
+    })
+    return data.data
+  },
+
   async updateKdsTicketStatus(
     ticketId: number,
     status: 'pending' | 'preparing' | 'ready' | 'served',
@@ -571,5 +609,29 @@ export const salesService = {
       { status },
     )
     return data
+  },
+
+  async recallKdsTicket(
+    ticketId: number,
+    status: 'ready' | 'preparing' = 'ready',
+  ): Promise<{ data: KitchenTicket; message: string }> {
+    const { data } = await api.post<{ data: KitchenTicket; message: string }>(
+      `/sales/kds/tickets/${ticketId}/recall`,
+      { status },
+    )
+    return data
+  },
+
+  async getKdsQueueBoard(params: {
+    branch_id: number
+    limit?: number
+  }): Promise<QueueBoardResponse> {
+    const { data } = await api.get<{ data: QueueBoardResponse }>('/sales/kds/queue-board', {
+      params: {
+        branch_id: params.branch_id,
+        limit: params.limit,
+      },
+    })
+    return data.data
   },
 }

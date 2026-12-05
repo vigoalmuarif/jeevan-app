@@ -1,63 +1,111 @@
+import {
+  Calculator,
+  ChefHat,
+  Clock,
+  Monitor,
+  Receipt,
+  RotateCcw,
+  SlidersHorizontal,
+  UtensilsCrossed,
+} from '@lucide/vue'
 import type { MenuNode } from '@/core/types/menu.types'
 
-export const salesMenu: MenuNode = {
-  key: 'sales',
-  label: 'Penjualan',
-  icon: 'ShoppingCart',
+/**
+ * Akses langsung 1-klik Kasir POS (tab baru) untuk grup Utama.
+ */
+export const salesPosMenuItem: MenuNode = {
+  key: 'sales.pos',
+  label: 'Kasir POS',
+  icon: Calculator,
+  routeName: 'sales.pos',
   module: 'sales',
+  permission: 'sales.pos.access',
+  openInNewTab: true,
+}
+
+/**
+ * Dropdown layar display eksternal (KDS & Layar Antrian) untuk grup Utama.
+ */
+export const salesDisplayMenu: MenuNode = {
+  key: 'sales.display',
+  label: 'Display',
+  icon: Monitor,
+  module: 'kitchen_display',
   children: [
     {
-      key: 'sales.pos',
-      label: 'Kasir POS',
-      icon: 'Calculator',
-      routeName: 'sales.pos',
+      key: 'sales.kds',
+      label: 'Kitchen Display (KDS)',
+      icon: ChefHat,
+      routeName: 'sales.kds',
+      module: 'kitchen_display',
       permission: 'sales.pos.access',
       openInNewTab: true,
     },
     {
+      key: 'sales.queue_display',
+      label: 'Layar Antrian',
+      icon: Monitor,
+      routeName: 'sales.queue_display',
+      module: 'kitchen_display',
+      permission: 'sales.pos.access',
+      openInNewTab: true,
+    },
+  ],
+}
+
+/**
+ * Aktivitas back-office & pasca-penjualan untuk grup Transaksi.
+ */
+export const salesMenu: MenuNode = {
+  key: 'sales',
+  label: 'Penjualan',
+  icon: Receipt,
+  module: 'sales',
+  children: [
+    {
       key: 'sales.transactions',
       label: 'Riwayat Penjualan',
-      icon: 'Receipt',
+      icon: Receipt,
       routeName: 'sales.transactions.index',
       permission: 'sales.view',
     },
     {
       key: 'sales.returns',
       label: 'Retur Penjualan',
-      icon: 'RotateCcw',
+      icon: RotateCcw,
       routeName: 'sales.returns.index',
       permission: 'sales.view',
     },
     {
       key: 'sales.shifts',
       label: 'Shift Kasir',
-      icon: 'Clock',
+      icon: Clock,
       routeName: 'sales.shifts.index',
       permission: 'sales.shift.manage',
     },
-    {
-      key: 'sales.settings',
-      label: 'Pengaturan POS',
-      icon: 'SlidersHorizontal',
-      routeName: 'sales.settings.index',
-      permission: 'sales.shift.manage',
-    },
-    {
-      key: 'sales.tables',
-      label: 'Denah & Meja',
-      icon: 'UtensilsCrossed',
-      routeName: 'sales.tables.index',
-      module: 'table_management',
-      permission: 'sales.shift.manage',
-    },
-    {
-      key: 'sales.kds',
-      label: 'Kitchen Display (KDS)',
-      icon: 'ChefHat',
-      routeName: 'sales.kds',
-      module: 'kitchen_display',
-      permission: 'sales.pos.access',
-      openInNewTab: true,
-    },
   ],
+}
+
+/**
+ * Manajemen denah & meja outlet (digabung ke grup Outlet & Gudang).
+ */
+export const salesTableMenuItem: MenuNode = {
+  key: 'sales.tables',
+  label: 'Denah & Meja',
+  icon: UtensilsCrossed,
+  routeName: 'sales.tables.index',
+  module: 'table_management',
+  permission: 'sales.shift.manage',
+}
+
+/**
+ * Pengaturan POS cabang (untuk grup Outlet & Pengaturan).
+ */
+export const salesSettingsMenuItem: MenuNode = {
+  key: 'sales.settings',
+  label: 'Pengaturan POS',
+  icon: SlidersHorizontal,
+  routeName: 'sales.settings.index',
+  module: 'sales',
+  permission: 'sales.shift.manage',
 }

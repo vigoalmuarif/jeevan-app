@@ -25,6 +25,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useCan } from '@/core/composables/useCan'
+import PurchaseApprovalTimeline from '../../components/PurchaseApprovalTimeline.vue'
 import type { PurchaseRequest } from '../../types/purchase-request.types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -33,6 +34,7 @@ const emit = defineEmits<{
   submit: [request: PurchaseRequest]
   approve: [request: PurchaseRequest]
   reject: [request: PurchaseRequest]
+  requestRevision: [request: PurchaseRequest]
   cancel: [request: PurchaseRequest]
   closeRequest: [request: PurchaseRequest]
   convert: [request: PurchaseRequest]
@@ -46,6 +48,7 @@ const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' })
 const statusLabels: Record<string, string> = {
   draft: 'Draft',
   submitted: 'Diajukan',
+  revision_requested: 'Perlu Revisi',
   approved: 'Disetujui',
   rejected: 'Ditolak',
   partially_ordered: 'Dipesan Sebagian',
@@ -57,6 +60,7 @@ const statusLabels: Record<string, string> = {
 const statusVariants: Record<string, 'secondary' | 'default' | 'destructive' | 'outline'> = {
   draft: 'secondary',
   submitted: 'outline',
+  revision_requested: 'outline',
   approved: 'default',
   rejected: 'destructive',
   partially_ordered: 'outline',
@@ -100,6 +104,12 @@ const statusIcon = computed(() => {
       </DialogHeader>
 
       <template v-if="request">
+        <!-- Timeline Multi-Level Approval & Catatan Revisi -->
+        <PurchaseApprovalTimeline
+          :steps="request.approval_steps"
+          :revision-notes="request.revision_notes"
+        />
+
         <!-- Informasi Header -->
         <div class="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border bg-muted/10 p-3 sm:grid-cols-3 sm:gap-x-5 sm:gap-y-4 sm:p-4">
           <div class="flex min-w-0 items-center gap-3">
@@ -150,6 +160,25 @@ const statusIcon = computed(() => {
               <p class="text-xs text-muted-foreground">Sumber Permintaan</p>
               <p class="text-sm font-medium capitalize">{{ request.source === 'low_stock' ? 'Rekomendasi Stok Minimum' : 'Manual' }}</p>
             </div>
+          </div>
+
+          <div class="flex min-w-0 items-center gap-3">
+            <HugeiconsIcon :icon="File01Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="text-xs text-muted-foreground">Estimasi Total</p>
+              <p class="truncate text-sm font-semibold text-foreground">
+                {{ Number(request.estimated_total ?? 0) > 0 ? currencyFormat.format(Number(request.estimated_total)) : '—' }}
+              </p>
+            </div>
+          </div>
+
+          <div v-if="request.created_by_name || request.submitted_by_name || request.approved_by_name || request.rejected_by_name || request.cancelled_by_name || request.closed_by_name" class="col-span-full flex flex-wrap gap-x-5 gap-y-1 border-t pt-3 text-xs text-muted-foreground">
+            <span v-if="request.created_by_name">Dibuat oleh: <strong class="text-foreground">{{ request.created_by_name }}</strong></span>
+            <span v-if="request.submitted_by_name">Diajukan oleh: <strong class="text-foreground">{{ request.submitted_by_name }}</strong></span>
+            <span v-if="request.approved_by_name">Disetujui oleh: <strong class="text-foreground">{{ request.approved_by_name }}</strong></span>
+            <span v-if="request.rejected_by_name">Ditolak oleh: <strong class="text-foreground">{{ request.rejected_by_name }}</strong></span>
+            <span v-if="request.cancelled_by_name">Dibatalkan oleh: <strong class="text-foreground">{{ request.cancelled_by_name }}</strong></span>
+            <span v-if="request.closed_by_name">Ditutup oleh: <strong class="text-foreground">{{ request.closed_by_name }}</strong></span>
           </div>
 
           <div v-if="request.reject_reason" class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3">
@@ -250,27 +279,36 @@ const statusIcon = computed(() => {
         <Button variant="outline" @click="open = false">Tutup</Button>
 
         <div class="flex flex-wrap items-center gap-2">
-          <!-- Draft: Submit button -->
+          <!-- Draft / Perlu Revisi: Submit button -->
           <Button
-            v-if="request?.status === 'draft' && (can('purchase.request.create') || can('purchase.request.update'))"
+            v-if="(request?.status === 'draft' || request?.status === 'revision_requested') && (can('purchase.request.submit') || can('purchase.request.create') || can('purchase.request.update'))"
             @click="emit('submit', request!)"
           >
             <HugeiconsIcon :icon="SentIcon" data-icon="inline-start" aria-hidden="true" />
-            Ajukan (Submit)
+            {{ request?.status === 'revision_requested' ? 'Ajukan Ulang' : 'Ajukan (Submit)' }}
           </Button>
 
           <!-- Submitted: Approve button -->
           <Button
-            v-if="request?.status === 'submitted' && can('purchase.request.approve')"
+            v-if="request?.status === 'submitted' && can('purchase.request.approve') && request.can_current_user_approve !== false"
             @click="emit('approve', request!)"
           >
             <HugeiconsIcon :icon="CheckmarkCircleIcon" data-icon="inline-start" aria-hidden="true" />
-            Setujui (Approve)
+            Setujui{{ request.current_approval_step ? ` (Lv.${request.current_approval_step.level})` : ' (Approve)' }}
+          </Button>
+
+          <!-- Submitted: Request Revision button -->
+          <Button
+            v-if="request?.status === 'submitted' && (can('purchase.request.approve') || can('purchase.request.reject')) && request.can_current_user_approve !== false"
+            variant="outline"
+            @click="emit('requestRevision', request!)"
+          >
+            Minta Revisi
           </Button>
 
           <!-- Submitted: Reject button -->
           <Button
-            v-if="request?.status === 'submitted' && (can('purchase.request.approve') || can('purchase.request.reject'))"
+            v-if="request?.status === 'submitted' && (can('purchase.request.approve') || can('purchase.request.reject')) && request.can_current_user_approve !== false"
             variant="destructive"
             @click="emit('reject', request!)"
           >
@@ -297,9 +335,9 @@ const statusIcon = computed(() => {
             Tutup PR
           </Button>
 
-          <!-- Draft, Submitted, or Approved without orders: Batalkan -->
+          <!-- Draft, Submitted, RevisionRequested, or Approved without orders: Batalkan -->
           <Button
-            v-if="(request?.status === 'draft' || request?.status === 'submitted' || request?.status === 'approved') && can('purchase.request.cancel')"
+            v-if="(request?.status === 'draft' || request?.status === 'submitted' || request?.status === 'revision_requested' || request?.status === 'approved') && can('purchase.request.cancel')"
             variant="destructive"
             @click="emit('cancel', request!)"
           >

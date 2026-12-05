@@ -650,6 +650,7 @@ export interface KitchenTicket {
   ticket_number: string
   order_type: SalesOrderType
   course_number?: number
+  batch_number?: number
   sales_channel?: string | null
   channel_order_ref?: string | null
   queue_number: string | null
@@ -663,6 +664,38 @@ export interface KitchenTicket {
   ready_at: string | null
   served_at: string | null
   items: KitchenTicketItem[]
+}
+
+export interface KdsHistoryMetrics {
+  served_today_count: number
+  avg_prep_minutes: number | null
+  on_time_rate: number | null
+}
+
+export interface KdsHistoryResponse {
+  tickets: KitchenTicket[]
+  metrics: KdsHistoryMetrics
+}
+
+export interface QueueBoardEntry {
+  display_number: string
+  queue_number: string | null
+  ticket_number: string
+  order_type: SalesOrderType
+  table_code: string | null
+  sales_channel: string | null
+  channel_order_ref: string | null
+  sent_at: string | null
+  ready_at: string | null
+  updated_at: string | null
+}
+
+export interface QueueBoardResponse {
+  branch_id: number
+  branch_name: string | null
+  preparing: QueueBoardEntry[]
+  ready: QueueBoardEntry[]
+  server_time: string
 }
 
 export interface StoreSalesReturnPayload {

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ArrowLeft, ArrowRight, CircleDollarSign, ExternalLink, Tag } from "@lucide/vue";
+import { CircleDollarSign, ExternalLink, Tag } from "@lucide/vue";
 import { toast } from "vue-sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import MoneyInput from "@/components/ui/input-group/MoneyInput.vue";
-import { Switch } from "@/components/ui/switch";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import ComboboxSelect from "@/components/ui/combobox/ComboboxSelect.vue";
 import {
   Dialog,
@@ -26,7 +25,7 @@ import type { PriceListItem } from "../../composables/useProductFormLookups";
 import { productService } from "../../services/product.service";
 
 export interface PricingFormState {
-  type: "product" | "service";
+  type: "product" | "raw_material" | "semi_finished" | "service";
   is_taxable: boolean;
   tax_rate: number | "";
 }
@@ -89,10 +88,6 @@ function formatPriceValue(price: { pricing_mode?: string; price: number | string
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(Number(price.price));
-}
-
-function messageFor(key: string) {
-  return props.errors[key] ?? "";
 }
 
 async function removePriceTier(variantUnitId: number, priceId: number) {
@@ -161,6 +156,11 @@ async function createPriceList() {
   }
 }
 
+function openPriceListsInNewTab() {
+  const resolved = router.resolve({ name: "products.price-lists.index" });
+  window.open(resolved.href, "_blank", "noopener,noreferrer");
+}
+
 watch(
   () => props.productId,
   () => {
@@ -174,110 +174,63 @@ watch(
 
 <template>
   <div class="space-y-6">
-    <section class="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
-      <div>
-        <h2 class="flex items-center gap-2 font-semibold">
-          <CircleDollarSign class="size-4 text-primary" />Pajak transaksi
-        </h2>
-        <p class="mt-1 text-sm text-muted-foreground">
-          Tentukan apakah produk dikenakan pajak (PPN) saat penjualan.
+    <div
+      v-if="loadingPricing"
+      class="flex items-center gap-2 rounded-xl border bg-muted/30 px-4 py-3 text-xs text-muted-foreground"
+    >
+      <Spinner class="size-3.5" /> Memuat daftar harga &amp; cabang…
+    </div>
+
+    <section
+      v-if="isEdit && activeVariants.length && form.type !== 'service'"
+      class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6"
+    >
+      <div class="space-y-1">
+        <h3 class="flex items-center gap-2 text-sm font-semibold sm:text-base">
+          <CircleDollarSign class="size-4 text-primary" />Harga Khusus &amp; Grosir
+        </h3>
+        <p class="text-xs text-muted-foreground">
+          Atur harga berbeda untuk layanan pesan antar (GoFood, ShopeeFood), cabang tertentu, atau harga grosir sesuai jumlah pembelian.
         </p>
       </div>
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div class="flex items-center gap-3">
-          <Switch id="taxable" v-model="form.is_taxable" />
-          <FieldLabel for="taxable" class="font-medium">
-            Produk dikenakan pajak (PPN)
-          </FieldLabel>
-        </div>
-        <Field
-          v-if="form.is_taxable"
-          :data-invalid="!!messageFor('tax_rate')"
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="gap-1.5 text-xs text-muted-foreground"
+          title="Buka halaman daftar harga di tab browser baru"
+          @click="openPriceListsInNewTab"
         >
-          <FieldLabel for="tax-rate">Tarif pajak (%)</FieldLabel>
-          <Input
-            id="tax-rate"
-            v-model.number="form.tax_rate"
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            required
-            placeholder="11"
-          />
-          <FieldError>{{ messageFor("tax_rate") }}</FieldError>
-        </Field>
+          Kelola Daftar Harga
+          <ExternalLink class="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          @click="priceTierDialogOpen = true"
+        >
+          Atur Harga Khusus
+        </Button>
       </div>
     </section>
 
     <div
-      v-if="!isEdit"
-      class="rounded-xl border border-muted bg-muted/20 p-5 text-sm text-muted-foreground"
+      v-else-if="isEdit && form.type === 'service'"
+      class="rounded-2xl border border-border/75 bg-muted/20 p-5 text-xs text-muted-foreground"
     >
-      <div class="flex items-start gap-3">
-        <CircleDollarSign class="mt-0.5 size-5 shrink-0 text-primary" />
-        <div class="space-y-1">
-          <h4 class="font-semibold text-foreground">
-            Harga Bertingkat (Grosir / Price List)
-          </h4>
-          <p class="text-xs">
-            Harga bertingkat berdasarkan kuantitas pembelian atau price list
-            khusus cabang dapat dikonfigurasi setelah produk pertama kali
-            disimpan.
-          </p>
-        </div>
-      </div>
+      Harga khusus grosir / channel tidak berlaku untuk produk jasa.
     </div>
-
-    <template v-else>
-      <div
-        v-if="loadingPricing"
-        class="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
-      >
-        <Spinner class="size-3.5" /> Memuat daftar harga & cabang…
-      </div>
-
-      <section
-        v-if="isEdit && activeVariants.length && form.type === 'product'"
-        class="flex flex-wrap items-center justify-between gap-4 rounded-lg border p-4"
-      >
-        <div class="space-y-1">
-          <h3 class="flex items-center gap-2 font-medium">
-            <CircleDollarSign class="size-4 text-primary" />Harga Khusus (Channel / Daftar Harga &amp; Grosir)
-          </h3>
-          <p class="text-sm text-muted-foreground">
-            Override harga khusus untuk channel (GoFood, ShopeeFood, Dine-in), cabang tertentu, atau harga grosir berdasarkan kuantitas minimum.
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="gap-1.5 text-xs"
-            @click="router.push({ name: 'products.price-lists.index' })"
-          >
-            Kelola Daftar Harga
-            <ExternalLink class="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            @click="priceTierDialogOpen = true"
-          >
-            Atur Harga Khusus
-          </Button>
-        </div>
-      </section>
 
       <Dialog v-model:open="priceTierDialogOpen">
         <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle class="flex items-center gap-2">
-              <CircleDollarSign class="size-4 text-primary" />Harga Khusus (Channel / Daftar Harga &amp; Grosir)
+              <CircleDollarSign class="size-4 text-primary" />Harga Khusus &amp; Grosir
             </DialogTitle>
             <DialogDescription>
-              Gunakan <strong>min. qty = 1</strong> untuk override harga channel (GoFood, ShopeeFood, Dine-in, dll.), atau <strong>min. qty &gt; 1</strong> untuk harga grosir bertingkat.
+              Gunakan <strong>jumlah minimal 1</strong> untuk harga khusus layanan pesan antar atau cabang tertentu, atau <strong>lebih dari 1</strong> untuk harga grosir bertingkat.
             </DialogDescription>
           </DialogHeader>
 
@@ -350,11 +303,11 @@ watch(
 
           <p
             v-if="selectedPriceListMeta?.default_markup_percent"
-            class="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+            class="rounded-md border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200"
           >
-            Daftar harga <strong>{{ selectedPriceListMeta.name }}</strong> sudah memiliki markup otomatis
+            Daftar harga <strong>{{ selectedPriceListMeta.name }}</strong> sudah memiliki penyesuaian harga otomatis
             <strong>{{ selectedPriceListMeta.default_markup_percent > 0 ? `+${selectedPriceListMeta.default_markup_percent}%` : `${selectedPriceListMeta.default_markup_percent}%` }}</strong>.
-            Menambahkan harga di sini akan menimpa (override) markup otomatis khusus untuk produk ini.
+            Menambahkan harga di sini akan menggantikan penyesuaian otomatis khusus untuk produk ini.
           </p>
 
           <div
@@ -391,7 +344,7 @@ watch(
             <div
               v-for="variantUnit in variant.units"
               :key="variantUnit.id"
-              class="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-card px-3 py-2 text-sm"
             >
               <div class="space-y-1">
                 <span class="font-medium">
@@ -411,7 +364,7 @@ watch(
                     </span>
                     <span
                       v-if="getBranchLabel(price.branch_id)"
-                      class="rounded bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground/80 border"
+                      class="rounded bg-card px-1.5 py-0.5 text-[10px] font-medium text-foreground/80 border"
                     >
                       {{ getBranchLabel(price.branch_id) }}
                     </span>
@@ -459,15 +412,5 @@ watch(
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </template>
-
-    <div class="flex justify-between pt-2">
-      <Button type="button" variant="outline" @click="emit('prev')">
-        <ArrowLeft class="mr-2 size-4" /> Cabang
-      </Button>
-      <Button type="button" variant="outline" @click="emit('next')">
-        Lanjut ke Gambar <ArrowRight class="ml-2 size-4" />
-      </Button>
-    </div>
   </div>
 </template>

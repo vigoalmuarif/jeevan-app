@@ -26,6 +26,19 @@ export const salesKdsRoute: RouteRecordRaw = {
   component: () => import('@/modules/sales/pages/kds/KitchenDisplayPage.vue'),
 }
 
+/** Route layar penuh Customer Queue Display / Layar Antrian Pelanggan (tanpa sidebar). */
+export const salesQueueDisplayRoute: RouteRecordRaw = {
+  path: '/sales/queue-display',
+  name: 'sales.queue_display',
+  meta: {
+    requiresAuth: true,
+    module: 'kitchen_display',
+    permission: 'sales.pos.access',
+    breadcrumb: 'Layar Antrian Pelanggan',
+  },
+  component: () => import('@/modules/sales/pages/kds/CustomerQueueDisplayPage.vue'),
+}
+
 /** Route backoffice Penjualan (di dalam DashboardLayout dengan sidebar). */
 export const salesRoutes: RouteRecordRaw[] = [
   {
@@ -70,15 +83,7 @@ export const salesRoutes: RouteRecordRaw[] = [
   {
     path: '/sales/settings',
     name: 'sales.settings',
-    meta: { requiresAuth: true, breadcrumb: 'Pengaturan POS' },
-    children: [
-      {
-        path: '',
-        name: 'sales.settings.index',
-        meta: { requiresAuth: true, permission: 'sales.shift.manage' },
-        component: () => import('@/modules/sales/pages/settings/PosSettingsPage.vue'),
-      },
-    ],
+    redirect: { name: 'settings.index', query: { tab: 'pos' } },
   },
   {
     path: '/sales/tables',

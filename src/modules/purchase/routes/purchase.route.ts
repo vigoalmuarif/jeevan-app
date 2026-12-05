@@ -37,4 +37,28 @@ export const purchaseRoutes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, permission: 'purchase.return.view', breadcrumb: 'Retur Pembelian' },
     component: () => import('@/modules/purchase/pages/purchase-return/PurchaseReturnPage.vue'),
   },
+  {
+    path: 'purchase-ap-aging',
+    name: 'purchase.ap-aging.index',
+    meta: { requiresAuth: true, permission: 'purchase.invoice.view', breadcrumb: 'Umur Hutang (AP Aging)' },
+    component: () => import('@/modules/purchase/pages/ap-aging/ApAgingPage.vue'),
+  },
+  {
+    path: 'purchase-supplier-catalog',
+    name: 'purchase.supplier-catalog.index',
+    meta: { requiresAuth: true, permission: 'purchase.order.view', breadcrumb: 'Katalog Harga Supplier' },
+    component: () => import('@/modules/purchase/pages/supplier-catalog/SupplierCatalogPage.vue'),
+  },
+  {
+    path: 'purchase-supplier-credits',
+    name: 'purchase.supplier-credits.index',
+    meta: { requiresAuth: true, permission: 'purchase.payment.view', breadcrumb: 'Saldo Kredit & DP Supplier' },
+    component: () => import('@/modules/purchase/pages/supplier-credit/SupplierCreditPage.vue'),
+  },
+  {
+    path: 'purchase-analytics',
+    name: 'purchase.analytics.index',
+    meta: { requiresAuth: true, permission: 'purchase.order.view', breadcrumb: 'Analitik & Vendor Scorecard' },
+    component: () => import('@/modules/purchase/pages/analytics/PurchaseAnalyticsPage.vue'),
+  },
 ]

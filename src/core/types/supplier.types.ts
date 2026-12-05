@@ -23,6 +23,7 @@ export interface Supplier {
   bank_account_number: string | null
   notes: string | null
   is_active: boolean
+  products_count?: number
   created_at?: string | null
   updated_at?: string | null
 
@@ -36,8 +37,32 @@ export interface Supplier {
 /** Baris pada tabel (GET /suppliers). */
 export type SupplierListItem = Pick<
   Supplier,
-  'id' | 'code' | 'name' | 'contact_person' | 'phone' | 'payment_term_days' | 'is_active'
+  'id' | 'code' | 'name' | 'contact_person' | 'phone' | 'payment_term_days' | 'is_active' | 'products_count'
 >
+
+export interface SupplierProductItem {
+  id: number
+  name: string
+  type: 'product' | 'raw_material' | 'semi_finished' | 'service'
+  is_active: boolean
+  brand_name: string | null
+  categories: string[]
+  variants_count: number
+  default_sku: string | null
+  base_unit_name: string | null
+  cost: number
+  default_price: number
+}
+
+export interface SupplierProductsResponse {
+  data: SupplierProductItem[]
+  meta: {
+    current_page: number
+    last_page: number
+    per_page: number
+    total: number
+  }
+}
 
 
 

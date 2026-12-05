@@ -186,7 +186,7 @@ function handleSubmit() {
             maxlength="6"
             autocomplete="one-time-code"
             placeholder="••••••"
-            class="h-10 text-base tracking-[0.35em] font-mono bg-background"
+            class="h-10 text-base tracking-[0.35em] tabular-nums bg-background"
           />
           <p class="text-[11px] text-muted-foreground">
             Diperlukan jika Owner/Supervisor telah mengaktifkan PIN POS. Setiap pembatalan otomatis dicatat di log audit.

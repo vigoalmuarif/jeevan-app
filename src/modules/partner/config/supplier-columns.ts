@@ -11,6 +11,7 @@ import ColumnStatus from "@/components/ColumnStatus.vue";
 import { useCan } from "@/core/composables/useCan.ts";
 import ColumnName from "../pages/supplier/ColumnName.vue";
 import type { SupplierListItem } from "@/core/types/supplier.types.ts";
+import { Badge } from "@/components/ui/badge";
 
 type supplierActions = {
   onDelete: (supplier: SupplierListItem) => void;
@@ -43,7 +44,23 @@ export const supplierColumns = (action: supplierActions): ColumnDef<SupplierList
     
     plainColumn<SupplierListItem>("phone", "Phone", (row) => row.phone ?? '-'),
     
-    plainColumn<SupplierListItem>("payment_term_days", "Payment Term", (row) => row.payment_term_days ?? '-'),
+    plainColumn<SupplierListItem>("payment_term_days", "Termin Bayar", (row) =>
+      row.payment_term_days != null ? `${row.payment_term_days} hari` : "-",
+    ),
+
+    sortableColumn<SupplierListItem>("products_count", "Jumlah Barang", {
+      cell: ({ row }) => {
+        const count = Number(row.original.products_count ?? 0);
+        return h(
+          Badge,
+          {
+            variant: count > 0 ? "secondary" : "outline",
+            class: "font-medium tabular-nums",
+          },
+          () => `${count} barang`,
+        );
+      },
+    }),
 
     plainColumn<SupplierListItem>("is_active", "Status", (row) => row.is_active, {
       cell: ({ row }) => {

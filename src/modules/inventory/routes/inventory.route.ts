@@ -16,6 +16,19 @@ export const inventoryRoutes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/inventory/stock-batches',
+    name: 'inventory.stock-batches',
+    meta: { requiresAuth: true, breadcrumb: 'Batch & Kedaluwarsa' },
+    children: [
+      {
+        path: '',
+        name: 'inventory.stock-batches.index',
+        meta: { requiresAuth: true, permission: 'inventory.view' },
+        component: () => import('@/modules/inventory/pages/stock-batch/StockBatchMonitoringPage.vue'),
+      },
+    ],
+  },
+  {
     path: '/inventory/stock-mutations',
     name: 'inventory.stock-mutations',
     meta: { requiresAuth: true, breadcrumb: 'Mutasi Stok' },

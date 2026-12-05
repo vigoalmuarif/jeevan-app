@@ -5,6 +5,7 @@ import { productRoutes } from "./product.route";
 import { productBrandRoutes } from "./brand.route";
 import { productModifierRoutes } from "./modifier.route";
 import { productPriceListRoutes } from "./price-list.route";
+import { productRecipeRoutes } from "./recipe.route";
 
 export const productGroupRoutes: RouteRecordRaw[] = [
    {
@@ -18,6 +19,7 @@ export const productGroupRoutes: RouteRecordRaw[] = [
       ...productBrandRoutes,
       ...productModifierRoutes,
       ...productPriceListRoutes,
+      ...productRecipeRoutes,
     ],
   },
 ]

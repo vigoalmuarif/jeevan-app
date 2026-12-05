@@ -122,7 +122,7 @@ defineExpose({ focusSearch })
             <X class="w-3.5 h-3.5" />
           </button>
           <Barcode class="w-4 h-4 text-muted-foreground/60" />
-          <kbd class="hidden sm:inline-flex items-center rounded border bg-muted/80 px-1.5 py-0.5 text-[10px] font-mono font-medium text-muted-foreground">
+          <kbd class="hidden sm:inline-flex items-center rounded border bg-muted/80 px-1.5 py-0.5 text-[10px] font-sans font-medium text-muted-foreground">
             F2
           </kbd>
         </div>
@@ -375,7 +375,7 @@ defineExpose({ focusSearch })
               <p v-if="item.variant_name || item.sku" class="text-[11px] text-muted-foreground truncate mt-0.5">
                 <span v-if="item.variant_name">{{ item.variant_name }}</span>
                 <span v-if="item.variant_name && item.sku"> · </span>
-                <span v-if="item.sku" class="font-mono">{{ item.sku }}</span>
+                <span v-if="item.sku" class="tabular-nums">{{ item.sku }}</span>
               </p>
               <div class="flex sm:hidden items-center gap-1.5 mt-1">
                 <span
@@ -563,7 +563,7 @@ defineExpose({ focusSearch })
               <p v-if="item.variant_name || item.sku" class="text-[11px] text-muted-foreground truncate">
                 <span v-if="item.variant_name">{{ item.variant_name }}</span>
                 <span v-if="item.variant_name && item.sku"> · </span>
-                <span v-if="item.sku" class="font-mono text-[10px]">{{ item.sku }}</span>
+                <span v-if="item.sku" class="text-[10px] tabular-nums">{{ item.sku }}</span>
               </p>
             </div>
 

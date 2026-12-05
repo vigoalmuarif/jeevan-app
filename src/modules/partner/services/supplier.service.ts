@@ -1,6 +1,12 @@
 import api from '@/core/api/axios'
 import type { ServerTableResponse } from '@/core/types/data-table.types'
-import type { Supplier, SupplierListItem, SupplierPayload, SupplierUpdatePayload } from '@/core/types/supplier.types'
+import type {
+  Supplier,
+  SupplierListItem,
+  SupplierPayload,
+  SupplierProductsResponse,
+  SupplierUpdatePayload,
+} from '@/core/types/supplier.types'
 
 export const supplierService = {
   async getData() {
@@ -28,13 +34,40 @@ export const supplierService = {
     return data
   },
 
+  async getProducts(
+    supplierId: number | string,
+    params?: { search?: string; page?: number; per_page?: number },
+  ) {
+    const { data } = await api.get<SupplierProductsResponse>(
+      `/partner/suppliers/${supplierId}/products`,
+      { params },
+    )
+    return data
+  },
+
   async search(
     query: string,
     params?: Record<string, unknown>,
     options?: Record<string, unknown>,
   ) {
+    const baseFilter =
+      params && typeof params.filter === 'object' && params.filter !== null
+        ? (params.filter as Record<string, unknown>)
+        : {}
+    const restParams = params ? { ...params } : {}
+    delete restParams.filter
+
+    const filter: Record<string, unknown> = { ...baseFilter }
+    if (query.trim()) {
+      filter.search = query.trim()
+    }
+
     const { data } = await api.get<{ data: SupplierListItem[] }>('/partner/suppliers', {
-      params: { search: query, per_page: 15, ...params },
+      params: {
+        per_page: 20,
+        ...restParams,
+        ...(Object.keys(filter).length > 0 ? { filter } : {}),
+      },
       ...options,
     })
     return data.data

@@ -160,7 +160,7 @@ const displayedTransactions = computed(() => {
                 </Badge>
               </div>
               <p class="text-[11px] text-muted-foreground truncate">
-                <span class="font-mono">{{ tx.transaction_number }}</span>
+                <span class="tabular-nums">{{ tx.transaction_number }}</span>
                 <span> · {{ formatDateTime(tx.created_at) }}</span>
                 <span v-if="tx.customer?.name"> · {{ tx.customer.name }}</span>
               </p>
@@ -202,43 +202,43 @@ const displayedTransactions = computed(() => {
       <div class="px-5 py-2 divide-y text-sm">
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Buka / tutup panduan shortcut</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">F1</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">F1</kbd>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Fokus pencarian / scan barcode</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">F2</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">F2</kbd>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Buka dialog pembayaran</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">F4</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">F4</kbd>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Tahan transaksi (Hold Bill)</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">F8</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">F8</kbd>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Lihat daftar Bill Tertahan</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">F9</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">F9</kbd>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Selesaikan pembayaran (di dialog bayar)</span>
           <div class="flex items-center gap-1">
-            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">Ctrl</kbd>
+            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">Ctrl</kbd>
             <span class="text-xs text-muted-foreground">+</span>
-            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">Enter</kbd>
+            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">Enter</kbd>
           </div>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Kunci layar POS (jika PIN aktif)</span>
           <div class="flex items-center gap-1">
-            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">Alt</kbd>
+            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">Alt</kbd>
             <span class="text-xs text-muted-foreground">+</span>
-            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">L</kbd>
+            <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">L</kbd>
           </div>
         </div>
         <div class="flex items-center justify-between py-2.5">
           <span class="text-muted-foreground">Tutup dialog / drawer aktif</span>
-          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-mono font-medium">Esc</kbd>
+          <kbd class="rounded border bg-muted px-2 py-0.5 text-xs font-sans font-medium">Esc</kbd>
         </div>
       </div>
     </DialogContent>

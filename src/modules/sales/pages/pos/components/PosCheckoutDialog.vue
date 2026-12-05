@@ -652,7 +652,7 @@ defineExpose({ submitIfReady: handleSubmit })
         >
           <CheckCircle2 class="w-4 h-4 mr-2 shrink-0" />
           <span>{{ submitting ? 'Memproses...' : 'Selesaikan Pembayaran' }}</span>
-          <kbd class="hidden sm:inline-flex ml-2 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[10px] font-mono font-medium text-primary-foreground/90">
+          <kbd class="hidden sm:inline-flex ml-2 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[10px] font-sans font-medium text-primary-foreground/90">
             Ctrl+↵
           </kbd>
         </Button>

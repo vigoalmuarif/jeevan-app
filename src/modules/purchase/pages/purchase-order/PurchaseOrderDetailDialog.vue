@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Alert02Icon,
   Calendar02Icon,
@@ -21,7 +21,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -32,12 +31,17 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/tabs";
+import PurchaseApprovalTimeline from "../../components/PurchaseApprovalTimeline.vue";
+import PurchasePdfActions from "../../components/PurchasePdfActions.vue";
 import type { PurchaseOrder } from "../../types/purchase-order.types";
 
 const open = defineModel<boolean>("open", { default: false });
 const props = defineProps<{ order?: PurchaseOrder }>();
 const emit = defineEmits<{
+  submit: [order: PurchaseOrder];
   approve: [order: PurchaseOrder];
+  reject: [order: PurchaseOrder];
+  requestRevision: [order: PurchaseOrder];
   cancel: [order: PurchaseOrder];
   closeOrder: [order: PurchaseOrder];
   receive: [order: PurchaseOrder];
@@ -45,6 +49,15 @@ const emit = defineEmits<{
 
 const { can } = useCan();
 const activeTab = ref("items");
+const grStatusLabels: Record<string, string> = {
+  draft: "Draft",
+  posted: "Diposting",
+  voided: "Dibatalkan",
+};
+
+watch([open, () => props.order?.id], ([isOpen]) => {
+  if (isOpen) activeTab.value = "items";
+});
 const currencyFormat = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
@@ -54,12 +67,31 @@ const quantityFormat = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 4,
 });
 const dateFormat = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
+const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatDateOnly(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(`${value}T00:00:00`);
+  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed);
+}
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : dateTimeFormat.format(parsed);
+}
 
 const statusLabels: Record<string, string> = {
   draft: "Draft",
+  pending_approval: "Menunggu Persetujuan",
+  revision_requested: "Perlu Revisi",
   approved: "Disetujui",
+  rejected: "Ditolak",
   partially_received: "Diterima Sebagian",
-  received: "Selesai Diterima",
+  received: "Diterima Penuh",
   closed: "Ditutup",
   cancelled: "Dibatalkan",
 };
@@ -69,7 +101,10 @@ const statusVariants: Record<
   "secondary" | "default" | "destructive" | "outline"
 > = {
   draft: "secondary",
+  pending_approval: "outline",
+  revision_requested: "outline",
   approved: "default",
+  rejected: "destructive",
   partially_received: "outline",
   received: "default",
   closed: "secondary",
@@ -78,6 +113,15 @@ const statusVariants: Record<
 
 const statusLabel = computed(() =>
   props.order ? (statusLabels[props.order.status] ?? props.order.status) : "",
+);
+const itemDiscountTotal = computed(() =>
+  (props.order?.items ?? []).reduce(
+    (sum, item) => sum + (Number(item.discount_amount) || 0),
+    0,
+  ),
+);
+const grossSubtotal = computed(
+  () => (Number(props.order?.items_subtotal) || 0) + itemDiscountTotal.value,
 );
 const statusIcon = computed(() => {
   switch (props.order?.status) {
@@ -97,9 +141,9 @@ const statusIcon = computed(() => {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl"
+      class="flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl"
     >
-      <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
+      <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
           <div
             class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
@@ -121,9 +165,9 @@ const statusIcon = computed(() => {
         <div
           class="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
         >
-          <!-- Banner Pembatalan -->
+          <!-- Banner Pembatalan / Penolakan -->
           <div
-            v-if="order.status === 'cancelled'"
+            v-if="order.status === 'cancelled' || order.status === 'rejected'"
             class="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
           >
             <HugeiconsIcon
@@ -132,12 +176,20 @@ const statusIcon = computed(() => {
               aria-hidden="true"
             />
             <div>
-              <p class="font-medium">Purchase Order Dibatalkan</p>
-              <p v-if="order.cancel_reason" class="mt-0.5 text-xs">
-                Alasan: {{ order.cancel_reason }}
+              <p class="font-medium">
+                {{ order.status === 'rejected' ? 'Purchase Order Ditolak' : 'Purchase Order Dibatalkan' }}
+              </p>
+              <p v-if="order.reject_reason || order.cancel_reason" class="mt-0.5 text-xs">
+                Alasan: {{ order.reject_reason || order.cancel_reason }}
               </p>
             </div>
           </div>
+
+          <!-- Timeline Multi-Level Approval & Catatan Revisi -->
+          <PurchaseApprovalTimeline
+            :steps="order.approval_steps"
+            :revision-notes="order.revision_notes"
+          />
 
           <!-- Banner Retur Pembelian jika ada barang yang diretur dari penerimaan PO ini -->
           <div
@@ -195,8 +247,8 @@ const statusIcon = computed(() => {
                 />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Tanggal Pesanan</p>
-                  <p class="truncate text-sm font-medium">
-                    {{ dateFormat.format(new Date(order.order_date)) }}
+                  <p class="truncate text-sm font-medium tabular-nums">
+                    {{ formatDateOnly(order.order_date) }}
                   </p>
                 </div>
               </div>
@@ -211,12 +263,8 @@ const statusIcon = computed(() => {
                   <p class="text-xs text-muted-foreground">
                     Ekspektasi Pengiriman
                   </p>
-                  <p class="truncate text-sm font-medium">
-                    {{
-                      order.expected_date
-                        ? dateFormat.format(new Date(order.expected_date))
-                        : "—"
-                    }}
+                  <p class="truncate text-sm font-medium tabular-nums">
+                    {{ formatDateOnly(order.expected_date) }}
                   </p>
                 </div>
               </div>
@@ -275,7 +323,7 @@ const statusIcon = computed(() => {
 
               <div
                 v-if="order.notes"
-                class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3"
+                class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3"
               >
                 <HugeiconsIcon
                   :icon="File01Icon"
@@ -292,7 +340,7 @@ const statusIcon = computed(() => {
 
               <div
                 v-if="order.purchase_requests?.length"
-                class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3"
+                class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3"
               >
                 <HugeiconsIcon
                   :icon="File01Icon"
@@ -312,6 +360,74 @@ const statusIcon = computed(() => {
                       {{ request.document_number }}
                     </Badge>
                   </div>
+                </div>
+              </div>
+
+              <!-- Jejak Audit Dokumen -->
+              <div
+                class="col-span-full grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-2 lg:grid-cols-4"
+              >
+                <div class="min-w-0">
+                  <p class="text-muted-foreground">Dibuat Oleh</p>
+                  <p class="mt-0.5 truncate font-medium text-foreground">
+                    {{ order.created_by_name || "—" }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.created_at) }}
+                  </p>
+                </div>
+
+                <div v-if="order.submitted_at" class="min-w-0">
+                  <p class="text-muted-foreground">Diajukan Oleh</p>
+                  <p class="mt-0.5 truncate font-medium text-foreground">
+                    {{ order.submitted_by_name || "—" }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.submitted_at) }}
+                  </p>
+                </div>
+
+                <div v-if="order.approved_at" class="min-w-0">
+                  <p class="text-muted-foreground">Disetujui Oleh</p>
+                  <p class="mt-0.5 truncate font-medium text-emerald-600 dark:text-emerald-400">
+                    {{ order.approved_by_name || "—" }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.approved_at) }}
+                  </p>
+                </div>
+
+                <div v-if="order.rejected_at" class="min-w-0">
+                  <p class="text-muted-foreground">Ditolak Oleh</p>
+                  <p class="mt-0.5 truncate font-medium text-destructive">
+                    {{ order.rejected_by_name || "—" }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.rejected_at) }}
+                  </p>
+                </div>
+
+                <div v-if="order.cancelled_at" class="min-w-0">
+                  <p class="text-muted-foreground">Dibatalkan Oleh</p>
+                  <p class="mt-0.5 truncate font-medium text-destructive">
+                    {{ order.cancelled_by_name || "—" }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.cancelled_at) }}
+                  </p>
+                </div>
+
+                <div
+                  v-if="order.updated_by_name && order.updated_at !== order.created_at"
+                  class="min-w-0"
+                >
+                  <p class="text-muted-foreground">Diubah Terakhir</p>
+                  <p class="mt-0.5 truncate font-medium text-foreground">
+                    {{ order.updated_by_name }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
+                    {{ formatDateTime(order.updated_at) }}
+                  </p>
                 </div>
               </div>
             </div>
@@ -377,7 +493,7 @@ const statusIcon = computed(() => {
                             {{ item.notes }}
                           </p>
                         </td>
-                        <td class="p-3 text-right whitespace-nowrap">
+                        <td class="p-3 text-right whitespace-nowrap tabular-nums">
                           <span class="font-medium text-foreground">
                             {{ quantityFormat.format(Number(item.unit_quantity)) }}
                           </span>
@@ -387,20 +503,28 @@ const statusIcon = computed(() => {
                         </td>
 
                         <!-- Kolom Diterima & Retur -->
-                        <td class="p-3 text-right whitespace-nowrap">
+                        <td class="p-3 text-right whitespace-nowrap tabular-nums">
                           <template v-if="Number(item.returned_unit_quantity) > 0">
                             <div class="font-medium text-foreground">
-                              {{ quantityFormat.format(Number(item.received_base_quantity)) }} (masuk)
+                              {{
+                                quantityFormat.format(
+                                  Number(
+                                    item.received_unit_quantity ??
+                                      Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
+                                  ),
+                                )
+                              }}
+                              {{ item.unit_code }} (masuk)
                             </div>
                             <div class="mt-0.5 flex items-center justify-end gap-1.5 text-xs">
                               <Badge
                                 variant="outline"
                                 class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-1 py-0 text-[10px]"
                               >
-                                -{{ quantityFormat.format(Number(item.returned_unit_quantity)) }} retur
+                                -{{ quantityFormat.format(Number(item.returned_unit_quantity)) }} {{ item.unit_code }} retur
                               </Badge>
                               <span class="font-semibold text-emerald-600 dark:text-emerald-400">
-                                = {{ quantityFormat.format(Number(item.net_received_unit_quantity)) }} bersih
+                                = {{ quantityFormat.format(Number(item.net_received_unit_quantity)) }} {{ item.unit_code }} bersih
                               </span>
                             </div>
                           </template>
@@ -414,16 +538,19 @@ const statusIcon = computed(() => {
                             >
                               {{
                                 quantityFormat.format(
-                                  Number(item.received_base_quantity),
+                                  Number(
+                                    item.received_unit_quantity ??
+                                      Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
+                                  ),
                                 )
                               }}
-                              (dasar)
+                              {{ item.unit_code }}
                             </span>
                           </template>
                         </td>
 
                         <!-- Kolom Sisa Pesanan -->
-                        <td class="p-3 text-right whitespace-nowrap">
+                        <td class="p-3 text-right whitespace-nowrap tabular-nums">
                           <span
                             :class="
                               Number(item.remaining_base_quantity) > 0
@@ -439,11 +566,11 @@ const statusIcon = computed(() => {
                             {{ item.unit_code }}
                           </span>
                         </td>
-                        <td class="p-3 text-right whitespace-nowrap">
+                        <td class="p-3 text-right whitespace-nowrap tabular-nums">
                           {{ currencyFormat.format(Number(item.unit_price)) }}
                         </td>
                         <td
-                          class="p-3 text-right whitespace-nowrap text-muted-foreground"
+                          class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums"
                         >
                           {{
                             Number(item.discount_amount) > 0
@@ -452,11 +579,11 @@ const statusIcon = computed(() => {
                           }}
                         </td>
                         <td
-                          class="p-3 text-right whitespace-nowrap text-muted-foreground"
+                          class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums"
                         >
                           {{ Number(item.tax_rate) > 0 ? `${item.tax_rate}%` : "—" }}
                         </td>
-                        <td class="p-3 text-right whitespace-nowrap font-medium">
+                        <td class="p-3 text-right whitespace-nowrap font-medium tabular-nums">
                           {{ currencyFormat.format(Number(item.line_total)) }}
                         </td>
                       </tr>
@@ -468,17 +595,26 @@ const statusIcon = computed(() => {
               <!-- Ringkasan Biaya -->
               <div class="mt-4 flex justify-end">
                 <div
-                  class="flex flex-col gap-1.5 w-full max-w-xs rounded-lg border bg-muted/20 p-3 text-sm"
+                  class="flex flex-col gap-1.5 w-full max-w-xs rounded-lg border bg-muted/20 p-3 text-sm tabular-nums"
                 >
                   <div class="flex justify-between text-muted-foreground">
-                    <span>Subtotal Item:</span>
+                    <span>{{ itemDiscountTotal > 0 ? 'Subtotal Bruto:' : 'Subtotal Item:' }}</span>
                     <span>{{
-                      currencyFormat.format(Number(order.items_subtotal))
+                      currencyFormat.format(grossSubtotal)
+                    }}</span>
+                  </div>
+                  <div
+                    v-if="itemDiscountTotal > 0"
+                    class="flex justify-between text-destructive"
+                  >
+                    <span>Diskon Per Item:</span>
+                    <span>-{{
+                      currencyFormat.format(itemDiscountTotal)
                     }}</span>
                   </div>
                   <div
                     v-if="Number(order.discount_amount) > 0"
-                    class="flex justify-between text-muted-foreground"
+                    class="flex justify-between text-destructive"
                   >
                     <span>Diskon Dokumen:</span>
                     <span>-{{
@@ -527,8 +663,8 @@ const statusIcon = computed(() => {
                       <span class="font-medium text-foreground">{{
                         gr.document_number
                       }}</span>
-                      <span class="ml-2 text-xs text-muted-foreground">
-                        Tanggal: {{ dateFormat.format(new Date(gr.receipt_date)) }}
+                      <span class="ml-2 text-xs text-muted-foreground tabular-nums">
+                        Tanggal: {{ formatDateOnly(gr.receipt_date) }}
                       </span>
                     </div>
                     <div class="flex items-center gap-2">
@@ -540,7 +676,7 @@ const statusIcon = computed(() => {
                         <HugeiconsIcon :icon="RotateCcw" class="mr-1 size-3" aria-hidden="true" />
                         Terdapat Retur
                       </Badge>
-                      <Badge variant="outline">{{ gr.status }}</Badge>
+                      <Badge variant="outline">{{ grStatusLabels[gr.status] ?? gr.status }}</Badge>
                     </div>
                   </div>
                 </div>
@@ -553,31 +689,68 @@ const statusIcon = computed(() => {
         </div>
       </template>
 
-      <DialogFooter
-        class="mx-0 mb-0 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-4 sm:px-6"
+      <div
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6"
       >
         <Button variant="outline" @click="open = false">Tutup</Button>
 
         <div class="flex flex-wrap items-center gap-2">
-          <!-- Draft: Approve button -->
+          <PurchasePdfActions
+            type="order"
+            :document-id="order?.id"
+            :document-number="order?.document_number"
+          />
+          <!-- Draft / Perlu Revisi: Ajukan PO -->
           <Button
-            v-if="order?.status === 'draft' && can('purchase.order.approve')"
-            @click="emit('approve', order!)"
+            v-if="
+              (order?.status === 'draft' || order?.status === 'revision_requested') &&
+              (can('purchase.order.create') || can('purchase.order.update') || can('purchase.order.approve'))
+            "
+            @click="emit('submit', order!)"
           >
             <HugeiconsIcon
               :icon="CheckmarkCircleIcon"
               data-icon="inline-start"
               aria-hidden="true"
             />
-            Setujui (Approve)
+            {{ order?.status === 'revision_requested' ? 'Ajukan Ulang' : 'Ajukan PO' }}
           </Button>
+
+          <!-- Pending Approval: Setujui Level Ini, Minta Revisi, Tolak -->
+          <template v-if="order?.status === 'pending_approval' && can('purchase.order.approve') && order.can_current_user_approve !== false">
+            <Button @click="emit('approve', order!)">
+              <HugeiconsIcon
+                :icon="CheckmarkCircleIcon"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Setujui{{ order.current_approval_step ? ` (Lv.${order.current_approval_step.level})` : '' }}
+            </Button>
+            <Button variant="outline" @click="emit('requestRevision', order!)">
+              <HugeiconsIcon
+                :icon="RotateCcw"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Minta Revisi
+            </Button>
+            <Button variant="destructive" @click="emit('reject', order!)">
+              <HugeiconsIcon
+                :icon="CancelCircleIcon"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Tolak
+            </Button>
+          </template>
 
           <!-- Approved / Partially Received: Terima Barang shortcut -->
           <Button
             v-if="
               (order?.status === 'approved' ||
                 order?.status === 'partially_received') &&
-              can('purchase.receipt.create')
+              can('purchase.receipt.create') &&
+              can('purchase.receipt.view')
             "
             @click="emit('receive', order!)"
           >
@@ -607,10 +780,13 @@ const statusIcon = computed(() => {
             Tutup PO
           </Button>
 
-          <!-- Draft or Approved without receipt: Batalkan -->
+          <!-- Draft, Pending Approval, Revision Requested, or Approved without receipt: Batalkan -->
           <Button
             v-if="
-              (order?.status === 'draft' || order?.status === 'approved') &&
+              (order?.status === 'draft' ||
+                order?.status === 'pending_approval' ||
+                order?.status === 'revision_requested' ||
+                order?.status === 'approved') &&
               can('purchase.order.cancel')
             "
             variant="destructive"
@@ -624,7 +800,7 @@ const statusIcon = computed(() => {
             Batalkan PO
           </Button>
         </div>
-      </DialogFooter>
+      </div>
     </DialogContent>
   </Dialog>
 </template>

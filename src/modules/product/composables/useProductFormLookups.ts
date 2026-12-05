@@ -7,13 +7,10 @@ import { branchService } from "@/modules/operational/services/branch.service";
 import { productService } from "../services/product.service";
 
 export type ProductFormTab =
-  | "general"
-  | "suppliers"
-  | "variants"
-  | "inventory"
+  | "details"
   | "branches"
-  | "pricing"
-  | "media";
+  | "modifiers"
+  | "pricing";
 
 export interface PriceListItem {
   id: number;
@@ -98,11 +95,8 @@ export function useProductFormLookups() {
   ): Promise<void> {
     lookupError.value = "";
     switch (tab) {
-      case "variants":
+      case "details":
         await fetchKey("units", force);
-        break;
-      case "branches":
-        await fetchKey("branches", force);
         break;
       case "pricing":
         await Promise.all([
@@ -110,10 +104,8 @@ export function useProductFormLookups() {
           fetchKey("priceLists", force),
         ]);
         break;
-      case "general":
-      case "suppliers":
-      case "inventory":
-      case "media":
+      case "branches":
+      case "modifiers":
       default:
         break;
     }

@@ -19,10 +19,28 @@ export type ApprovedItemsFilter = {
   product_variant_id?: number | null
 }
 
+export interface LowStockPurchaseSuggestion extends PurchaseRequestProductOption {
+  on_order_stock: number
+  open_pr_stock?: number
+  min_quantity: number
+  max_quantity: number
+  suggested_quantity: number
+  suggested_unit_id: number
+  estimated_unit_price: number
+}
+
 export const purchaseRequestService = {
   async getOptions() {
     const { data } = await api.get<PurchaseRequestOptions>('/purchase-requests/options')
     return data
+  },
+
+  async getLowStockSuggestions(warehouseId: number, branchId?: number | null) {
+    const { data } = await api.get<{ data: LowStockPurchaseSuggestion[] }>(
+      '/purchase-requests/low-stock-suggestions',
+      { params: { warehouse_id: warehouseId, branch_id: branchId || undefined } },
+    )
+    return data.data
   },
 
   searchProductOptions: (async (search, params, requestOptions) => {
@@ -72,13 +90,18 @@ export const purchaseRequestService = {
     return data
   },
 
-  async approve(id: number) {
-    const { data } = await api.post<PurchaseRequest>(`/purchase-requests/${id}/approve`)
+  async approve(id: number, notes?: string) {
+    const { data } = await api.post<PurchaseRequest>(`/purchase-requests/${id}/approve`, notes ? { notes } : undefined)
     return data
   },
 
   async reject(id: number, reason: string) {
     const { data } = await api.post<PurchaseRequest>(`/purchase-requests/${id}/reject`, { reason })
+    return data
+  },
+
+  async requestRevision(id: number, reason: string) {
+    const { data } = await api.post<PurchaseRequest>(`/purchase-requests/${id}/request-revision`, { reason })
     return data
   },
 

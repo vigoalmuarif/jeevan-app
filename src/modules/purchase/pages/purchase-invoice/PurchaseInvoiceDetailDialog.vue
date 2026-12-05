@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Alert02Icon,
   Calendar02Icon,
@@ -16,9 +16,11 @@ import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useCan } from '@/core/composables/useCan'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import PurchaseAttachmentsPanel from '../../components/PurchaseAttachmentsPanel.vue'
+import PurchasePdfActions from '../../components/PurchasePdfActions.vue'
 import type { PurchaseInvoice, PurchaseInvoiceListItem } from '../../types/purchase-invoice.types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -29,9 +31,34 @@ const emit = defineEmits<{
   pay: [invoice: PurchaseInvoiceListItem]
 }>()
 const { can } = useCan()
+const activeTab = ref<'summary' | 'items' | 'receipts' | 'returns' | 'payments'>('summary')
+watch(open, isOpen => {
+  if (isOpen) activeTab.value = 'summary'
+})
+
 const currencyFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
 const quantityFormat = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 })
 const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' })
+const dateTimeFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+
+function formatDateOnly(value: string | null | undefined): string {
+  if (!value) return '—'
+  const parsed = new Date(`${value.slice(0, 10)}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed)
+}
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : dateTimeFormat.format(parsed)
+}
+
+const withholdingTypeLabels: Record<string, string> = {
+  pph_23: 'PPh 23',
+  pph_21: 'PPh 21',
+  pph_4_2: 'PPh 4(2)',
+  other: 'PPh Lainnya',
+}
 const statusLabels: Record<string, string> = { draft: 'Draft', posted: 'Diposting', voided: 'Dibatalkan' }
 const paymentLabels: Record<string, string> = { unpaid: 'Belum dibayar', partial: 'Dibayar sebagian', paid: 'Lunas' }
 const reasonLabels: Record<string, string> = {
@@ -49,8 +76,9 @@ const settlementLabels: Record<string, string> = {
 const paymentMethodLabels: Record<string, string> = {
   cash: 'Tunai',
   transfer: 'Transfer Bank',
-  giro: 'Giro',
+  giro: 'Giro / Cek',
   debit_note: 'Potong Retur (Debit Note)',
+  supplier_credit: 'Saldo Kredit / Deposit Supplier',
   other: 'Lainnya',
 }
 
@@ -91,6 +119,14 @@ const directPaymentTotal = computed(() => {
     .reduce((sum, p) => sum + Number(p.amount), 0)
 })
 
+// Total diskon per item & subtotal bruto
+const itemDiscountTotal = computed(() =>
+  (props.invoice?.items ?? []).reduce((sum, item) => sum + (Number(item.discount_amount) || 0), 0),
+)
+const grossSubtotal = computed(
+  () => (Number(props.invoice?.items_subtotal) || 0) + itemDiscountTotal.value,
+)
+
 // Total kuantitas barang yang diretur dari seluruh dokumen retur
 const totalReturnedQuantity = computed(() => {
   if (!props.invoice?.returns) return 0
@@ -108,8 +144,8 @@ const totalReturnedQuantity = computed(() => {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="!flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-6xl">
-      <DialogHeader class="border-b px-4 py-4 pr-12 sm:px-6 sm:py-5">
+    <DialogContent class="!flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-7xl">
+      <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
           <div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <HugeiconsIcon :icon="File01Icon" aria-hidden="true" />
@@ -178,6 +214,40 @@ const totalReturnedQuantity = computed(() => {
               <p class="truncate text-sm font-medium" :title="invoice.supplier_invoice_number">{{ invoice.supplier_invoice_number }}</p>
             </div>
           </div>
+          <div v-if="invoice.tax_invoice_number" class="flex min-w-0 items-center gap-3">
+            <HugeiconsIcon :icon="File01Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="text-xs text-muted-foreground">No. Faktur Pajak (NSFP)</p>
+              <p class="truncate text-sm font-medium">{{ invoice.tax_invoice_number }}</p>
+            </div>
+          </div>
+          <div v-if="invoice.matching_status" class="flex min-w-0 items-center gap-3">
+            <HugeiconsIcon :icon="CheckmarkCircleIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="text-xs text-muted-foreground">3-Way Matching</p>
+              <Badge
+                class="mt-1"
+                :variant="invoice.matching_status === 'variance_exceeded' ? 'destructive' : invoice.matching_status === 'variance_within_tolerance' ? 'secondary' : 'default'"
+              >
+                {{
+                  invoice.matching_status === 'variance_exceeded'
+                    ? 'Selisih > Toleransi'
+                    : invoice.matching_status === 'variance_within_tolerance'
+                      ? 'Selisih Dalam Toleransi'
+                      : 'Sesuai (Matched)'
+                }}
+              </Badge>
+            </div>
+          </div>
+          <div v-if="Number(invoice.withholding_tax_amount ?? 0) > 0" class="flex min-w-0 items-center gap-3">
+            <HugeiconsIcon :icon="CreditCardIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="text-xs text-muted-foreground">Potongan PPh ({{ invoice.withholding_tax_rate ?? 0 }}%)</p>
+              <p class="truncate text-sm font-medium text-amber-700 dark:text-amber-400">
+                -{{ currencyFormat.format(Number(invoice.withholding_tax_amount)) }}
+              </p>
+            </div>
+          </div>
           <div v-if="invoice.posted_at" class="flex min-w-0 items-center gap-3">
             <HugeiconsIcon :icon="CheckmarkCircleIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
             <div class="min-w-0">
@@ -188,28 +258,61 @@ const totalReturnedQuantity = computed(() => {
           <div class="flex min-w-0 items-center gap-3">
             <HugeiconsIcon :icon="File01Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
             <div class="min-w-0">
-              <p class="text-xs text-muted-foreground">Penerimaan ditagihkan</p>
-              <p class="truncate text-sm font-medium">{{ invoice.receipts.length }} dokumen</p>
+              <p class="text-xs text-muted-foreground">Jenis Faktur</p>
+              <p class="truncate text-sm font-medium">
+                {{ invoice.invoice_type === 'expense' ? 'Biaya / Jasa (Non-Stok)' : `Pembelian Barang (${invoice.receipts.length} GR)` }}
+              </p>
             </div>
           </div>
-          <div v-if="invoice.notes" class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3 lg:col-span-4">
+          <div v-if="invoice.tax_invoice_date" class="flex min-w-0 items-center gap-3">
+            <HugeiconsIcon :icon="Calendar02Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="text-xs text-muted-foreground">Tanggal Faktur Pajak</p>
+              <p class="truncate text-sm font-medium tabular-nums">{{ formatDateOnly(invoice.tax_invoice_date) }}</p>
+            </div>
+          </div>
+          <div v-if="invoice.notes" class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3">
             <HugeiconsIcon :icon="File01Icon" class="mt-0.5 size-6 shrink-0 text-primary" aria-hidden="true" />
             <div class="min-w-0">
               <p class="text-xs text-muted-foreground">Catatan</p>
               <p class="whitespace-pre-wrap break-words text-sm">{{ invoice.notes }}</p>
             </div>
           </div>
-          <div v-if="invoice.void_reason" class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-3 lg:col-span-4">
+          <div v-if="invoice.void_reason" class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3">
             <HugeiconsIcon :icon="CancelCircleIcon" class="mt-0.5 size-6 shrink-0 text-destructive" aria-hidden="true" />
             <div class="min-w-0">
               <p class="text-xs text-muted-foreground">Alasan pembatalan</p>
               <p class="whitespace-pre-wrap break-words text-sm">{{ invoice.void_reason }}</p>
             </div>
           </div>
+
+          <!-- Jejak Audit Dokumen -->
+          <div class="col-span-full grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div class="min-w-0">
+              <p class="text-muted-foreground">Dibuat Oleh</p>
+              <p class="mt-0.5 truncate font-medium text-foreground">{{ invoice.created_by_name || '—' }}</p>
+              <p class="text-[11px] text-muted-foreground tabular-nums">{{ formatDateTime(invoice.created_at) }}</p>
+            </div>
+            <div v-if="invoice.posted_at" class="min-w-0">
+              <p class="text-muted-foreground">Diposting Oleh</p>
+              <p class="mt-0.5 truncate font-medium text-emerald-600 dark:text-emerald-400">{{ invoice.posted_by_name || '—' }}</p>
+              <p class="text-[11px] text-muted-foreground tabular-nums">{{ formatDateTime(invoice.posted_at) }}</p>
+            </div>
+            <div v-if="invoice.voided_at" class="min-w-0">
+              <p class="text-muted-foreground">Dibatalkan Oleh</p>
+              <p class="mt-0.5 truncate font-medium text-destructive">{{ invoice.voided_by_name || '—' }}</p>
+              <p class="text-[11px] text-muted-foreground tabular-nums">{{ formatDateTime(invoice.voided_at) }}</p>
+            </div>
+            <div v-if="invoice.updated_by_name && invoice.updated_at !== invoice.created_at" class="min-w-0">
+              <p class="text-muted-foreground">Diubah Terakhir</p>
+              <p class="mt-0.5 truncate font-medium text-foreground">{{ invoice.updated_by_name }}</p>
+              <p class="text-[11px] text-muted-foreground tabular-nums">{{ formatDateTime(invoice.updated_at) }}</p>
+            </div>
+          </div>
         </div>
         </section>
 
-        <Tabs default-value="summary" class="w-full min-w-0 mb-5 md:mb-0">
+        <Tabs v-model="activeTab" class="w-full min-w-0 mb-5 md:mb-0">
           <TabsList variant="line" class="grid h-auto w-full grid-cols-2 rounded-none border-b sm:flex sm:w-fit space-x-4">
             <TabsTrigger value="summary" class="min-w-0">
               <HugeiconsIcon :icon="File01Icon" data-icon="inline-start" aria-hidden="true" />
@@ -296,11 +399,28 @@ const totalReturnedQuantity = computed(() => {
               <header class="bg-primary/5 px-4 py-3">
                 <h4 class="text-sm font-semibold">Rincian Nilai Faktur</h4>
               </header>
-              <div class="grid gap-2 p-4 text-sm">
-                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Subtotal Item</span><span>{{ currencyFormat.format(Number(invoice.items_subtotal)) }}</span></div>
-                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Diskon</span><span>-{{ currencyFormat.format(Number(invoice.discount_amount)) }}</span></div>
-                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Pajak</span><span>{{ currencyFormat.format(Number(invoice.tax_amount)) }}</span></div>
-                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Pembulatan</span><span>{{ currencyFormat.format(Number(invoice.rounding_amount)) }}</span></div>
+              <div class="grid gap-2 p-4 text-sm tabular-nums">
+                <div class="flex justify-between gap-4">
+                  <span class="text-muted-foreground">{{ itemDiscountTotal > 0 ? 'Subtotal Bruto' : 'Subtotal Item' }}</span>
+                  <span>{{ currencyFormat.format(grossSubtotal) }}</span>
+                </div>
+                <div v-if="itemDiscountTotal > 0" class="flex justify-between gap-4 text-destructive">
+                  <span>Diskon Per Item</span>
+                  <span>-{{ currencyFormat.format(itemDiscountTotal) }}</span>
+                </div>
+                <div v-if="Number(invoice.discount_amount) > 0" class="flex justify-between gap-4 text-destructive">
+                  <span>Diskon Dokumen</span>
+                  <span>-{{ currencyFormat.format(Number(invoice.discount_amount)) }}</span>
+                </div>
+                <div class="flex justify-between gap-4"><span class="text-muted-foreground">Pajak (PPN)</span><span>{{ currencyFormat.format(Number(invoice.tax_amount)) }}</span></div>
+                <div v-if="Number(invoice.withholding_tax_amount ?? 0) > 0" class="flex justify-between gap-4 text-amber-700 dark:text-amber-400">
+                  <span>
+                    Potongan {{ withholdingTypeLabels[invoice.withholding_tax_type ?? ''] ?? 'PPh' }}
+                    <template v-if="Number(invoice.withholding_tax_rate ?? 0) > 0"> ({{ Number(invoice.withholding_tax_rate) }}%)</template>
+                  </span>
+                  <span>-{{ currencyFormat.format(Number(invoice.withholding_tax_amount)) }}</span>
+                </div>
+                <div v-if="Number(invoice.rounding_amount) !== 0" class="flex justify-between gap-4"><span class="text-muted-foreground">Pembulatan</span><span>{{ currencyFormat.format(Number(invoice.rounding_amount)) }}</span></div>
                 <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>Total Tagihan Awal</span><span>{{ currencyFormat.format(Number(invoice.grand_total)) }}</span></div>
 
                 <template v-if="returnDeductionTotal > 0">
@@ -360,9 +480,18 @@ const totalReturnedQuantity = computed(() => {
                   </thead>
                   <tbody class="divide-y">
                     <tr v-for="item in invoice.items" :key="item.id">
-                      <td class="p-3"><div class="font-medium">{{ item.product_name }}</div><div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div></td>
-                      <td class="p-3">{{ item.goods_receipt_number }}</td>
-                      <td class="p-3">{{ item.unit_name }}</td>
+                      <td class="p-3">
+                        <template v-if="item.product_name">
+                          <div class="font-medium">{{ item.product_name }}</div>
+                          <div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div>
+                        </template>
+                        <template v-else>
+                          <div class="font-medium">{{ item.description || 'Biaya / Jasa' }}</div>
+                          <div v-if="item.expense_category" class="text-xs text-muted-foreground uppercase">Kategori: {{ item.expense_category }}</div>
+                        </template>
+                      </td>
+                      <td class="p-3">{{ item.goods_receipt_number || 'Non-Stok' }}</td>
+                      <td class="p-3">{{ item.unit_name || '—' }}</td>
                       <td class="p-3 text-right">{{ quantityFormat.format(Number(item.unit_quantity)) }}</td>
                       <td class="p-3 text-right">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
                       <td class="p-3 text-right">{{ currencyFormat.format(Number(item.discount_amount) + Number(item.allocated_discount_amount)) }}</td>
@@ -531,7 +660,7 @@ const totalReturnedQuantity = computed(() => {
                   <tbody class="divide-y">
                     <tr v-for="payment in invoice.payments" :key="payment.id">
                       <td class="p-3 font-medium">{{ payment.document_number }}</td>
-                      <td class="p-3">{{ dateFormat.format(new Date(payment.payment_date)) }}</td>
+                      <td class="p-3 tabular-nums">{{ formatDateOnly(payment.payment_date) }}</td>
                       <td class="p-3">
                         <Badge v-if="payment.payment_method === 'debit_note'" variant="outline" class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400">
                           Potong Retur (Debit Note)
@@ -539,11 +668,15 @@ const totalReturnedQuantity = computed(() => {
                         <span v-else>{{ paymentMethodLabels[payment.payment_method] ?? payment.payment_method }}</span>
                       </td>
                       <td class="p-3">
-                        <span v-if="payment.reference_number" class="font-mono text-xs">{{ payment.reference_number }}</span>
+                        <span v-if="payment.reference_number" class="text-xs tabular-nums">{{ payment.reference_number }}</span>
                         <span v-else class="text-muted-foreground">—</span>
                       </td>
-                      <td class="p-3"><Badge :variant="payment.status === 'posted' ? 'default' : 'secondary'">{{ payment.status === 'posted' ? 'Diposting' : payment.status }}</Badge></td>
-                      <td class="p-3 text-right font-medium">{{ currencyFormat.format(Number(payment.amount)) }}</td>
+                      <td class="p-3">
+                        <Badge :variant="payment.status === 'voided' ? 'destructive' : payment.status === 'posted' ? 'default' : 'secondary'">
+                          {{ payment.status === 'voided' ? 'Dibatalkan' : payment.status === 'posted' ? 'Diposting' : payment.status }}
+                        </Badge>
+                      </td>
+                      <td class="p-3 text-right font-medium tabular-nums">{{ currencyFormat.format(Number(payment.amount)) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -551,16 +684,50 @@ const totalReturnedQuantity = computed(() => {
             </section>
           </TabsContent>
         </Tabs>
+
+        <PurchaseAttachmentsPanel
+          class="mt-5"
+          document-type="purchase_invoice"
+          :document-id="invoice.id"
+          :can-upload="can('purchase.invoice.update')"
+          :can-delete="can('purchase.invoice.update')"
+          title="Lampiran Faktur Supplier & Faktur Pajak"
+        />
       </template>
 
       </div>
 
-      <DialogFooter class="mx-0 mb-0 shrink-0 border-t px-4 py-4 sm:px-6">
-        <Button v-if="invoice?.status === 'posted' && Number(invoice.balance_amount) > 0 && can('purchase.payment.create') && invoiceRow" variant="secondary" @click="emit('pay', invoiceRow)">Bayar faktur</Button>
-        <Button v-if="invoice?.status === 'draft' && can('purchase.invoice.post') && invoiceRow" @click="emit('post', invoiceRow)">Posting faktur</Button>
-        <Button v-if="invoice?.status === 'posted' && can('purchase.invoice.void') && invoiceRow" variant="destructive" @click="emit('void', invoiceRow)">Batalkan (void)</Button>
+      <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
         <Button variant="outline" @click="open = false">Tutup</Button>
-      </DialogFooter>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <PurchasePdfActions
+            type="invoice"
+            :document-id="invoice?.id"
+            :document-number="invoice?.document_number"
+          />
+          <Button
+            v-if="invoice?.status === 'posted' && Number(invoice.balance_amount) > 0 && can('purchase.payment.create') && invoiceRow"
+            variant="secondary"
+            @click="emit('pay', invoiceRow)"
+          >
+            Bayar Faktur
+          </Button>
+          <Button
+            v-if="invoice?.status === 'draft' && can('purchase.invoice.post') && invoiceRow"
+            @click="emit('post', invoiceRow)"
+          >
+            Posting Faktur
+          </Button>
+          <Button
+            v-if="invoice?.status === 'posted' && Number(invoice.paid_amount) <= 0 && can('purchase.invoice.void') && invoiceRow"
+            variant="destructive"
+            @click="emit('void', invoiceRow)"
+          >
+            Batalkan (void)
+          </Button>
+        </div>
+      </div>
     </DialogContent>
   </Dialog>
 </template>

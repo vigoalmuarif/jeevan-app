@@ -4,18 +4,6 @@ import { useRouter } from 'vue-router'
 import { useColorMode } from '@vueuse/core'
 import { useLoadingStore } from '@/core/stores/loading.store'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -26,29 +14,36 @@ import {
 import {
   ArrowLeft,
   Ban,
-  BellRing,
-  Bike,
   Building2,
   CheckCheck,
   ChefHat,
-  Clock,
-  Flame,
+  History,
+  LayoutGrid,
+  ListChecks,
+  Maximize2,
+  Minimize2,
+  Monitor,
   Moon,
-  Plus,
   RefreshCw,
   Settings2,
   Sun,
-  Trash2,
-  UtensilsCrossed,
+  Timer,
+  Volume2,
+  VolumeX,
 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { salesService } from '../../services/sales.service'
 import Quick86Dialog from '../../components/Quick86Dialog.vue'
+import KdsTicketCard from './components/KdsTicketCard.vue'
+import KdsHistoryDialog from './components/KdsHistoryDialog.vue'
+import KdsStationDialog from './components/KdsStationDialog.vue'
 import type {
+  KdsHistoryMetrics,
   KitchenStation,
   KitchenTicket,
   PosBranchOption,
   PosCategoryOption,
+  SalesOrderType,
 } from '../../types/sales.types'
 import { extractApiError } from '../../utils/format'
 
@@ -64,67 +59,140 @@ const categories = ref<PosCategoryOption[]>([])
 const selectedBranchId = ref<number | null>(null)
 const stations = ref<KitchenStation[]>([])
 const selectedStationId = ref<number | null>(null)
+const statusFilter = ref<'all' | 'pending' | 'preparing' | 'ready'>('all')
+const orderTypeFilter = ref<'all' | SalesOrderType>('all')
 const tickets = ref<KitchenTicket[]>([])
+const metrics = ref<KdsHistoryMetrics>({
+  served_today_count: 0,
+  avg_prep_minutes: null,
+  on_time_rate: null,
+})
+
 const autoRefresh = ref(true)
+const soundEnabled = ref(true)
+const compactMode = ref(false)
+const showAllDaySummary = ref(false)
+const isFullscreen = ref(false)
 const nowTick = ref(Date.now())
 const updatingTicketId = ref<number | null>(null)
 
-// Station management dialog
+// Dialog states
 const stationDialogOpen = ref(false)
+const historyDialogOpen = ref(false)
 const quick86DialogOpen = ref(false)
-const stationCode = ref('')
-const stationName = ref('')
-const stationIsDefault = ref(false)
-const stationCategoryIds = ref<number[]>([])
-const stationSubmitting = ref(false)
+
+// Track previously seen ticket IDs for gentle incoming chime
+const seenTicketIds = ref<Set<number>>(new Set())
+const hasInitializedTickets = ref(false)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let clockTimer: ReturnType<typeof setInterval> | null = null
 
+const liveClock = computed(() => {
+  return new Date(nowTick.value).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+})
+
 const counts = computed(() => ({
+  all: tickets.value.length,
   pending: tickets.value.filter((t) => t.status === 'pending').length,
   preparing: tickets.value.filter((t) => t.status === 'preparing').length,
   ready: tickets.value.filter((t) => t.status === 'ready').length,
 }))
 
-function waitMinutes(sentAt: string | null): number {
-  if (!sentAt) return 0
-  const diff = Math.max(0, nowTick.value - new Date(sentAt).getTime())
-  return Math.floor(diff / 60000)
+const filteredTickets = computed(() => {
+  return tickets.value.filter((t) => {
+    if (statusFilter.value !== 'all' && t.status !== statusFilter.value) return false
+    if (orderTypeFilter.value !== 'all' && t.order_type !== orderTypeFilter.value) return false
+    return true
+  })
+})
+
+// All-Day Summary: aggregate active item quantities across pending + preparing tickets
+const allDaySummary = computed(() => {
+  const map = new Map<string, { name: string; variant: string | null; qty: number }>()
+  for (const ticket of tickets.value) {
+    if (ticket.status === 'ready' || ticket.status === 'served' || ticket.status === 'voided') continue
+    for (const item of ticket.items) {
+      if (item.status === 'voided') continue
+      const key = `${item.item_name}||${item.variant_name ?? ''}`
+      const existing = map.get(key)
+      if (existing) {
+        existing.qty = Math.round((existing.qty + item.quantity) * 100) / 100
+      } else {
+        map.set(key, {
+          name: item.item_name,
+          variant: item.variant_name,
+          qty: item.quantity,
+        })
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name))
+})
+
+function playNewTicketChime() {
+  if (!soundEnabled.value || typeof window === 'undefined') return
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const playNote = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset)
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset)
+      gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + startOffset + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(ctx.currentTime + startOffset)
+      osc.stop(ctx.currentTime + startOffset + duration)
+    }
+    playNote(660, 0, 0.18)
+    playNote(880, 0.14, 0.28)
+    setTimeout(() => void ctx.close(), 600)
+  } catch {
+    // Ignore autoplay restriction silently
+  }
 }
 
-function waitLabel(sentAt: string | null): string {
-  const mins = waitMinutes(sentAt)
-  if (mins < 1) return 'Baru masuk'
-  return `${mins} mnt`
+function syncTicketNotifications(newList: KitchenTicket[]) {
+  if (!hasInitializedTickets.value) {
+    seenTicketIds.value = new Set(newList.map((t) => t.id))
+    hasInitializedTickets.value = true
+    return
+  }
+  let hasIncoming = false
+  for (const tk of newList) {
+    if (!seenTicketIds.value.has(tk.id) && tk.status === 'pending') {
+      hasIncoming = true
+    }
+    seenTicketIds.value.add(tk.id)
+  }
+  if (hasIncoming) {
+    playNewTicketChime()
+  }
 }
 
-function headerTone(ticket: KitchenTicket): string {
-  if (ticket.status === 'ready') {
-    return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-300'
+async function loadMetricsOnly() {
+  if (!selectedBranchId.value) return
+  try {
+    const res = await salesService.getKdsHistory({
+      branch_id: selectedBranchId.value,
+      station_id: selectedStationId.value,
+      window_minutes: 60,
+      limit: 1,
+    })
+    metrics.value = res.metrics
+  } catch {
+    // Non-critical metric refresh
   }
-  const mins = waitMinutes(ticket.sent_at)
-  if (mins >= 20) {
-    return 'bg-rose-500/15 border-rose-500/45 text-rose-800 dark:text-rose-300'
-  }
-  if (mins >= 10 || ticket.status === 'preparing') {
-    return 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300'
-  }
-  return 'bg-primary/10 border-primary/30 text-primary'
-}
-
-function nextActionFor(ticket: KitchenTicket): {
-  status: 'preparing' | 'ready' | 'served'
-  label: string
-  variant: 'default' | 'secondary' | 'outline'
-} {
-  if (ticket.status === 'pending') {
-    return { status: 'preparing', label: 'Mulai Masak', variant: 'default' }
-  }
-  if (ticket.status === 'preparing') {
-    return { status: 'ready', label: 'Tandai Siap Saji', variant: 'default' }
-  }
-  return { status: 'served', label: 'Selesai / Diantar', variant: 'secondary' }
 }
 
 async function loadStationsAndTickets(silent = false) {
@@ -133,6 +201,7 @@ async function loadStationsAndTickets(silent = false) {
     refreshing.value = true
   } else {
     loading.value = true
+    hasInitializedTickets.value = false
   }
   try {
     const [stList, tkList] = await Promise.all([
@@ -144,6 +213,8 @@ async function loadStationsAndTickets(silent = false) {
     ])
     stations.value = stList
     tickets.value = tkList
+    syncTicketNotifications(tkList)
+    void loadMetricsOnly()
   } catch (err) {
     if (!silent) toast.error(extractApiError(err, 'Gagal memuat Kitchen Display.'))
   } finally {
@@ -156,10 +227,12 @@ async function loadTicketsOnly(silent = false) {
   if (!selectedBranchId.value) return
   if (silent) refreshing.value = true
   try {
-    tickets.value = await salesService.getKdsTickets({
+    const tkList = await salesService.getKdsTickets({
       branch_id: selectedBranchId.value,
       station_id: selectedStationId.value,
     })
+    tickets.value = tkList
+    syncTicketNotifications(tkList)
   } catch (err) {
     if (!silent) toast.error(extractApiError(err, 'Gagal memuat tiket dapur.'))
   } finally {
@@ -167,12 +240,38 @@ async function loadTicketsOnly(silent = false) {
   }
 }
 
+async function handleQuickRecall(ticket: KitchenTicket) {
+  try {
+    await salesService.recallKdsTicket(ticket.id, 'ready')
+    toast.success(`Tiket ${ticket.queue_number || ticket.ticket_number} dikembalikan ke papan KDS.`)
+    await loadTicketsOnly(true)
+    void loadMetricsOnly()
+  } catch (err) {
+    toast.error(extractApiError(err, 'Gagal melakukan recall tiket.'))
+  }
+}
+
 async function handleAdvance(ticket: KitchenTicket) {
-  const next = nextActionFor(ticket)
+  const nextStatus: 'preparing' | 'ready' | 'served' =
+    ticket.status === 'pending' ? 'preparing' : ticket.status === 'preparing' ? 'ready' : 'served'
   updatingTicketId.value = ticket.id
   try {
-    await salesService.updateKdsTicketStatus(ticket.id, next.status)
+    await salesService.updateKdsTicketStatus(ticket.id, nextStatus)
     await loadTicketsOnly(true)
+    if (nextStatus === 'served') {
+      void loadMetricsOnly()
+      const label = ticket.queue_number || ticket.ticket_number
+      toast.success(`Tiket ${label} selesai disajikan`, {
+        description: 'Salah tekan? Klik Undo untuk mengembalikan ke papan KDS.',
+        duration: 6000,
+        action: {
+          label: 'Undo / Recall',
+          onClick: () => {
+            void handleQuickRecall(ticket)
+          },
+        },
+      })
+    }
   } catch (err) {
     toast.error(extractApiError(err, 'Gagal memperbarui status tiket.'))
   } finally {
@@ -180,47 +279,43 @@ async function handleAdvance(ticket: KitchenTicket) {
   }
 }
 
-function toggleStationCategory(catId: number) {
-  if (stationCategoryIds.value.includes(catId)) {
-    stationCategoryIds.value = stationCategoryIds.value.filter((id) => id !== catId)
-  } else {
-    stationCategoryIds.value = [...stationCategoryIds.value, catId]
-  }
-}
-
-async function handleCreateStation() {
-  if (!selectedBranchId.value || !stationCode.value.trim() || !stationName.value.trim()) return
-  stationSubmitting.value = true
+async function handleStepBack(ticket: KitchenTicket, target: 'pending' | 'preparing') {
+  updatingTicketId.value = ticket.id
   try {
-    const res = await salesService.createKdsStation({
-      branch_id: selectedBranchId.value,
-      code: stationCode.value.trim(),
-      name: stationName.value.trim(),
-      is_default: stationIsDefault.value,
-      category_ids: stationCategoryIds.value,
-    })
-    toast.success(res.message || 'Station ditambahkan.')
-    stationCode.value = ''
-    stationName.value = ''
-    stationIsDefault.value = false
-    stationCategoryIds.value = []
-    await loadStationsAndTickets(true)
+    await salesService.updateKdsTicketStatus(ticket.id, target)
+    await loadTicketsOnly(true)
   } catch (err) {
-    toast.error(extractApiError(err, 'Gagal menambah station.'))
+    toast.error(extractApiError(err, 'Gagal mengembalikan status tiket.'))
   } finally {
-    stationSubmitting.value = false
+    updatingTicketId.value = null
   }
 }
 
-async function handleDeleteStation(station: KitchenStation) {
+function openQueueDisplay() {
+  const route = router.resolve({
+    name: 'sales.queue_display',
+    query: selectedBranchId.value ? { branch_id: String(selectedBranchId.value) } : undefined,
+  })
+  window.open(route.href, '_blank', 'noopener,noreferrer')
+}
+
+async function toggleFullscreen() {
+  if (typeof document === 'undefined') return
   try {
-    await salesService.deleteKdsStation(station.id)
-    if (selectedStationId.value === station.id) selectedStationId.value = null
-    toast.success(`Station ${station.name} dihapus.`)
-    await loadStationsAndTickets(true)
-  } catch (err) {
-    toast.error(extractApiError(err, 'Gagal menghapus station.'))
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen()
+      isFullscreen.value = true
+    } else {
+      await document.exitFullscreen()
+      isFullscreen.value = false
+    }
+  } catch {
+    // Ignore if browser rejects fullscreen
   }
+}
+
+function handleFullscreenChange() {
+  isFullscreen.value = Boolean(document.fullscreenElement)
 }
 
 watch(selectedBranchId, () => {
@@ -230,10 +325,12 @@ watch(selectedBranchId, () => {
 
 watch(selectedStationId, () => {
   void loadTicketsOnly()
+  void loadMetricsOnly()
 })
 
 onMounted(async () => {
   loadingStore.hide()
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
   try {
     const opts = await salesService.getPosOptions()
     branches.value = opts.branches
@@ -251,52 +348,67 @@ onMounted(async () => {
     if (autoRefresh.value && !document.hidden && selectedBranchId.value) {
       void loadTicketsOnly(true)
     }
-  }, 10000)
+  }, 8000)
 
   clockTimer = setInterval(() => {
     nowTick.value = Date.now()
-  }, 30000)
+  }, 1000)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('fullscreenchange', handleFullscreenChange)
   if (pollTimer) clearInterval(pollTimer)
   if (clockTimer) clearInterval(clockTimer)
 })
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-muted/30 dark:bg-background overflow-hidden">
-    <!-- Top Bar -->
-    <header class="h-14 px-4 border-b bg-card flex items-center justify-between gap-3 shrink-0 shadow-2xs">
+  <div class="h-screen w-screen flex flex-col bg-zinc-100/80 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden select-none">
+    <!-- Clean 3-Zone Header -->
+    <header class="h-16 px-5 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md flex items-center justify-between gap-4 shrink-0 z-10">
+      <!-- Left: Navigation, Title & Branch Selector -->
       <div class="flex items-center gap-3 min-w-0">
-        <Button variant="ghost" size="icon" class="h-8 w-8 shrink-0" title="Kembali ke Dashboard" @click="router.push({ name: 'dashboard' })">
+        <Button
+          variant="ghost"
+          size="icon"
+          class="h-9 w-9 rounded-xl shrink-0 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+          title="Kembali ke Dashboard"
+          @click="router.push({ name: 'dashboard' })"
+        >
           <ArrowLeft class="w-4 h-4" />
         </Button>
-        <div class="flex items-center gap-2 min-w-0">
-          <div class="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <ChefHat class="w-4 h-4" />
+
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="h-9 w-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <ChefHat class="w-4.5 h-4.5" />
           </div>
           <div class="min-w-0">
-            <h1 class="text-sm font-bold leading-none truncate">Kitchen Display System (KDS)</h1>
-            <p class="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2">
-              <span>{{ counts.pending }} antri</span>
-              <span>·</span>
-              <span>{{ counts.preparing }} dimasak</span>
-              <span>·</span>
-              <span class="text-emerald-600 dark:text-emerald-400 font-medium">{{ counts.ready }} siap saji</span>
-            </p>
+            <h1 class="text-[15px] font-semibold tracking-tight leading-none text-zinc-950 dark:text-zinc-50 truncate">
+              Kitchen Display
+            </h1>
+            <div class="flex items-center gap-2 mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              <span class="inline-flex items-center gap-1.5">
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="autoRefresh ? 'bg-emerald-500' : 'bg-zinc-400'"
+                />
+                {{ autoRefresh ? 'Sinkron otomatis' : 'Dijeda' }}
+              </span>
+              <span class="text-zinc-300 dark:text-zinc-700">•</span>
+              <span class="tabular-nums font-medium">{{ liveClock }}</span>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+        <div class="h-6 w-px bg-zinc-200 dark:bg-zinc-800 hidden md:block mx-1" />
+
         <Select
           v-if="branches.length > 0"
           :model-value="selectedBranchId ? String(selectedBranchId) : ''"
           @update:model-value="(val) => (selectedBranchId = Number(val))"
         >
-          <SelectTrigger class="h-8 w-[180px] text-xs bg-background">
-            <Building2 class="w-3.5 h-3.5 mr-1 text-muted-foreground" />
+          <SelectTrigger class="h-9 w-[160px] sm:w-[185px] rounded-xl text-xs font-medium bg-zinc-100/80 dark:bg-zinc-800/80 border-0 shadow-none focus:ring-1 focus:ring-primary/30">
+            <Building2 class="w-3.5 h-3.5 mr-1.5 text-zinc-500 shrink-0" />
             <SelectValue placeholder="Pilih Cabang" />
           </SelectTrigger>
           <SelectContent>
@@ -305,277 +417,412 @@ onUnmounted(() => {
             </SelectItem>
           </SelectContent>
         </Select>
+      </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          class="h-8 text-xs gap-1.5 border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-500/10"
-          @click="quick86DialogOpen = true"
+      <!-- Center: Segmented Status Filter -->
+      <nav
+        aria-label="Filter status tiket"
+        class="hidden xl:inline-flex items-center gap-1 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 p-1"
+      >
+        <button
+          type="button"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all flex items-center gap-1.5"
+          :class="
+            statusFilter === 'all'
+              ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-2xs'
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+          "
+          @click="statusFilter = 'all'"
         >
-          <Ban class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">Menu Habis (86)</span>
-        </Button>
+          <span>Semua</span>
+          <span class="tabular-nums text-[11px] opacity-70">{{ counts.all }}</span>
+        </button>
 
-        <Button variant="outline" size="sm" class="h-8 text-xs gap-1.5" @click="stationDialogOpen = true">
-          <Settings2 class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">Station</span>
-        </Button>
+        <button
+          type="button"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all flex items-center gap-1.5"
+          :class="
+            statusFilter === 'pending'
+              ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-2xs'
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+          "
+          @click="statusFilter = 'pending'"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+          <span>Antri</span>
+          <span class="tabular-nums text-[11px] opacity-70">{{ counts.pending }}</span>
+        </button>
 
-        <Button variant="outline" size="icon" class="h-8 w-8" title="Muat ulang tiket" @click="loadTicketsOnly(true)">
-          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': refreshing }" />
+        <button
+          type="button"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all flex items-center gap-1.5"
+          :class="
+            statusFilter === 'preparing'
+              ? 'bg-white dark:bg-zinc-900 text-amber-700 dark:text-amber-300 shadow-2xs'
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+          "
+          @click="statusFilter = 'preparing'"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-amber-500" />
+          <span>Dimasak</span>
+          <span class="tabular-nums text-[11px] opacity-70">{{ counts.preparing }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all flex items-center gap-1.5"
+          :class="
+            statusFilter === 'ready'
+              ? 'bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 shadow-2xs'
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+          "
+          @click="statusFilter = 'ready'"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          <span>Siap Saji</span>
+          <span class="tabular-nums text-[11px] opacity-70">{{ counts.ready }}</span>
+        </button>
+      </nav>
+
+      <!-- Right: Key Actions + Calm Utility Icons -->
+      <div class="flex items-center gap-2 shrink-0">
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-9 rounded-xl text-xs font-medium gap-1.5 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 hidden md:inline-flex"
+          title="Buka Layar Antrian Pelanggan di tab baru"
+          @click="openQueueDisplay"
+        >
+          <Monitor class="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span class="hidden lg:inline">Antrian</span>
         </Button>
 
         <Button
           variant="ghost"
-          size="icon"
-          class="h-8 w-8"
-          @click="colorMode = isDarkMode ? 'light' : 'dark'"
+          size="sm"
+          class="h-9 rounded-xl text-xs font-medium gap-1.5 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          title="Riwayat & Recall Tiket"
+          @click="historyDialogOpen = true"
         >
-          <Sun v-if="isDarkMode" class="w-4 h-4" />
-          <Moon v-else class="w-4 h-4" />
+          <History class="w-4 h-4 text-zinc-500" />
+          <span class="hidden lg:inline">Riwayat</span>
         </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-9 rounded-xl text-xs font-medium gap-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+          title="Tandai Menu Habis (Quick 86)"
+          @click="quick86DialogOpen = true"
+        >
+          <Ban class="w-4 h-4" />
+          <span class="hidden lg:inline">Menu 86</span>
+        </Button>
+
+        <div class="h-5 w-px bg-zinc-200 dark:bg-zinc-800 mx-0.5" />
+
+        <div class="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-9 w-9 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+            title="Kelola Station Dapur"
+            @click="stationDialogOpen = true"
+          >
+            <Settings2 class="w-4 h-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-9 w-9 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+            :title="soundEnabled ? 'Matikan suara notifikasi' : 'Aktifkan suara notifikasi'"
+            @click="soundEnabled = !soundEnabled"
+          >
+            <Volume2 v-if="soundEnabled" class="w-4 h-4 text-primary" />
+            <VolumeX v-else class="w-4 h-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-9 w-9 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+            title="Muat ulang tiket"
+            @click="loadTicketsOnly(true)"
+          >
+            <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': refreshing }" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-9 w-9 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hidden sm:inline-flex"
+            :title="isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'"
+            @click="toggleFullscreen"
+          >
+            <Minimize2 v-if="isFullscreen" class="w-4 h-4" />
+            <Maximize2 v-else class="w-4 h-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-9 w-9 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+            title="Ubah Tema"
+            @click="colorMode = isDarkMode ? 'light' : 'dark'"
+          >
+            <Sun v-if="isDarkMode" class="w-4 h-4" />
+            <Moon v-else class="w-4 h-4" />
+          </Button>
+        </div>
       </div>
     </header>
 
-    <!-- Station Filter Bar -->
-    <div class="px-4 py-2.5 border-b bg-card/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          class="rounded-full border px-3 py-1 text-xs font-medium transition"
-          :class="
-            selectedStationId === null
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-          "
-          @click="selectedStationId = null"
-        >
-          Semua Station
-        </button>
-        <button
-          v-for="st in stations"
-          :key="st.id"
-          type="button"
-          class="rounded-full border px-3 py-1 text-xs font-medium transition"
-          :class="
-            selectedStationId === st.id
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-          "
-          @click="selectedStationId = st.id"
-        >
-          {{ st.name }}
-        </button>
+    <!-- Airy Secondary Filter Bar -->
+    <div class="px-5 py-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/70 dark:bg-zinc-900/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <!-- Left: Station Tabs & Order Type -->
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="inline-flex items-center gap-1 rounded-xl bg-zinc-100/90 dark:bg-zinc-800/70 p-1">
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1 text-xs font-medium transition-all"
+            :class="
+              selectedStationId === null
+                ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-2xs'
+                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+            "
+            @click="selectedStationId = null"
+          >
+            Semua Station
+          </button>
+          <button
+            v-for="st in stations"
+            :key="st.id"
+            type="button"
+            class="rounded-lg px-3 py-1 text-xs font-medium transition-all"
+            :class="
+              selectedStationId === st.id
+                ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-2xs'
+                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+            "
+            @click="selectedStationId = st.id"
+          >
+            {{ st.name }}
+          </button>
+        </div>
+
+        <div class="inline-flex items-center gap-0.5 text-xs">
+          <button
+            v-for="opt in [
+              { value: 'all', label: 'Semua' },
+              { value: 'dine_in', label: 'Dine-in' },
+              { value: 'takeaway', label: 'Takeaway' },
+              { value: 'delivery', label: 'Delivery' },
+            ]"
+            :key="opt.value"
+            type="button"
+            class="rounded-lg px-2.5 py-1 font-medium transition-colors"
+            :class="
+              orderTypeFilter === opt.value
+                ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            "
+            @click="orderTypeFilter = opt.value as 'all' | SalesOrderType"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-muted-foreground">
-        <Switch id="kds-autorefresh" v-model="autoRefresh" />
-        <Label for="kds-autorefresh" class="text-xs cursor-pointer">Auto-refresh (10 dtk)</Label>
+      <!-- Right: Prep Metric, All-Day Summary & Density -->
+      <div class="flex items-center gap-2.5">
+        <div
+          v-if="metrics.avg_prep_minutes !== null"
+          class="hidden sm:inline-flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 pr-1"
+        >
+          <Timer class="w-3.5 h-3.5 text-primary" />
+          <span>Rata-rata masak</span>
+          <span class="font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums">
+            {{ metrics.avg_prep_minutes }} mnt
+          </span>
+        </div>
+
+        <Button
+          type="button"
+          :variant="showAllDaySummary ? 'default' : 'outline'"
+          size="sm"
+          class="h-8 rounded-xl text-xs font-medium gap-1.5 border-zinc-200 dark:border-zinc-700 shadow-none"
+          @click="showAllDaySummary = !showAllDaySummary"
+        >
+          <ListChecks class="w-3.5 h-3.5" />
+          <span>Rekap Menu</span>
+          <span
+            v-if="allDaySummary.length > 0"
+            class="rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none"
+            :class="
+              showAllDaySummary
+                ? 'bg-white/20 text-white'
+                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+            "
+          >
+            {{ allDaySummary.length }}
+          </span>
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="h-8 rounded-xl text-xs font-medium gap-1.5 text-zinc-600 dark:text-zinc-300 hidden sm:inline-flex"
+          :title="compactMode ? 'Ubah ke tampilan lega' : 'Ubah ke tampilan padat'"
+          @click="compactMode = !compactMode"
+        >
+          <LayoutGrid class="w-3.5 h-3.5" />
+          <span>{{ compactMode ? 'Padat' : 'Lega' }}</span>
+        </Button>
       </div>
     </div>
 
-    <!-- Ticket Board -->
-    <main class="flex-1 overflow-y-auto p-4 min-h-0">
-      <div
-        v-if="!loading && tickets.length === 0"
-        class="h-full flex flex-col items-center justify-center text-center text-muted-foreground gap-3"
-      >
-        <div class="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center">
-          <CheckCheck class="w-7 h-7 opacity-50" />
-        </div>
-        <div>
-          <p class="text-sm font-semibold text-foreground">Semua pesanan sudah beres!</p>
-          <p class="text-xs mt-0.5">Pesanan baru dari Kasir POS / Open Bill meja akan muncul otomatis di sini.</p>
-        </div>
-      </div>
-
-      <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
+    <!-- Main Workspace -->
+    <div class="flex-1 flex min-h-0 overflow-hidden">
+      <!-- Ticket Board -->
+      <main class="flex-1 overflow-y-auto p-5 min-h-0">
+        <!-- Loading Skeleton -->
         <div
-          v-for="ticket in tickets"
-          :key="ticket.id"
-          class="rounded-2xl border bg-card shadow-xs overflow-hidden flex flex-col"
+          v-if="loading"
+          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
         >
-          <!-- Ticket Header -->
-          <div class="px-4 py-3 border-b space-y-1.5" :class="headerTone(ticket)">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <span class="font-mono text-lg font-black leading-none">
-                  {{ ticket.queue_number || ticket.ticket_number }}
-                </span>
-                <Badge v-if="ticket.table_code" variant="outline" class="h-5 px-1.5 text-[10px] font-bold bg-background/80">
-                  <UtensilsCrossed class="w-2.5 h-2.5 mr-1" />
-                  {{ ticket.table_code }}
-                </Badge>
-                <Badge
-                  v-if="ticket.course_number && ticket.course_number > 1"
-                  variant="outline"
-                  class="h-5 px-1.5 text-[10px] font-bold bg-background/90 border-foreground/25"
-                >
-                  {{ ticket.course_number === 2 ? 'C2 · Utama' : 'C3 · Penutup' }}
-                </Badge>
-                <Badge
-                  v-if="ticket.sales_channel"
-                  variant="outline"
-                  class="h-5 px-1.5 text-[10px] font-bold bg-background/90 border-foreground/25"
-                >
-                  <Bike class="w-2.5 h-2.5 mr-1" />
-                  {{ ticket.sales_channel }}
-                </Badge>
-              </div>
-              <span class="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums">
-                <Clock class="w-3 h-3" />
-                {{ waitLabel(ticket.sent_at) }}
-              </span>
-            </div>
+          <div
+            v-for="n in 4"
+            :key="n"
+            class="h-64 rounded-2xl bg-white/70 dark:bg-zinc-900/70 ring-1 ring-black/[0.04] dark:ring-white/[0.06] animate-pulse"
+          />
+        </div>
 
-            <div class="flex items-center justify-between gap-2 text-[11px]">
-              <span class="uppercase font-bold tracking-wide truncate">
-                {{ ticket.order_type === 'dine_in' ? 'Dine-in' : ticket.order_type === 'takeaway' ? 'Takeaway' : ticket.order_type === 'delivery' ? 'Delivery' : ticket.order_type }}
-                <span v-if="ticket.station"> · {{ ticket.station.name }}</span>
-              </span>
-              <span
-                v-if="ticket.channel_order_ref"
-                class="font-mono font-bold bg-background/85 px-1.5 py-0.5 rounded text-[10px] shrink-0"
-              >
-                {{ ticket.channel_order_ref }}
-              </span>
-              <span v-else-if="ticket.customer_name" class="truncate opacity-85">{{ ticket.customer_name }}</span>
-            </div>
+        <!-- Empty State -->
+        <div
+          v-else-if="filteredTickets.length === 0"
+          class="h-full flex flex-col items-center justify-center text-center gap-4 px-4"
+        >
+          <div class="h-14 w-14 rounded-2xl bg-white dark:bg-zinc-900 ring-1 ring-black/[0.06] dark:ring-white/[0.08] shadow-xs flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+            <CheckCheck class="w-7 h-7" />
           </div>
-
-          <!-- Items -->
-          <div class="p-4 space-y-2.5 flex-1">
-            <div
-              v-for="item in ticket.items"
-              :key="item.id"
-              class="space-y-1 pb-2 border-b border-dashed last:border-b-0 last:pb-0"
-            >
-              <div class="flex items-start gap-2 text-sm font-semibold leading-snug">
-                <span class="inline-flex h-5 min-w-6 items-center justify-center rounded bg-muted px-1.5 font-mono text-xs font-bold tabular-nums shrink-0">
-                  {{ item.quantity }}×
-                </span>
-                <span class="text-foreground">
-                  {{ item.item_name }}
-                  <span v-if="item.variant_name" class="text-muted-foreground font-normal">({{ item.variant_name }})</span>
-                </span>
-              </div>
-              <div v-if="item.modifiers.length > 0" class="pl-8 flex flex-wrap gap-1">
-                <span
-                  v-for="(mod, idx) in item.modifiers"
-                  :key="idx"
-                  class="inline-flex rounded bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-foreground/85"
-                >
-                  + {{ mod.name }}
-                </span>
-              </div>
-              <p v-if="item.notes" class="ml-8 rounded bg-amber-500/12 border border-amber-500/30 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                NOTE: {{ item.notes }}
-              </p>
-            </div>
-
-            <p v-if="ticket.notes" class="rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground">
-              Catatan Order: {{ ticket.notes }}
+          <div class="space-y-1">
+            <p class="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              {{ tickets.length === 0 ? 'Semua pesanan sudah selesai' : 'Tidak ada tiket pada filter ini' }}
+            </p>
+            <p class="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm">
+              {{
+                tickets.length === 0
+                  ? 'Pesanan baru dari Kasir POS atau Open Bill meja akan muncul otomatis di sini.'
+                  : 'Coba ubah filter status, station, atau tipe pesanan di bagian atas.'
+              }}
             </p>
           </div>
-
-          <!-- Action Footer -->
-          <div class="px-4 py-3 border-t bg-muted/20">
+          <div class="flex items-center gap-2 pt-1">
             <Button
-              type="button"
-              :variant="nextActionFor(ticket).variant"
-              class="w-full h-9 text-xs font-semibold gap-1.5"
-              :disabled="updatingTicketId === ticket.id"
-              @click="handleAdvance(ticket)"
+              v-if="statusFilter !== 'all' || orderTypeFilter !== 'all'"
+              variant="outline"
+              size="sm"
+              class="h-9 rounded-xl text-xs font-medium"
+              @click="statusFilter = 'all'; orderTypeFilter = 'all'"
             >
-              <Flame v-if="ticket.status === 'pending'" class="w-3.5 h-3.5" />
-              <BellRing v-else-if="ticket.status === 'preparing'" class="w-3.5 h-3.5" />
-              <CheckCheck v-else class="w-3.5 h-3.5" />
-              {{ nextActionFor(ticket).label }}
+              Reset Filter
             </Button>
-          </div>
-        </div>
-      </div>
-    </main>
-
-    <!-- Station Setup Dialog -->
-    <Dialog v-model:open="stationDialogOpen">
-      <DialogContent class="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle class="text-base">Kelola Station Dapur / Bar</DialogTitle>
-          <DialogDescription class="text-xs">
-            Arahkan kategori produk tertentu ke station spesifik (misal Makanan → Dapur, Minuman → Bar).
-          </DialogDescription>
-        </DialogHeader>
-
-        <div class="space-y-4 py-2 max-h-[60vh] overflow-y-auto">
-          <div v-if="stations.length > 0" class="space-y-2">
-            <p class="text-xs font-semibold">Station Aktif</p>
-            <div
-              v-for="st in stations"
-              :key="st.id"
-              class="flex items-center justify-between gap-2 rounded-xl border bg-muted/20 px-3 py-2 text-xs"
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-9 rounded-xl text-xs font-medium gap-1.5 bg-white dark:bg-zinc-900"
+              @click="historyDialogOpen = true"
             >
-              <div>
-                <p class="font-semibold">
-                  {{ st.name }} <span class="font-mono text-muted-foreground">({{ st.code }})</span>
-                  <Badge v-if="st.is_default" variant="secondary" class="ml-1.5 h-4 text-[9px]">Default</Badge>
-                </p>
-                <p class="text-[11px] text-muted-foreground">{{ st.category_ids.length }} kategori terhubung</p>
-              </div>
-              <Button variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-destructive" @click="handleDeleteStation(st)">
-                <Trash2 class="w-3.5 h-3.5" />
-              </Button>
-            </div>
-          </div>
-
-          <div class="space-y-3 rounded-xl border p-3.5 bg-card">
-            <p class="text-xs font-semibold">Tambah Station Baru</p>
-            <div class="grid grid-cols-2 gap-2.5">
-              <div class="space-y-1">
-                <Label class="text-[11px]">Kode</Label>
-                <Input v-model="stationCode" placeholder="KITCHEN / BAR" class="h-8 text-xs font-mono uppercase" />
-              </div>
-              <div class="space-y-1">
-                <Label class="text-[11px]">Nama Station</Label>
-                <Input v-model="stationName" placeholder="Dapur Makanan" class="h-8 text-xs" />
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <Switch id="st-default" v-model="stationIsDefault" />
-              <Label for="st-default" class="text-xs cursor-pointer">Jadikan station default (fallback)</Label>
-            </div>
-            <div v-if="categories.length > 0" class="space-y-1.5">
-              <Label class="text-[11px]">Kategori Produk yang Diarahkan</Label>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="cat in categories"
-                  :key="cat.id"
-                  type="button"
-                  class="rounded-full border px-2.5 py-0.5 text-[11px] transition"
-                  :class="
-                    stationCategoryIds.includes(cat.id)
-                      ? 'border-primary bg-primary text-primary-foreground font-medium'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                  "
-                  @click="toggleStationCategory(cat.id)"
-                >
-                  {{ cat.name }}
-                </button>
-              </div>
-            </div>
-            <Button size="sm" class="h-8 text-xs gap-1" :disabled="stationSubmitting || !stationCode.trim() || !stationName.trim()" @click="handleCreateStation">
-              <Plus class="w-3.5 h-3.5" />
-              Tambah Station
+              <History class="w-3.5 h-3.5" />
+              Riwayat & Recall
             </Button>
           </div>
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" size="sm" @click="stationDialogOpen = false">Tutup</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-    <!-- Quick 86 Dialog -->
+        <!-- Active Ticket Grid -->
+        <div
+          v-else
+          class="grid items-start"
+          :class="
+            compactMode
+              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5'
+              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+          "
+        >
+          <KdsTicketCard
+            v-for="ticket in filteredTickets"
+            :key="ticket.id"
+            :ticket="ticket"
+            :now-tick="nowTick"
+            :busy="updatingTicketId === ticket.id"
+            :compact="compactMode"
+            @advance="handleAdvance"
+            @step-back="handleStepBack"
+          />
+        </div>
+      </main>
+
+      <!-- Collapsible All-Day Summary Panel -->
+      <aside
+        v-if="showAllDaySummary"
+        class="w-72 border-l border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-900 flex flex-col shrink-0 overflow-hidden"
+      >
+        <div class="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800">
+          <p class="text-sm font-semibold text-zinc-950 dark:text-zinc-50 flex items-center gap-2">
+            <ListChecks class="w-4 h-4 text-primary" />
+            Rekap Menu Aktif
+          </p>
+          <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Total porsi yang sedang antri & dimasak
+          </p>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-4 space-y-2">
+          <p
+            v-if="allDaySummary.length === 0"
+            class="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400"
+          >
+            Belum ada porsi yang sedang dimasak.
+          </p>
+          <div
+            v-for="row in allDaySummary"
+            :key="`${row.name}-${row.variant ?? ''}`"
+            class="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 px-3.5 py-2.5"
+          >
+            <div class="min-w-0">
+              <p class="text-[13px] font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                {{ row.name }}
+              </p>
+              <p v-if="row.variant" class="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                {{ row.variant }}
+              </p>
+            </div>
+            <span class="inline-flex h-7 min-w-9 items-center justify-center rounded-lg bg-primary/10 text-primary text-xs font-bold tabular-nums px-2 shrink-0">
+              {{ row.qty }}×
+            </span>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Modular Dialogs -->
+    <KdsStationDialog
+      v-model:open="stationDialogOpen"
+      :branch-id="selectedBranchId"
+      :stations="stations"
+      :categories="categories"
+      @changed="loadStationsAndTickets(true)"
+    />
+
+    <KdsHistoryDialog
+      v-model:open="historyDialogOpen"
+      :branch-id="selectedBranchId"
+      :station-id="selectedStationId"
+      @recalled="loadTicketsOnly(true); loadMetricsOnly()"
+    />
+
     <Quick86Dialog
       v-model:open="quick86DialogOpen"
       :branch-id="selectedBranchId"

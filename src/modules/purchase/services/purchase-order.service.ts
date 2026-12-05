@@ -39,8 +39,23 @@ export const purchaseOrderService = {
     return api.delete(`/purchase/orders/${id}`)
   },
 
-  async approve(id: number) {
-    const { data } = await api.post<{ data: PurchaseOrder }>(`/purchase/orders/${id}/approve`)
+  async submit(id: number) {
+    const { data } = await api.post<{ data: PurchaseOrder }>(`/purchase/orders/${id}/submit`)
+    return data.data
+  },
+
+  async approve(id: number, notes?: string) {
+    const { data } = await api.post<{ data: PurchaseOrder }>(`/purchase/orders/${id}/approve`, notes ? { notes } : undefined)
+    return data.data
+  },
+
+  async reject(id: number, reason: string) {
+    const { data } = await api.post<{ data: PurchaseOrder }>(`/purchase/orders/${id}/reject`, { reason })
+    return data.data
+  },
+
+  async requestRevision(id: number, reason: string) {
+    const { data } = await api.post<{ data: PurchaseOrder }>(`/purchase/orders/${id}/request-revision`, { reason })
     return data.data
   },
 

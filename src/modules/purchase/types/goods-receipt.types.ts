@@ -14,8 +14,18 @@ export interface GoodsReceiptListItem {
   created_at: string
 }
 
+export interface GoodsReceiptItemBatch {
+  id?: number
+  batch_number: string
+  expiry_date: string | null
+  unit_quantity: number | string
+  base_quantity?: number | string
+  notes?: string | null
+}
+
 export interface GoodsReceiptItem {
   id?: number
+  purchase_order_item_id?: number | null
   product_variant_id: number
   product_name: string | null
   variant_name: string | null
@@ -35,8 +45,12 @@ export interface GoodsReceiptItem {
   tax_rate: number | string
   tax_amount: number | string
   line_total: number | string
+  allocated_landed_cost?: number | string
   unit_cost: number | string
   notes: string | null
+  track_expiry?: boolean
+  available_units?: GoodsReceiptProductUnit[]
+  batches?: GoodsReceiptItemBatch[]
 }
 
 export interface GoodsReceiptReturnItemSummary {
@@ -71,6 +85,7 @@ export interface GoodsReceipt extends GoodsReceiptListItem {
     document_number: string
     order_date: string
   } | null
+  branch_id?: number | null
   delivery_note_number: string | null
   is_tax_inclusive: boolean
   tax_in_cost: boolean
@@ -79,10 +94,17 @@ export interface GoodsReceipt extends GoodsReceiptListItem {
   discount_value: number | string
   discount_amount: number | string
   tax_amount: number | string
+  landed_cost_amount?: number | string
+  landed_cost_allocation_method?: 'value' | 'quantity' | 'equal'
+  landed_cost_notes?: string | null
   notes: string | null
   posted_at: string | null
+  posted_by_name?: string | null
   voided_at: string | null
+  voided_by_name?: string | null
   void_reason: string | null
+  created_by_name?: string | null
+  updated_by_name?: string | null
   updated_at: string
   has_returns?: boolean
   total_returned_quantity?: number | string
@@ -98,6 +120,18 @@ export interface GoodsReceiptProductUnit {
   conversion_rate: number | string
   is_base: boolean
   unit_cost: number | string
+  suggested_unit_price?: number | string
+  price_source?: 'contract' | 'last_purchase' | 'master_cost'
+}
+
+export interface SupplierCatalogInfo {
+  supplier_sku: string | null
+  contract_price: number | null
+  last_purchase_price: number | null
+  last_purchased_at: string | null
+  min_order_qty: number | null
+  lead_time_days: number | null
+  is_preferred: boolean
 }
 
 export interface GoodsReceiptProductOption {
@@ -109,8 +143,10 @@ export interface GoodsReceiptProductOption {
   product_variant_id: number
   variant_name: string | null
   sku: string
+  supplier_catalog?: SupplierCatalogInfo | null
   units: GoodsReceiptProductUnit[]
   tax_rate: number | string | null
+  catalog_supplier_ids?: number[]
 }
 
 export interface GoodsReceiptOptions {
@@ -120,6 +156,13 @@ export interface GoodsReceiptOptions {
   settings?: {
     require_po?: boolean
   }
+}
+
+export interface GoodsReceiptItemBatchPayload {
+  batch_number?: string | null
+  expiry_date?: string | null
+  unit_quantity: number
+  notes?: string | null
 }
 
 export interface GoodsReceiptItemPayload {
@@ -132,6 +175,7 @@ export interface GoodsReceiptItemPayload {
   tax_rate: number | null
   notes: string | null
   purchase_order_item_id?: number | null
+  batches?: GoodsReceiptItemBatchPayload[]
 }
 
 export interface GoodsReceiptPayload {
@@ -139,10 +183,14 @@ export interface GoodsReceiptPayload {
   supplier_id: number
   warehouse_id: number
   receipt_date: string
+  branch_id?: number | null
   delivery_note_number: string | null
   is_tax_inclusive: boolean
   discount_type: 'percent' | 'amount' | null
   discount_value: number
+  landed_cost_amount?: number
+  landed_cost_allocation_method?: 'value' | 'quantity' | 'equal'
+  landed_cost_notes?: string | null
   notes: string | null
   items: GoodsReceiptItemPayload[]
 }

@@ -9,7 +9,11 @@ export interface ModifierGroupPayload {
   max_select?: number | null
   sort_order?: number
   is_active: boolean
-  options: Array<Pick<ModifierOption, 'id' | 'name' | 'price_adjustment' | 'is_default' | 'sort_order' | 'is_active'>>
+  options: Array<
+    Pick<ModifierOption, 'id' | 'name' | 'price_adjustment' | 'is_default' | 'sort_order' | 'is_active'> & {
+      recipes?: Array<{ ingredient_variant_unit_id: number; quantity: number }>
+    }
+  >
 }
 
 export const modifierGroupService = {

@@ -24,6 +24,15 @@ export interface Brand {
     is_active: boolean
 }
 
+export interface ModifierOptionRecipeItem {
+    id?: number
+    ingredient_variant_unit_id: number
+    ingredient_name?: string
+    variant_name?: string | null
+    unit_name?: string
+    quantity: number
+}
+
 export interface ModifierOption {
     id?: number
     name: string
@@ -31,6 +40,7 @@ export interface ModifierOption {
     is_default: boolean
     sort_order?: number
     is_active: boolean
+    recipes?: ModifierOptionRecipeItem[]
 }
 
 export interface ModifierGroup {
@@ -86,9 +96,11 @@ export interface ProductUnitConversion {
     is_base: boolean
 }
 
+export type ProductType = 'product' | 'raw_material' | 'semi_finished' | 'service'
+
 export interface Product {
     id: number
-    type: 'product' | 'service'
+    type: ProductType
     name: string
     slug: string
     description?: string | null
@@ -105,6 +117,7 @@ export interface Product {
     }>
     track_stock: boolean
     can_be_sold: boolean
+    can_be_purchased?: boolean
     is_taxable: boolean
     tax_rate?: number | string | null
     min_stock?: number | string | null
@@ -123,4 +136,57 @@ export interface ProductImage {
     url: string
     original_name: string | null
     sort_order: number
+}
+
+export interface RecipeIngredientOption {
+    product_variant_unit_id: number
+    product_variant_id: number
+    product_id: number
+    product_name: string
+    variant_name: string | null
+    product_type: ProductType
+    sku: string | null
+    unit_name: string
+    unit_code: string | null
+    conversion_value: number
+    is_base: boolean
+    estimated_unit_cost: number
+}
+
+export interface ProductRecipeItemRow {
+    id: number
+    ingredient_variant_unit_id: number
+    ingredient_variant_id: number
+    ingredient_name: string
+    ingredient_variant_name: string | null
+    sku: string | null
+    unit_name: string
+    conversion_value: number
+    quantity: number
+    waste_percent: number
+    effective_base_qty: number
+    unit_cost: number
+    line_cost: number
+    notes: string | null
+}
+
+export interface ProductVariantRecipeSummary {
+    product_variant_id: number
+    product_id: number
+    product_name: string
+    variant_name: string | null
+    sku: string | null
+    unit_name: string
+    selling_price: number
+    has_recipe: boolean
+    recipe_id: number | null
+    is_active: boolean
+    yield_qty: number
+    notes: string | null
+    ingredient_count: number
+    estimated_food_cost: number
+    food_cost_percent: number
+    estimated_margin: number
+    margin_percent: number
+    items: ProductRecipeItemRow[]
 }

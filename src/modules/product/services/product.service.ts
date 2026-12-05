@@ -21,14 +21,15 @@ export interface ProductVariantPayload {
 }
 
 export interface ProductPayload {
-  type: 'product' | 'service'
+  type: 'product' | 'raw_material' | 'semi_finished' | 'service'
   name: string
-  description?: string
+  description?: string | null
   brand_id: number | null
   category_ids: number[]
   supplier_ids?: number[]
   track_stock: boolean
   can_be_sold?: boolean
+  can_be_purchased?: boolean
   is_taxable: boolean
   tax_rate: number | null
   min_stock: number | null
@@ -41,6 +42,34 @@ export interface ProductPayload {
   default_price?: number
   variants?: ProductVariantPayload[]
   remove_image_ids?: number[]
+  branch_overrides?: Array<{
+    branch_id: number
+    override_type: 'include' | 'exclude'
+  }>
+}
+
+export interface ProductBranchAvailabilityVariantState {
+  is_available: boolean
+  source: string | null
+  override_type: 'include' | 'exclude' | null
+}
+
+export interface ProductBranchAvailabilityRow {
+  branch_id: number
+  branch_name: string
+  branch_code: string | null
+  is_main: boolean
+  variants: Record<string, ProductBranchAvailabilityVariantState>
+}
+
+export interface ProductBranchAvailabilityResponse {
+  data: ProductBranchAvailabilityRow[]
+  meta: {
+    current_page: number
+    last_page: number
+    per_page: number
+    total: number
+  }
 }
 
 function appendFormValue(formData: FormData, key: string, value: unknown) {
@@ -182,5 +211,15 @@ export const productService = {
   async productAvailabilityAtBranch(branchId: number) {
     const { data } = await api.get<{ data: Array<{ product_variant_id: number; sku: string; source: string | null; override_type: 'include' | 'exclude' | null; is_available: boolean }> }>(`/branches/${branchId}/product-availability`)
     return data.data
+  },
+  async branchAvailability(
+    productId: number,
+    params?: { search?: string; page?: number; per_page?: number },
+  ) {
+    const { data } = await api.get<ProductBranchAvailabilityResponse>(
+      `/products/${productId}/branch-availability`,
+      { params },
+    )
+    return data
   },
 }

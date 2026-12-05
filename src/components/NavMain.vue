@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import type { LucideIcon } from "@lucide/vue";
-import { ChevronRight, BookOpen, ExternalLink } from "@lucide/vue";
+import { ChevronRight, ExternalLink } from '@lucide/vue'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+} from '@/components/ui/collapsible'
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -15,58 +14,47 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
-} from "@/components/ui/sidebar";
-import type { MenuNode } from "@/core/types/menu.types";
-import * as LucideIcons from '@lucide/vue'
-import { useRoute } from "vue-router";
+} from '@/components/ui/sidebar'
+import type { MenuNode, MenuSection } from '@/core/types/menu.types'
+import { useRoute } from 'vue-router'
 
 defineProps<{
-  items: MenuNode[];
-}>();
+  sections: MenuSection[]
+}>()
 
 const route = useRoute()
 
-/**
- * Resolve icon string → lucide component
- * item.icon berupa string e.g. 'Package', 'Tag', 'Warehouse'
- */
-function resolveIcon(iconName?: string) {
-  if (!iconName) return null
-  return (LucideIcons as Record<string, any>)[iconName] ?? null
-}
- 
-/**
- * Cek apakah group punya child yang aktif
- * → dipakai untuk default open state Collapsible
- */
-function hasActiveChild(item: MenuNode): boolean {
-  return item.children?.some(child => route.name === child.routeName) ?? false
-}
- 
-/**
- * Cek apakah leaf item aktif
- */
+const CRUD_SUB_SUFFIXES = ['.create', '.edit', '.show', '.detail']
+
 function isActive(item: MenuNode): boolean {
-  return route.name === item.routeName
+  if (!item.routeName) return false
+  if (route.name === item.routeName) return true
+  if (typeof route.name !== 'string') return false
+  const baseName = item.routeName.replace(/\.index$/, '')
+  return CRUD_SUB_SUFFIXES.some((suffix) => route.name === `${baseName}${suffix}`)
+}
+
+function hasActiveChild(item: MenuNode): boolean {
+  return item.children?.some((child) => isActive(child)) ?? false
 }
 </script>
 
 <template>
-  <SidebarGroup>
-    <SidebarGroupLabel>Menu</SidebarGroupLabel>
+  <SidebarGroup v-for="section in sections" :key="section.key">
+    <SidebarGroupLabel>{{ section.label }}</SidebarGroupLabel>
     <SidebarMenu>
-      <template v-for="item in items" :key="item.key">
-       <!-- ── Group node: punya children → Collapsible ──────────────── -->
+      <template v-for="item in section.items" :key="item.key">
+        <!-- Group node: punya children → Collapsible -->
         <Collapsible
+          v-if="item.children?.length"
           as-child
           class="group/collapsible"
           :default-open="hasActiveChild(item)"
-          v-if="item.children?.length"
         >
           <SidebarMenuItem>
             <CollapsibleTrigger as-child>
               <SidebarMenuButton :tooltip="item.label">
-                <component :is="resolveIcon(item.icon)" v-if="item.icon" />
+                <component :is="item.icon" v-if="item.icon" />
                 <span>{{ item.label }}</span>
                 <ChevronRight
                   class="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90"
@@ -77,7 +65,7 @@ function isActive(item: MenuNode): boolean {
               <SidebarMenuSub>
                 <SidebarMenuSubItem
                   v-for="child in item.children"
-                  :key="child.label"
+                  :key="child.key"
                 >
                   <SidebarMenuSubButton :is-active="isActive(child)" as-child>
                     <RouterLink
@@ -87,7 +75,10 @@ function isActive(item: MenuNode): boolean {
                       class="flex items-center justify-between w-full"
                     >
                       <span>{{ child.label }}</span>
-                      <ExternalLink v-if="child.openInNewTab" class="size-3.5 text-muted-foreground shrink-0" />
+                      <ExternalLink
+                        v-if="child.openInNewTab"
+                        class="size-3.5 text-muted-foreground shrink-0"
+                      />
                     </RouterLink>
                   </SidebarMenuSubButton>
                 </SidebarMenuSubItem>
@@ -96,13 +87,25 @@ function isActive(item: MenuNode): boolean {
           </SidebarMenuItem>
         </Collapsible>
 
-        <!-- ── Leaf node: tidak punya children → RouterLink langsung ─── -->
-        <SidebarMenuItem v-else>
-          <SidebarMenuButton  :is-active="isActive(item)" as-child>
-            <routerLink :to="{ name: 'dashboard' }">
-              <component :is="resolveIcon(item.icon)" v-if="item.icon" />
-              <span>Dashboard</span>
-            </routerLink>
+        <!-- Leaf node: tidak punya children → RouterLink langsung -->
+        <SidebarMenuItem v-else-if="item.routeName">
+          <SidebarMenuButton
+            :tooltip="item.label"
+            :is-active="isActive(item)"
+            as-child
+          >
+            <RouterLink
+              :to="{ name: item.routeName }"
+              :target="item.openInNewTab ? '_blank' : undefined"
+              :rel="item.openInNewTab ? 'noopener noreferrer' : undefined"
+            >
+              <component :is="item.icon" v-if="item.icon" />
+              <span>{{ item.label }}</span>
+              <ExternalLink
+                v-if="item.openInNewTab"
+                class="ml-auto size-3.5 text-muted-foreground shrink-0"
+              />
+            </RouterLink>
           </SidebarMenuButton>
         </SidebarMenuItem>
       </template>
