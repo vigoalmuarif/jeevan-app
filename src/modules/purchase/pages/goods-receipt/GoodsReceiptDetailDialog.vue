@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import axios from "axios";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   Alert02Icon,
   Calendar02Icon,
@@ -9,6 +10,7 @@ import {
   DeliveryTruck01Icon,
   File01Icon,
   PackageCheck,
+  RefreshIcon,
   RotateCcw,
   WarehouseIcon,
 } from "@hugeicons/core-free-icons";
@@ -23,28 +25,97 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/core/composables/useCan";
+import { normalizeError } from "@/lib/errors";
+import GoodsReceiptAuditStepper from "../../components/GoodsReceiptAuditStepper.vue";
 import PurchaseAttachmentsPanel from "../../components/PurchaseAttachmentsPanel.vue";
 import PurchasePdfActions from "../../components/PurchasePdfActions.vue";
-import type { GoodsReceipt } from "../../types/goods-receipt.types";
+import { goodsReceiptService } from "../../services/goods-receipt.service";
+import {
+  formatIndonesianDate,
+  sumScaledMoney,
+} from "../../utils/purchase-format";
+import type { GoodsReceipt, GoodsReceiptListItem } from "../../types/goods-receipt.types";
 
 const open = defineModel<boolean>("open", { default: false });
-const props = defineProps<{ receipt?: GoodsReceipt }>();
+const props = defineProps<{
+  receiptId?: number;
+  initialRow?: GoodsReceiptListItem;
+}>();
 const emit = defineEmits<{
   post: [receipt: GoodsReceipt];
   void: [receipt: GoodsReceipt];
   createReturn: [receipt: GoodsReceipt];
   createInvoice: [receipt: GoodsReceipt];
 }>();
-const { can } = useCan();
+const { can, canAny } = useCan();
 
-const activeTab = ref<"items" | "returns">("items");
+const receipt = ref<GoodsReceipt | null>(null);
+const loading = ref(false);
+const fetchError = ref<string | null>(null);
+const activeTab = ref<"items" | "returns" | "attachments">("items");
+let fetchSeq = 0;
+let abortController: AbortController | null = null;
 
-watch(open, (isOpen) => {
-  if (isOpen) {
-    activeTab.value = "items";
+function cancelInFlightFetch() {
+  if (abortController) {
+    abortController.abort();
+    abortController = null;
   }
+}
+
+async function fetchDetail() {
+  if (!props.receiptId) return;
+  cancelInFlightFetch();
+  const controller = new AbortController();
+  abortController = controller;
+  const seq = ++fetchSeq;
+  loading.value = true;
+  fetchError.value = null;
+  try {
+    const loaded = await goodsReceiptService.show(props.receiptId, {
+      signal: controller.signal,
+    });
+    if (seq !== fetchSeq) return;
+    receipt.value = loaded;
+  } catch (error) {
+    if (axios.isCancel(error) || seq !== fetchSeq) return;
+    fetchError.value =
+      normalizeError(error).message || "Gagal memuat rincian penerimaan barang.";
+  } finally {
+    if (seq === fetchSeq) {
+      loading.value = false;
+      abortController = null;
+    }
+  }
+}
+
+watch(
+  [open, () => props.receiptId],
+  ([isOpen, nextId]) => {
+    if (isOpen && nextId) {
+      activeTab.value = "items";
+      if (receipt.value?.id !== nextId) {
+        receipt.value = null;
+      }
+      void fetchDetail();
+    } else if (!isOpen) {
+      ++fetchSeq;
+      cancelInFlightFetch();
+      receipt.value = null;
+      fetchError.value = null;
+      loading.value = false;
+      activeTab.value = "items";
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  ++fetchSeq;
+  cancelInFlightFetch();
 });
 
 const currencyFormat = new Intl.NumberFormat("id-ID", {
@@ -55,23 +126,6 @@ const currencyFormat = new Intl.NumberFormat("id-ID", {
 const quantityFormat = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 4,
 });
-const dateFormat = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
-const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function formatDateOnly(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(`${value.slice(0, 10)}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed);
-}
-
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : dateTimeFormat.format(parsed);
-}
 const statusLabels: Record<string, string> = {
   draft: "Draft",
   posted: "Diposting",
@@ -89,20 +143,20 @@ const settlementLabels: Record<string, string> = {
   cash_refund: "Pengembalian Kas",
   credit_balance: "Saldo Kredit",
 };
+const headerDocNumber = computed(
+  () => receipt.value?.document_number || props.initialRow?.document_number || "",
+);
 const statusLabel = computed(
-  () => statusLabels[props.receipt?.status ?? "draft"],
+  () => (receipt.value ? (statusLabels[receipt.value.status] ?? receipt.value.status) : ""),
 );
 const itemDiscountTotal = computed(() =>
-  (props.receipt?.items ?? []).reduce(
-    (sum, item) => sum + (Number(item.discount_amount) || 0),
-    0,
-  ),
+  sumScaledMoney((receipt.value?.items ?? []).map((item) => item.discount_amount)),
 );
-const grossSubtotal = computed(
-  () => (Number(props.receipt?.items_subtotal) || 0) + itemDiscountTotal.value,
+const grossSubtotal = computed(() =>
+  sumScaledMoney([receipt.value?.items_subtotal, itemDiscountTotal.value]),
 );
 const statusIcon = computed(() => {
-  switch (props.receipt?.status) {
+  switch (receipt.value?.status) {
     case "posted":
       return CheckmarkCircleIcon;
     case "voided":
@@ -125,10 +179,13 @@ const statusIcon = computed(() => {
           >
             <HugeiconsIcon :icon="PackageCheck" aria-hidden="true" />
           </div>
-          <div class="min-w-0 space-y-1">
-            <DialogTitle class="truncate"
-              >Penerimaan {{ receipt?.document_number }}</DialogTitle
-            >
+          <div class="min-w-0 flex flex-col gap-1">
+            <DialogTitle v-if="headerDocNumber" class="truncate tabular-nums">
+              Penerimaan {{ headerDocNumber }}
+            </DialogTitle>
+            <DialogTitle v-else class="flex items-center">
+              <Skeleton class="h-5 w-52" />
+            </DialogTitle>
             <DialogDescription
               >Rincian penerimaan barang masuk, mutasi retur fisik, dan nilai kalkulasi sistem.</DialogDescription
             >
@@ -136,10 +193,117 @@ const statusIcon = computed(() => {
         </div>
       </DialogHeader>
 
-      <div
-        v-if="receipt"
-        class="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
-      >
+      <div class="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <!-- State: Loading (Semantic Skeleton) -->
+        <div
+          v-if="loading && !receipt"
+          class="flex flex-col gap-5"
+          aria-busy="true"
+          aria-label="Memuat rincian penerimaan barang"
+        >
+          <!-- Skeleton Stepper Jejak Audit -->
+          <section class="overflow-hidden rounded-xl border bg-card">
+            <header class="flex items-center gap-2 border-b bg-muted/20 px-4 py-2.5">
+              <Skeleton class="size-4 rounded-sm" />
+              <Skeleton class="h-4 w-44" />
+            </header>
+            <div class="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+              <div v-for="idx in 4" :key="idx" class="flex flex-col items-center gap-2">
+                <Skeleton class="size-8 rounded-full" />
+                <Skeleton class="h-3.5 w-20" />
+                <Skeleton class="h-3 w-28" />
+                <Skeleton class="h-3 w-24" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Skeleton Informasi Penerimaan Barang -->
+          <section class="overflow-hidden rounded-xl border bg-card">
+            <header class="flex items-center justify-between border-b bg-muted/20 px-4 py-3">
+              <div class="flex flex-col gap-1.5">
+                <Skeleton class="h-4 w-48" />
+                <Skeleton class="h-3 w-72 max-w-full" />
+              </div>
+              <Skeleton class="h-5 w-20 rounded-full" />
+            </header>
+            <div class="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div v-for="idx in 8" :key="idx" class="flex items-center gap-3">
+                <Skeleton class="size-5 shrink-0 rounded-md" />
+                <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <Skeleton class="h-3 w-24" />
+                  <Skeleton class="h-4 w-32" />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Skeleton Tabs & Tabel Item -->
+          <div class="flex flex-col gap-4">
+            <div class="flex items-center gap-3 border-b pb-2">
+              <Skeleton class="h-7 w-40 rounded-md" />
+              <Skeleton class="h-7 w-36 rounded-md" />
+              <Skeleton class="h-7 w-24 rounded-md" />
+            </div>
+            <div class="overflow-hidden rounded-xl border bg-card">
+              <div class="grid grid-cols-7 gap-3 border-b bg-muted/40 p-3.5">
+                <Skeleton class="col-span-2 h-3.5 w-32" />
+                <Skeleton class="h-3.5 w-16" />
+                <Skeleton class="h-3.5 w-20" />
+                <Skeleton class="h-3.5 w-20 justify-self-end" />
+                <Skeleton class="h-3.5 w-14 justify-self-end" />
+                <Skeleton class="h-3.5 w-20 justify-self-end" />
+              </div>
+              <div class="divide-y">
+                <div v-for="rowIdx in 3" :key="rowIdx" class="grid grid-cols-7 items-center gap-3 p-3.5">
+                  <div class="col-span-2 flex flex-col gap-1.5">
+                    <Skeleton class="h-4 w-44" />
+                    <Skeleton class="h-3 w-28" />
+                  </div>
+                  <Skeleton class="h-4 w-16" />
+                  <Skeleton class="h-4 w-20" />
+                  <Skeleton class="h-4 w-20 justify-self-end" />
+                  <Skeleton class="h-4 w-14 justify-self-end" />
+                  <Skeleton class="h-4 w-24 justify-self-end" />
+                </div>
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <div class="flex w-full flex-col gap-2.5 rounded-xl border bg-card p-4 sm:w-80">
+                <Skeleton class="h-3.5 w-40" />
+                <div class="flex justify-between">
+                  <Skeleton class="h-3.5 w-24" />
+                  <Skeleton class="h-3.5 w-24" />
+                </div>
+                <div class="flex justify-between">
+                  <Skeleton class="h-3.5 w-14" />
+                  <Skeleton class="h-3.5 w-20" />
+                </div>
+                <div class="flex justify-between border-t pt-2.5">
+                  <Skeleton class="h-4 w-24" />
+                  <Skeleton class="h-4 w-28" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- State: Error -->
+        <Alert v-else-if="fetchError && !receipt" variant="destructive">
+          <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+          <AlertTitle>Gagal Memuat Detail Penerimaan Barang</AlertTitle>
+          <AlertDescription class="flex flex-wrap items-center gap-3">
+            <span>{{ fetchError }}</span>
+            <Button variant="outline" size="sm" @click="fetchDetail">
+              <HugeiconsIcon :icon="RefreshIcon" data-icon="inline-start" aria-hidden="true" />
+              Coba lagi
+            </Button>
+          </AlertDescription>
+        </Alert>
+
+        <!-- State: Loaded -->
+        <div v-else-if="receipt" class="flex flex-col gap-5">
+          <!-- Stepper Jejak Audit Dokumen -->
+          <GoodsReceiptAuditStepper :receipt="receipt" />
         <!-- Alert Pembatalan / Void -->
         <Alert v-if="receipt.status === 'voided'" variant="destructive">
           <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" />
@@ -150,18 +314,18 @@ const statusIcon = computed(() => {
         <!-- Alert Retur Pembelian jika ada barang yang diretur -->
         <Alert
           v-if="receipt.has_returns"
-          class="border-amber-500/30 bg-amber-500/5 text-amber-900 dark:text-amber-200"
+          class="border-primary/30 bg-primary/5"
         >
-          <HugeiconsIcon :icon="RotateCcw" class="size-5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <HugeiconsIcon :icon="RotateCcw" class="size-5 text-primary" aria-hidden="true" />
           <AlertTitle>Terdapat Retur Pembelian</AlertTitle>
-          <AlertDescription class="flex flex-wrap items-center justify-between gap-2 mt-1">
+          <AlertDescription class="mt-1 flex flex-wrap items-center justify-between gap-2">
             <span>
-              Sebanyak <strong>{{ quantityFormat.format(Number(receipt.total_returned_quantity)) }}</strong> barang telah dikembalikan ke supplier. Sisa stok bersih di gudang: <strong>{{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }}</strong>.
+              Sebanyak <strong>{{ quantityFormat.format(Number(receipt.total_returned_quantity)) }}</strong> barang telah dikembalikan ke supplier. Sisa qty GR (belum diretur): <strong>{{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }}</strong>.
             </span>
             <Button
               variant="outline"
               size="sm"
-              class="border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 h-7 text-xs gap-1.5"
+              class="h-7 gap-1.5 text-xs"
               @click="activeTab = 'returns'"
             >
               Lihat Rincian Retur
@@ -211,8 +375,8 @@ const statusIcon = computed(() => {
               />
               <div class="min-w-0">
                 <p class="text-xs text-muted-foreground">Tanggal Penerimaan</p>
-                <p class="mt-0.5 truncate text-sm font-medium">
-                  {{ dateFormat.format(new Date(receipt.receipt_date)) }}
+                <p class="mt-0.5 truncate text-sm font-medium tabular-nums">
+                  {{ formatIndonesianDate(receipt.receipt_date) }}
                 </p>
               </div>
             </div>
@@ -249,6 +413,25 @@ const statusIcon = computed(() => {
               </div>
             </div>
             <div
+              v-if="receipt.branch_name"
+              class="flex min-w-0 items-center gap-3"
+            >
+              <HugeiconsIcon
+                :icon="WarehouseIcon"
+                class="size-5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <p class="text-xs text-muted-foreground">Cabang</p>
+                <p
+                  class="mt-0.5 truncate text-sm font-medium"
+                  :title="receipt.branch_name"
+                >
+                  {{ receipt.branch_name }}
+                </p>
+              </div>
+            </div>
+            <div
               v-if="receipt.purchase_order"
               class="flex min-w-0 items-center gap-3"
             >
@@ -264,6 +447,25 @@ const statusIcon = computed(() => {
                   :title="receipt.purchase_order.document_number"
                 >
                   {{ receipt.purchase_order.document_number }}
+                </p>
+              </div>
+            </div>
+            <div
+              v-if="receipt.purchase_invoice_number"
+              class="flex min-w-0 items-center gap-3"
+            >
+              <HugeiconsIcon
+                :icon="File01Icon"
+                class="size-5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <p class="text-xs text-muted-foreground">Faktur Pembelian</p>
+                <p
+                  class="mt-0.5 truncate text-sm font-medium tabular-nums"
+                  :title="receipt.purchase_invoice_number"
+                >
+                  {{ receipt.purchase_invoice_number }}
                 </p>
               </div>
             </div>
@@ -332,59 +534,14 @@ const statusIcon = computed(() => {
               </div>
             </div>
 
-            <!-- Jejak Audit Dokumen -->
-            <div class="col-span-full grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-              <div class="min-w-0">
-                <p class="text-muted-foreground">Dibuat Oleh</p>
-                <p class="mt-0.5 truncate font-medium text-foreground">
-                  {{ receipt.created_by_name || "—" }}
-                </p>
-                <p class="text-[11px] text-muted-foreground tabular-nums">
-                  {{ formatDateTime(receipt.created_at) }}
-                </p>
-              </div>
-
-              <div v-if="receipt.posted_at" class="min-w-0">
-                <p class="text-muted-foreground">Diposting Oleh</p>
-                <p class="mt-0.5 truncate font-medium text-emerald-600 dark:text-emerald-400">
-                  {{ receipt.posted_by_name || "—" }}
-                </p>
-                <p class="text-[11px] text-muted-foreground tabular-nums">
-                  {{ formatDateTime(receipt.posted_at) }}
-                </p>
-              </div>
-
-              <div v-if="receipt.voided_at" class="min-w-0">
-                <p class="text-muted-foreground">Dibatalkan Oleh</p>
-                <p class="mt-0.5 truncate font-medium text-destructive">
-                  {{ receipt.voided_by_name || "—" }}
-                </p>
-                <p class="text-[11px] text-muted-foreground tabular-nums">
-                  {{ formatDateTime(receipt.voided_at) }}
-                </p>
-              </div>
-
-              <div
-                v-if="receipt.updated_by_name && receipt.updated_at !== receipt.created_at"
-                class="min-w-0"
-              >
-                <p class="text-muted-foreground">Diubah Terakhir</p>
-                <p class="mt-0.5 truncate font-medium text-foreground">
-                  {{ receipt.updated_by_name }}
-                </p>
-                <p class="text-[11px] text-muted-foreground tabular-nums">
-                  {{ formatDateTime(receipt.updated_at) }}
-                </p>
-              </div>
-            </div>
           </div>
         </section>
 
-        <!-- TABS: Pemisah Item Penerimaan dan Item Retur -->
+        <!-- TABS: Pemisah Item Penerimaan, Item Retur, dan Lampiran -->
         <Tabs v-model="activeTab" class="w-full min-w-0 mb-5 md:mb-0">
           <TabsList
             variant="line"
-            class="grid h-auto w-full grid-cols-2 rounded-none border-b sm:flex sm:w-fit space-x-4"
+            class="grid h-auto w-full grid-cols-3 rounded-none border-b sm:flex sm:w-fit space-x-4"
           >
             <TabsTrigger value="items" class="min-w-0">
               <HugeiconsIcon
@@ -392,7 +549,7 @@ const statusIcon = computed(() => {
                 data-icon="inline-start"
                 aria-hidden="true"
               />
-              Item Penerimaan Barang
+              Item Penerimaan
               <Badge variant="secondary" class="ml-1 px-1.5 py-0 text-[10px]">
                 {{ receipt.items.length }}
               </Badge>
@@ -404,7 +561,7 @@ const statusIcon = computed(() => {
                 data-icon="inline-start"
                 aria-hidden="true"
               />
-              Item Retur Pembelian
+              Item Retur
               <Badge
                 v-if="receipt.returns && receipt.returns.length > 0"
                 variant="secondary"
@@ -413,10 +570,19 @@ const statusIcon = computed(() => {
                 {{ receipt.returns.length }}
               </Badge>
             </TabsTrigger>
+
+            <TabsTrigger value="attachments" class="min-w-0">
+              <HugeiconsIcon
+                :icon="File01Icon"
+                data-icon="inline-start"
+                aria-hidden="true"
+              />
+              Lampiran
+            </TabsTrigger>
           </TabsList>
 
           <!-- TAB 1: ITEM PENERIMAAN BARANG -->
-          <TabsContent value="items" class="mt-4 min-w-0 space-y-4">
+          <TabsContent value="items" class="mt-4 flex min-w-0 flex-col gap-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 class="text-sm font-semibold text-foreground">Daftar Barang Masuk</h4>
@@ -425,8 +591,8 @@ const statusIcon = computed(() => {
                 </p>
               </div>
               <div v-if="receipt.has_returns" class="flex items-center gap-2 text-xs">
-                <span class="inline-flex size-2 rounded-full bg-amber-500"></span>
-                <span class="text-muted-foreground">Barang dengan tanda <strong class="text-amber-700 dark:text-amber-400">Diretur</strong> memiliki mutasi pengembalian ke supplier.</span>
+                <span class="inline-flex size-2 rounded-full bg-primary"></span>
+                <span class="text-muted-foreground">Barang dengan tanda <strong class="text-foreground">Diretur</strong> memiliki mutasi pengembalian ke supplier.</span>
               </div>
             </div>
 
@@ -458,7 +624,7 @@ const statusIcon = computed(() => {
                           class="text-[10px] font-normal tabular-nums"
                         >
                           Batch {{ batch.batch_number }}
-                          <template v-if="batch.expiry_date"> · Exp {{ formatDateOnly(batch.expiry_date) }}</template>
+                          <template v-if="batch.expiry_date"> · Exp {{ formatIndonesianDate(batch.expiry_date) }}</template>
                           ({{ quantityFormat.format(Number(batch.unit_quantity)) }})
                         </Badge>
                       </div>
@@ -468,17 +634,17 @@ const statusIcon = computed(() => {
                     </td>
                     <td class="p-3.5">
                       <!-- Tampilan kuantitas jika ada retur -->
-                      <div v-if="Number(item.returned_quantity) > 0" class="space-y-1">
+                      <div v-if="Number(item.returned_quantity) > 0" class="flex flex-col gap-1">
                         <div class="flex items-center gap-1.5">
                           <span class="text-xs font-medium text-muted-foreground line-through">
                             {{ quantityFormat.format(Number(item.unit_quantity)) }}
                           </span>
-                          <span class="font-bold text-emerald-600 dark:text-emerald-400">
+                          <span class="font-bold text-primary">
                             {{ quantityFormat.format(Number(item.net_quantity)) }} {{ item.unit_name }}
                           </span>
                         </div>
                         <div>
-                          <Badge variant="outline" class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-1 py-0 text-[10px]">
+                          <Badge variant="outline" class="px-1.5 py-0 text-[10px]">
                             Diretur: {{ quantityFormat.format(Number(item.returned_quantity)) }}
                           </Badge>
                         </div>
@@ -488,13 +654,24 @@ const statusIcon = computed(() => {
                       <div v-else>
                         <div class="font-medium text-foreground">
                           {{ quantityFormat.format(Number(item.unit_quantity)) }}
-                          <span class="text-xs text-muted-foreground ml-1">
+                          <span class="ml-1 text-xs text-muted-foreground">
                             {{ item.unit_name }}
                           </span>
                         </div>
                         <div class="text-[11px] text-muted-foreground">
                           → {{ quantityFormat.format(Number(item.base_quantity)) }} dasar
                         </div>
+                      </div>
+
+                      <div
+                        v-if="item.po_ordered_unit_quantity !== null && item.po_ordered_unit_quantity !== undefined"
+                        class="mt-1 text-[11px] text-muted-foreground tabular-nums"
+                      >
+                        PO: dipesan {{ quantityFormat.format(Number(item.po_ordered_unit_quantity)) }}
+                        <template v-if="item.po_remaining_unit_quantity !== null && item.po_remaining_unit_quantity !== undefined">
+                          · sisa {{ quantityFormat.format(Number(item.po_remaining_unit_quantity)) }}
+                        </template>
+                        {{ item.po_unit_code ? ` ${item.po_unit_code}` : '' }}
                       </div>
                     </td>
                     <td class="p-3.5 text-right font-medium tabular-nums">
@@ -526,7 +703,7 @@ const statusIcon = computed(() => {
 
             <!-- Ringkasan Nilai Finansial & Catatan -->
             <div class="flex flex-col sm:flex-row items-start justify-between gap-4 pt-2">
-              <div class="max-w-md space-y-2 text-xs text-muted-foreground">
+              <div class="flex max-w-md flex-col gap-2 text-xs text-muted-foreground">
                 <div class="flex items-start gap-2">
                   <span class="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
                   <p class="leading-relaxed">
@@ -541,8 +718,8 @@ const statusIcon = computed(() => {
                 </div>
               </div>
 
-              <section class="w-full sm:w-80 overflow-hidden rounded-xl border bg-card p-4 space-y-2.5 text-sm shadow-sm tabular-nums">
-                <h4 class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+              <section class="flex w-full flex-col gap-2.5 overflow-hidden rounded-xl border bg-card p-4 text-sm shadow-sm tabular-nums sm:w-80">
+                <h4 class="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Ringkasan Nilai Penerimaan
                 </h4>
                 <div class="flex justify-between text-muted-foreground">
@@ -561,23 +738,23 @@ const statusIcon = computed(() => {
                   <span>Pajak</span>
                   <span class="font-medium text-foreground">{{ currencyFormat.format(Number(receipt.tax_amount)) }}</span>
                 </div>
-                <div v-if="Number(receipt.landed_cost_amount ?? 0) > 0" class="flex justify-between text-muted-foreground">
-                  <span>Landed Cost (Masuk HPP)</span>
-                  <span class="font-medium text-foreground">+{{ currencyFormat.format(Number(receipt.landed_cost_amount)) }}</span>
-                </div>
-                <div class="flex justify-between items-center border-t pt-2.5 font-bold text-base text-foreground">
+                <div class="flex items-center justify-between border-t pt-2.5 text-base font-bold text-foreground">
                   <span>Total Nilai</span>
                   <span class="text-primary">{{ currencyFormat.format(Number(receipt.grand_total)) }}</span>
+                </div>
+                <div v-if="Number(receipt.landed_cost_amount ?? 0) > 0" class="flex justify-between border-t pt-2 text-xs text-muted-foreground">
+                  <span>Memo HPP: Landed Cost (di luar total nilai)</span>
+                  <span class="font-medium text-foreground">+{{ currencyFormat.format(Number(receipt.landed_cost_amount)) }}</span>
                 </div>
               </section>
             </div>
           </TabsContent>
 
           <!-- TAB 2: ITEM & DOKUMEN RETUR -->
-          <TabsContent value="returns" class="mt-4 min-w-0 space-y-4">
+          <TabsContent value="returns" class="mt-4 flex min-w-0 flex-col gap-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h4 class="text-sm font-semibold text-foreground">Riwayat Dokumen & Item Retur</h4>
+                <h4 class="text-sm font-semibold text-foreground">Riwayat Dokumen &amp; Item Retur</h4>
                 <p class="text-xs text-muted-foreground">
                   Daftar produk penerimaan ini yang telah dikembalikan ke supplier beserta alasan, dokumen retur, dan kuantitas fisiknya.
                 </p>
@@ -604,7 +781,7 @@ const statusIcon = computed(() => {
               </div>
               <h4 class="mt-3 text-sm font-semibold text-foreground">Belum Ada Retur Pembelian</h4>
               <p class="mt-1 max-w-md text-xs text-muted-foreground">
-                Seluruh barang dari penerimaan ini masih tersimpan penuh di gudang ({{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }} item) dan belum pernah diajukan pengembalian ke supplier.
+                Belum ada kuantitas yang diretur dari penerimaan ini ({{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }} item masih dapat diretur).
               </p>
               <Button
                 v-if="receipt?.status === 'posted' && can('purchase.return.create')"
@@ -613,35 +790,35 @@ const statusIcon = computed(() => {
                 class="mt-4 gap-1.5"
                 @click="emit('createReturn', receipt)"
               >
-                <HugeiconsIcon :icon="RotateCcw" class="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <HugeiconsIcon :icon="RotateCcw" class="size-4 text-primary" aria-hidden="true" />
                 Buat Retur dari Penerimaan Ini
               </Button>
             </div>
 
             <!-- Ada Retur: Tampilkan Metrik & Rincian Item per Dokumen Retur -->
-            <div v-else class="space-y-4">
+            <div v-else class="flex flex-col gap-4">
               <!-- Kartu Metrik Ringkasan Retur -->
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 shadow-sm">
+                <div class="rounded-xl border bg-card p-4 shadow-sm">
                   <div class="flex items-center justify-between">
-                    <p class="text-xs font-medium text-amber-700 dark:text-amber-400">Total Barang Diretur</p>
-                    <HugeiconsIcon :icon="RotateCcw" class="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <p class="text-xs font-medium text-muted-foreground">Total Barang Diretur</p>
+                    <HugeiconsIcon :icon="RotateCcw" class="size-4 text-destructive" aria-hidden="true" />
                   </div>
-                  <p class="mt-2 text-2xl font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-destructive tabular-nums">
                     {{ quantityFormat.format(Number(receipt.total_returned_quantity)) }}
                   </p>
-                  <p class="mt-0.5 text-[11px] text-amber-700/80 dark:text-amber-400/80">Kuantitas fisik telah keluar dari stok gudang</p>
+                  <p class="mt-0.5 text-[11px] text-muted-foreground">Kuantitas fisik telah keluar dari stok gudang</p>
                 </div>
 
-                <div class="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 shadow-sm">
+                <div class="rounded-xl border bg-card p-4 shadow-sm">
                   <div class="flex items-center justify-between">
-                    <p class="text-xs font-medium text-emerald-700 dark:text-emerald-400">Sisa Stok Bersih di Gudang</p>
-                    <HugeiconsIcon :icon="PackageCheck" class="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <p class="text-xs font-medium text-muted-foreground">Sisa Qty Penerimaan (Belum Diretur)</p>
+                    <HugeiconsIcon :icon="PackageCheck" class="size-4 text-primary" aria-hidden="true" />
                   </div>
-                  <p class="mt-2 text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400">
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-primary tabular-nums">
                     {{ quantityFormat.format(Number(receipt.remaining_returnable_quantity)) }}
                   </p>
-                  <p class="mt-0.5 text-[11px] text-emerald-700/80 dark:text-emerald-400/80">Stok fisik yang masih aktif dan dapat digunakan</p>
+                  <p class="mt-0.5 text-[11px] text-muted-foreground">Sisa kuantitas dari penerimaan ini yang masih dapat diretur (bukan saldo stok gudang real-time)</p>
                 </div>
 
                 <div class="rounded-xl border bg-card p-4 shadow-sm">
@@ -649,10 +826,10 @@ const statusIcon = computed(() => {
                     <p class="text-xs font-medium text-muted-foreground">Dokumen Retur Terbit</p>
                     <HugeiconsIcon :icon="File01Icon" class="size-4 text-muted-foreground" aria-hidden="true" />
                   </div>
-                  <p class="mt-2 text-2xl font-bold tracking-tight text-foreground">
+                  <p class="mt-2 text-2xl font-bold tracking-tight text-foreground tabular-nums">
                     {{ receipt.returns.length }}
                   </p>
-                  <p class="mt-0.5 text-[11px] text-muted-foreground">Surat jalan & berita acara pengembalian</p>
+                  <p class="mt-0.5 text-[11px] text-muted-foreground">Surat jalan &amp; berita acara pengembalian</p>
                 </div>
               </div>
 
@@ -665,12 +842,12 @@ const statusIcon = computed(() => {
                 <!-- Header Dokumen Retur -->
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
                   <div class="flex flex-wrap items-center gap-2.5">
-                    <div class="flex size-7 items-center justify-center rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                    <div class="flex size-7 items-center justify-center rounded-md bg-muted text-foreground">
                       <HugeiconsIcon :icon="RotateCcw" class="size-4" aria-hidden="true" />
                     </div>
                     <div>
-                      <span class="font-semibold text-foreground text-sm">{{ ret.document_number }}</span>
-                      <span class="ml-2 text-xs text-muted-foreground tabular-nums">· {{ formatDateOnly(ret.return_date) }}</span>
+                      <span class="text-sm font-semibold text-foreground">{{ ret.document_number }}</span>
+                      <span class="ml-2 text-xs text-muted-foreground tabular-nums">· {{ formatIndonesianDate(ret.return_date) }}</span>
                     </div>
                     <Badge
                       :variant="ret.status === 'posted' ? 'default' : ret.status === 'voided' ? 'destructive' : 'secondary'"
@@ -714,7 +891,7 @@ const statusIcon = computed(() => {
                           <div class="text-xs text-muted-foreground">{{ item.variant_name || 'Varian' }} · {{ item.sku }}</div>
                         </td>
                         <td class="p-3.5 text-muted-foreground">{{ item.unit_name }} ({{ item.unit_code }})</td>
-                        <td class="p-3.5 text-right font-bold text-amber-700 dark:text-amber-400">
+                        <td class="p-3.5 text-right font-bold text-destructive tabular-nums">
                           {{ quantityFormat.format(Number(item.unit_quantity)) }}
                         </td>
                         <td class="p-3.5 text-right text-muted-foreground">{{ currencyFormat.format(Number(item.unit_price)) }}</td>
@@ -734,23 +911,26 @@ const statusIcon = computed(() => {
               </div>
             </div>
           </TabsContent>
-        </Tabs>
 
-        <PurchaseAttachmentsPanel
-          v-if="receipt"
-          class="mt-5"
-          document-type="goods_receipt"
-          :document-id="receipt.id"
-          :can-upload="can('purchase.receipt.update')"
-          :can-delete="can('purchase.receipt.update')"
-          title="Lampiran Surat Jalan & Foto Penerimaan"
-        />
+          <!-- TAB 3: LAMPIRAN DOKUMEN (Lazy Mount saat Tab Dipilih) -->
+          <TabsContent value="attachments" class="mt-4 min-w-0">
+            <PurchaseAttachmentsPanel
+              v-if="activeTab === 'attachments'"
+              document-type="goods_receipt"
+              :document-id="receipt.id"
+              :can-upload="receipt.status !== 'voided' && canAny('purchase.receipt.create', 'purchase.receipt.update')"
+              :can-delete="receipt.status === 'draft' && canAny('purchase.receipt.update', 'purchase.receipt.delete')"
+              title="Lampiran Surat Jalan & Foto Penerimaan"
+            />
+          </TabsContent>
+        </Tabs>
+        </div>
       </div>
 
       <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
         <Button variant="outline" @click="open = false">Tutup</Button>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="receipt" class="flex flex-wrap items-center gap-2">
           <PurchasePdfActions
             type="receipt"
             :document-id="receipt?.id"
@@ -758,7 +938,7 @@ const statusIcon = computed(() => {
           />
           <!-- Tombol Aksi Cepat Buat Faktur Pembelian -->
           <Button
-            v-if="receipt?.status === 'posted' && can('purchase.invoice.create') && can('purchase.invoice.view')"
+            v-if="receipt?.status === 'posted' && !receipt?.is_invoiced && can('purchase.invoice.create') && can('purchase.invoice.view')"
             variant="outline"
             class="gap-1.5"
             @click="emit('createInvoice', receipt)"
@@ -766,6 +946,13 @@ const statusIcon = computed(() => {
             <HugeiconsIcon :icon="File01Icon" class="size-4" aria-hidden="true" />
             Buat Faktur
           </Button>
+          <Badge
+            v-else-if="receipt?.status === 'posted' && receipt?.is_invoiced"
+            variant="outline"
+            class="tabular-nums"
+          >
+            Difakturkan{{ receipt.purchase_invoice_number ? ` · ${receipt.purchase_invoice_number}` : '' }}
+          </Badge>
           <!-- Tombol Aksi Cepat Buat Retur Barang -->
           <Button
             v-if="receipt?.status === 'posted' && can('purchase.return.create') && Number(receipt.remaining_returnable_quantity ?? 1) > 0"
@@ -786,6 +973,14 @@ const statusIcon = computed(() => {
           <Button
             v-if="receipt?.status === 'posted' && can('purchase.receipt.void')"
             variant="destructive"
+            :disabled="Boolean(receipt.is_invoiced || receipt.has_returns)"
+            :title="
+              receipt.is_invoiced
+                ? 'GR sudah difakturkan. Batalkan faktur terkait terlebih dahulu.'
+                : receipt.has_returns
+                  ? 'GR memiliki retur aktif. Batalkan retur terkait terlebih dahulu.'
+                  : undefined
+            "
             @click="emit('void', receipt)"
           >
             Batalkan (void)

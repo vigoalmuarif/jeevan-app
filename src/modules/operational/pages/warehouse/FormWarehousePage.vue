@@ -368,11 +368,11 @@ onMounted(async () => {
                     <div class="flex items-center justify-between">
                       <div class="space-y-0.5">
                         <div class="flex items-center gap-2">
-                          <label for="isPrimary" class="text-sm font-medium">Jadikan Gudang Utama Cabang</label>
-                          <Badge v-if="warehouse.is_primary" class="bg-emerald-600 text-white text-xs">Primary</Badge>
+                          <label for="isPrimary" class="text-sm font-medium">Gunakan sebagai titik potong stok kasir POS (Opsional)</label>
+                          <Badge v-if="warehouse.is_primary" class="bg-emerald-600 text-white text-xs">Titik Potong POS</Badge>
                         </div>
                         <p class="text-xs text-muted-foreground">
-                          Kasir POS dan transaksi cabang akan otomatis memotong stok fisik dari gudang ini.
+                          Secara default kasir memotong Stok Outlet cabang. Aktifkan hanya jika cabang ini langsung memotong stok dari gudang ini (mis. toko bahan bangunan/grosir).
                         </p>
                       </div>
                       <Switch

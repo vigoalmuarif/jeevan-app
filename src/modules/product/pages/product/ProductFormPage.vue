@@ -8,23 +8,37 @@ import {
   watch,
 } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { HugeiconsIcon } from "@hugeicons/vue";
 import {
-  ArrowLeft,
-  CheckCircle2,
-  CircleDollarSign,
-  History,
-  Package,
-  Plus,
-  SlidersHorizontal,
-  Store,
-} from "@lucide/vue";
+  Add01Icon,
+  ArrowLeft02Icon,
+  CheckmarkCircle02Icon,
+  DollarCircleIcon,
+  PackageIcon,
+  SlidersHorizontalIcon,
+  Store01Icon,
+  TransactionHistoryIcon,
+} from "@hugeicons/core-free-icons";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { normalizeError } from "@/lib/errors";
 import { toast } from "vue-sonner";
-import type { Product, ProductImage } from "@/core/types/product.types";
+import type {
+  Product,
+  ProductImage,
+  SelectedSupplierItem,
+} from "@/core/types/product.types";
 import {
   productService,
   type ProductPayload,
@@ -41,8 +55,6 @@ import {
   createEmptyVariantDraft,
   toVariantPayload,
 } from "../../components/form/ProductVariantsTab.vue";
-import type { SelectedSupplierItem } from "../../components/form/ProductSuppliersTab.vue";
-import { modifierGroupService } from "../../services/modifier-group.service";
 
 const AsyncProductBranchesTab = defineAsyncComponent(
   () => import("../../components/form/ProductBranchesTab.vue"),
@@ -66,9 +78,11 @@ const savingAndContinuing = ref(false);
 const pageLoading = ref(false);
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
+const loadError = ref<{ status: number; message: string } | null>(null);
 const activeTab = ref<ProductFormTab>("details");
 const visitedTabs = ref<Set<ProductFormTab>>(new Set(["details"]));
 const mode = ref<"simple" | "variants">("simple");
+const modifiersTabDirty = ref(false);
 
 const {
   units,
@@ -96,7 +110,19 @@ const removedImageIds = ref<number[]>([]);
 const imageError = ref("");
 
 // Draft recovery banner state (Create mode)
-const recoverableDraft = ref<{ name: string; savedAt: string; data: Record<string, unknown> } | null>(null);
+interface SavedProductDraft {
+  name: string;
+  savedAt: string;
+  data: {
+    form?: Partial<ProductDetailFormState>;
+    mode?: "simple" | "variants";
+    selectedSuppliers?: SelectedSupplierItem[];
+    selectedModifierGroupIds?: number[];
+    createBranchOverrides?: Record<number, "include" | "exclude">;
+  };
+}
+
+const recoverableDraft = ref<SavedProductDraft | null>(null);
 let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const imageServerError = computed(
@@ -135,6 +161,10 @@ const branchOverrideCount = computed(
   () => Object.keys(createBranchOverrides.value).length,
 );
 
+const validationErrorSummaryList = computed(() =>
+  Array.from(new Set(Object.values(errors.value).filter(Boolean))),
+);
+
 const tabErrors = computed(() => {
   const errs = errors.value;
   return {
@@ -170,7 +200,10 @@ const tabErrors = computed(() => {
       errs.branch_overrides ||
         Object.keys(errs).some((k) => k.startsWith("branch_overrides.")),
     ),
-    modifiers: false,
+    modifiers: Boolean(
+      errs.modifier_group_ids ||
+        Object.keys(errs).some((k) => k.startsWith("modifier_group_ids.")),
+    ),
     pricing: false,
   };
 });
@@ -188,6 +221,7 @@ const freshForm = (): ProductDetailFormState => {
     can_be_sold: !isRawMaterial,
     can_be_purchased: true,
     is_taxable: false,
+    tax_id: null,
     tax_rate: "",
     min_stock: "",
     weight: "",
@@ -220,6 +254,7 @@ function serializeEditSnapshot() {
     can_be_sold: form.value.can_be_sold,
     can_be_purchased: form.value.can_be_purchased,
     is_taxable: form.value.is_taxable,
+    tax_id: form.value.is_taxable ? form.value.tax_id : null,
     tax_rate:
       form.value.is_taxable && form.value.tax_rate !== ""
         ? Number(form.value.tax_rate)
@@ -248,20 +283,38 @@ const isCreateDirty = computed(() => {
       f.supplier_ids.length > 0 ||
       selectedImages.value.length > 0 ||
       selectedModifierGroupIds.value.length > 0 ||
-      branchOverrideCount.value > 0,
+      branchOverrideCount.value > 0 ||
+      f.variants.some(
+        (v) =>
+          v.sku.trim() ||
+          v.name.trim() ||
+          v.barcode.trim() ||
+          Number(v.cost || 0) > 0 ||
+          Number(v.default_price || 0) > 0 ||
+          v.additional_units.length > 0 ||
+          v.images.length > 0,
+      ),
   );
 });
 
-const isDirty = computed(() => {
+const hasDetailChanges = computed(() => {
   if (!isEdit.value) return isCreateDirty.value;
   if (!initialSnapshot.value) return false;
   return hasMediaChanges.value || serializeEditSnapshot() !== initialSnapshot.value;
 });
 
+const isDirty = computed(
+  () => hasDetailChanges.value || (isEdit.value && modifiersTabDirty.value),
+);
+
 const isInstantSaveTab = computed(
+  () => isEdit.value && ["branches", "pricing"].includes(activeTab.value),
+);
+
+const showGlobalSaveActions = computed(
   () =>
-    isEdit.value &&
-    ["branches", "modifiers", "pricing"].includes(activeTab.value),
+    (!isInstantSaveTab.value && !(isEdit.value && activeTab.value === "modifiers")) ||
+    hasDetailChanges.value,
 );
 
 function selectTab(tab: ProductFormTab) {
@@ -323,10 +376,18 @@ function checkRecoverableDraft() {
 }
 
 function restoreSavedDraft() {
-  const draft = recoverableDraft.value?.data as Record<string, any> | undefined;
+  const draft = recoverableDraft.value?.data;
   if (!draft) return;
   if (draft.form) {
-    form.value = { ...freshForm(), ...draft.form };
+    const base = freshForm();
+    form.value = {
+      ...base,
+      ...draft.form,
+      variants:
+        Array.isArray(draft.form.variants) && draft.form.variants.length > 0
+          ? draft.form.variants
+          : base.variants,
+    };
   }
   if (draft.mode === "simple" || draft.mode === "variants") {
     mode.value = draft.mode;
@@ -358,7 +419,7 @@ watch(
 function handleKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
-    if (!loading.value && !pageLoading.value && (!isEdit.value || isDirty.value)) {
+    if (!loading.value && !pageLoading.value && !loadError.value && (!isEdit.value || hasDetailChanges.value)) {
       void submit(false);
     }
   }
@@ -376,17 +437,50 @@ onMounted(() => {
   window.addEventListener("keydown", handleKeydown);
 });
 
+const leaveDialogOpen = ref(false);
+let pendingLeaveResolve: ((allow: boolean) => void) | null = null;
+
+function resolveLeaveDialog(allow: boolean) {
+  leaveDialogOpen.value = false;
+  if (pendingLeaveResolve) {
+    const resolve = pendingLeaveResolve;
+    pendingLeaveResolve = null;
+    resolve(allow);
+  }
+}
+
+watch(leaveDialogOpen, (isOpen) => {
+  if (!isOpen && pendingLeaveResolve) {
+    const resolve = pendingLeaveResolve;
+    pendingLeaveResolve = null;
+    resolve(false);
+  }
+});
+
 onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", handleBeforeUnload);
   window.removeEventListener("keydown", handleKeydown);
   if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  if (pendingLeaveResolve) {
+    pendingLeaveResolve(false);
+    pendingLeaveResolve = null;
+  }
+  selectedImages.value.forEach((image) => URL.revokeObjectURL(image.preview));
+  form.value.variants.forEach((variant) =>
+    variant.images.forEach((image) => URL.revokeObjectURL(image.preview)),
+  );
 });
 
 onBeforeRouteLeave(() => {
   if (isDirty.value && !bypassLeaveGuard.value) {
-    return window.confirm(
-      "Masih ada perubahan yang belum disimpan. Yakin ingin meninggalkan halaman ini?",
-    );
+    if (pendingLeaveResolve) {
+      pendingLeaveResolve(false);
+      pendingLeaveResolve = null;
+    }
+    leaveDialogOpen.value = true;
+    return new Promise<boolean>((resolve) => {
+      pendingLeaveResolve = resolve;
+    });
   }
   return true;
 });
@@ -469,6 +563,7 @@ function resetForm() {
   mode.value = "simple";
   errors.value = {};
   generalError.value = "";
+  modifiersTabDirty.value = false;
   activeTab.value = "details";
   visitedTabs.value = new Set(["details"]);
 }
@@ -496,6 +591,7 @@ function hydrateEdit(product: Product) {
     can_be_sold: product.can_be_sold !== undefined ? product.can_be_sold : true,
     can_be_purchased: product.can_be_purchased !== undefined ? product.can_be_purchased : true,
     is_taxable: product.is_taxable,
+    tax_id: product.tax_id ?? null,
     tax_rate:
       product.tax_rate === null || product.tax_rate === undefined
         ? ""
@@ -517,6 +613,7 @@ async function loadPage() {
   pageLoading.value = true;
   errors.value = {};
   generalError.value = "";
+  loadError.value = null;
   clearSelectedImages();
   if (productId.value) {
     managedProduct.value = undefined;
@@ -527,7 +624,11 @@ async function loadPage() {
       managedProduct.value = product;
       hydrateEdit(product);
     } catch (error) {
-      generalError.value = normalizeError(error).message;
+      const normalized = normalizeError(error);
+      loadError.value = {
+        status: normalized.status ?? 500,
+        message: normalized.message,
+      };
     } finally {
       pageLoading.value = false;
     }
@@ -542,7 +643,16 @@ async function loadPage() {
 async function refreshManagedProduct() {
   if (!managedProduct.value) return;
   managedProduct.value = await productService.show(managedProduct.value.id);
-  await branchesTabRef.value?.refreshAvailability?.();
+  if (visitedTabs.value.has("branches")) {
+    await branchesTabRef.value?.refreshAvailability?.();
+  }
+}
+
+function handleProductUpdated(updated: Product) {
+  managedProduct.value = updated;
+  if (visitedTabs.value.has("branches")) {
+    void branchesTabRef.value?.refreshAvailability?.();
+  }
 }
 
 watch(() => route.params.productId, loadPage, { immediate: true });
@@ -556,7 +666,7 @@ async function submit(saveAndAddAnother = false) {
   const common = {
     type: form.value.type,
     name: form.value.name.trim(),
-    description: form.value.description.trim() || undefined,
+    description: form.value.description.trim() || null,
     brand_id: form.value.brand_id === "" ? null : Number(form.value.brand_id),
     category_ids: form.value.category_ids.map(Number),
     supplier_ids:
@@ -565,7 +675,12 @@ async function submit(saveAndAddAnother = false) {
     can_be_sold: form.value.can_be_sold,
     can_be_purchased: form.value.can_be_purchased,
     is_taxable: form.value.is_taxable,
-    tax_rate: form.value.is_taxable ? Number(form.value.tax_rate) : null,
+    tax_id: form.value.is_taxable ? form.value.tax_id : null,
+    tax_rate: form.value.is_taxable
+      ? form.value.tax_rate === ""
+        ? null
+        : Number(form.value.tax_rate)
+      : null,
     min_stock:
       form.value.min_stock === "" ? null : Number(form.value.min_stock),
     weight: form.value.weight === "" ? null : Number(form.value.weight),
@@ -590,6 +705,11 @@ async function submit(saveAndAddAnother = false) {
           )
         : [];
 
+      const modifierGroupIds =
+        selectedModifierGroupIds.value.length > 0
+          ? selectedModifierGroupIds.value
+          : undefined;
+
       const payload: ProductPayload =
         mode.value === "simple" || form.value.type === "service"
           ? {
@@ -605,7 +725,7 @@ async function submit(saveAndAddAnother = false) {
                     default_price: form.value.default_price,
                     additional_units:
                       form.value.variants[0]?.additional_units ?? [],
-                    images: form.value.variants[0]?.images ?? [],
+                    images: [],
                   },
                   0,
                 ),
@@ -613,6 +733,7 @@ async function submit(saveAndAddAnother = false) {
               ...(branchOverridesList.length > 0
                 ? { branch_overrides: branchOverridesList }
                 : {}),
+              ...(modifierGroupIds ? { modifier_group_ids: modifierGroupIds } : {}),
             }
           : {
               ...common,
@@ -620,19 +741,13 @@ async function submit(saveAndAddAnother = false) {
               ...(branchOverridesList.length > 0
                 ? { branch_overrides: branchOverridesList }
                 : {}),
+              ...(modifierGroupIds ? { modifier_group_ids: modifierGroupIds } : {}),
             };
 
       product = await productService.storeWithImages(
         payload,
         selectedImages.value.map((image) => image.file),
       );
-
-      if (selectedModifierGroupIds.value.length > 0) {
-        await modifierGroupService.syncProductGroups(
-          product.id,
-          selectedModifierGroupIds.value,
-        );
-      }
       clearSavedDraft();
     }
 
@@ -655,6 +770,7 @@ async function submit(saveAndAddAnother = false) {
       generalError.value = normalized.message;
       if (tabErrors.value.details) selectTab("details");
       else if (tabErrors.value.branches) selectTab("branches");
+      else if (tabErrors.value.modifiers) selectTab("modifiers");
     } else {
       generalError.value = normalized.message;
     }
@@ -668,27 +784,27 @@ const navTabs = computed(() => {
   const base: Array<{
     id: ProductFormTab;
     label: string;
-    icon: typeof Package;
+    icon: typeof PackageIcon;
     badge?: string | number | null;
     hasError?: boolean;
   }> = [
     {
       id: "details",
       label: "Detail Produk",
-      icon: Package,
+      icon: PackageIcon,
       hasError: tabErrors.value.details,
     },
     {
       id: "branches",
-      label: "Cabang",
-      icon: Store,
+      label: "Alokasi",
+      icon: Store01Icon,
       badge: !isEdit.value && branchOverrideCount.value > 0 ? branchOverrideCount.value : null,
       hasError: tabErrors.value.branches,
     },
     {
       id: "modifiers",
       label: "Pilihan & Topping",
-      icon: SlidersHorizontal,
+      icon: SlidersHorizontalIcon,
       badge:
         selectedModifierGroupIds.value.length > 0
           ? selectedModifierGroupIds.value.length
@@ -701,7 +817,7 @@ const navTabs = computed(() => {
     base.push({
       id: "pricing",
       label: "Harga Khusus",
-      icon: CircleDollarSign,
+      icon: DollarCircleIcon,
       hasError: tabErrors.value.pricing,
     });
   }
@@ -711,10 +827,10 @@ const navTabs = computed(() => {
 </script>
 
 <template>
-  <main class="mx-auto flex w-full max-w-6xl flex-col gap-5 pb-24 sm:pb-12">
+  <main class="mx-auto flex w-full max-w-6xl flex-col gap-5 overflow-x-clip pb-24 sm:pb-12">
     <!-- STICKY EXECUTIVE HEADER -->
     <header
-      class="sticky top-0 z-20 -mx-4 border-b border-border/70 bg-background/95 px-4 pt-3 backdrop-blur-md sm:-mx-6 sm:px-6"
+      class="sticky top-0 z-20 -mx-4 border-b border-border/70 bg-background/95 px-4 pt-3 backdrop-blur-md"
     >
       <div class="flex flex-wrap items-center justify-between gap-3 pb-3">
         <div class="flex min-w-0 items-center gap-3">
@@ -726,11 +842,11 @@ const navTabs = computed(() => {
             aria-label="Kembali ke daftar produk"
             @click="router.push({ name: 'products.index' })"
           >
-            <ArrowLeft class="size-4" />
+            <HugeiconsIcon :icon="ArrowLeft02Icon" class="size-4" aria-hidden="true" />
           </Button>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="truncate text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+              <h1 class="truncate text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
                 {{ isEdit ? managedProduct?.name || "Ubah Produk" : "Tambah Produk Baru" }}
               </h1>
               <Badge
@@ -756,17 +872,19 @@ const navTabs = computed(() => {
                 v-else-if="isEdit && managedProduct && !isDirty"
                 class="hidden items-center gap-1 text-[11px] font-medium text-emerald-600 sm:inline-flex dark:text-emerald-400"
               >
-                <CheckCircle2 class="size-3.5" />
+                <HugeiconsIcon :icon="CheckmarkCircle02Icon" class="size-3.5" aria-hidden="true" />
                 Tersimpan
               </span>
             </div>
-            <p class="mt-0.5 hidden text-xs text-muted-foreground sm:block">
+            <p class="mt-1 hidden text-sm text-muted-foreground sm:block">
               {{
                 isInstantSaveTab
                   ? "Setiap perubahan di halaman ini langsung tersimpan otomatis."
-                  : isEdit
-                    ? `${managedProduct?.variants?.length ?? 0} varian · ${imageCount}/5 foto`
-                    : "Lengkapi informasi produk dalam satu halaman, atau atur cabang dan pilihan tambahan."
+                  : isEdit && activeTab === "modifiers"
+                    ? "Pilih grup modifier lalu klik Simpan Pilihan di panel bawah untuk menyimpan."
+                    : isEdit
+                      ? `${managedProduct?.variants?.length ?? 0} varian · ${imageCount}/5 foto`
+                      : "Lengkapi informasi produk dalam satu halaman, atau atur alokasi cabang dan pilihan tambahan."
               }}
             </p>
           </div>
@@ -791,16 +909,16 @@ const navTabs = computed(() => {
             :disabled="loading || pageLoading"
             @click="submit(true)"
           >
-            <Spinner v-if="loading && savingAndContinuing" class="mr-1.5 size-3.5" />
-            <Plus v-else class="mr-1.5 size-3.5" />
+            <Spinner v-if="loading && savingAndContinuing" data-icon="inline-start" />
+            <HugeiconsIcon v-else :icon="Add01Icon" data-icon="inline-start" aria-hidden="true" />
             Simpan &amp; Tambah Lagi
           </Button>
           <Button
-            v-if="!isInstantSaveTab || isDirty"
+            v-if="showGlobalSaveActions"
             type="button"
             size="sm"
             title="Simpan (Ctrl+S)"
-            :disabled="loading || pageLoading || (isEdit && !isDirty)"
+            :disabled="loading || pageLoading || Boolean(loadError) || (isEdit && !hasDetailChanges)"
             @click="submit(false)"
           >
             <Spinner v-if="loading && !savingAndContinuing" class="mr-1.5 size-3.5" />
@@ -819,6 +937,7 @@ const navTabs = computed(() => {
 
       <!-- CLEAN UNDERLINE TABS (Vercel / GitHub Style) -->
       <nav
+        role="tablist"
         aria-label="Navigasi form produk"
         class="-mb-px flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
@@ -826,6 +945,8 @@ const navTabs = computed(() => {
           v-for="tab in navTabs"
           :key="tab.id"
           type="button"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
           class="group relative inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm"
           :class="
             activeTab === tab.id
@@ -834,14 +955,15 @@ const navTabs = computed(() => {
           "
           @click="selectTab(tab.id)"
         >
-          <component
-            :is="tab.icon"
+          <HugeiconsIcon
+            :icon="tab.icon"
             class="size-4 shrink-0 transition-colors"
             :class="
               activeTab === tab.id
                 ? 'text-primary'
                 : 'text-muted-foreground group-hover:text-foreground'
             "
+            aria-hidden="true"
           />
           <span>{{ tab.label }}</span>
           <span
@@ -869,7 +991,7 @@ const navTabs = computed(() => {
       class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.03] px-4 py-3 text-xs"
     >
       <div class="flex items-center gap-2.5">
-        <History class="size-4 shrink-0 text-primary" />
+        <HugeiconsIcon :icon="TransactionHistoryIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         <span>
           Data produk yang belum sempat disimpan:
           <strong class="text-foreground">{{ recoverableDraft.name }}</strong>
@@ -893,16 +1015,63 @@ const navTabs = computed(() => {
       <Spinner /> Memuat data produk…
     </div>
 
+    <!-- LOAD ERROR STATE (403 / 404 / 500 Retry) -->
+    <div
+      v-else-if="loadError"
+      class="flex flex-col items-center justify-center gap-3 rounded-2xl border border-destructive/30 bg-card p-8 text-center"
+    >
+      <div class="space-y-1">
+        <h2 class="text-base font-semibold leading-snug tracking-tight text-foreground">
+          {{
+            loadError.status === 403
+              ? "Akses Ditolak"
+              : loadError.status === 404
+                ? "Produk Tidak Ditemukan"
+                : "Gagal Memuat Data Produk"
+          }}
+        </h2>
+        <p class="max-w-md text-sm leading-relaxed text-muted-foreground">
+          {{ loadError.message }}
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          @click="router.push({ name: 'products.index' })"
+        >
+          Kembali ke Daftar Produk
+        </Button>
+        <Button
+          v-if="loadError.status !== 403 && loadError.status !== 404"
+          type="button"
+          size="sm"
+          @click="loadPage"
+        >
+          Coba Lagi
+        </Button>
+      </div>
+    </div>
+
     <!-- GLOBAL ERROR ALERT -->
-    <Alert v-if="generalError" variant="destructive">
-      <AlertTitle>{{
-        pageLoading ? "Gagal memuat data produk" : "Periksa kembali data produk"
-      }}</AlertTitle>
-      <AlertDescription>{{ generalError }}</AlertDescription>
+    <Alert v-if="generalError && !loadError" variant="destructive">
+      <AlertTitle>Periksa kembali data produk</AlertTitle>
+      <AlertDescription>
+        <ul
+          v-if="validationErrorSummaryList.length > 1"
+          class="mt-1 list-disc space-y-0.5 pl-4"
+        >
+          <li v-for="msg in validationErrorSummaryList" :key="msg">
+            {{ msg }}
+          </li>
+        </ul>
+        <span v-else>{{ generalError }}</span>
+      </AlertDescription>
     </Alert>
 
     <!-- MAIN FORM CANVAS (Mount-on-first-visit + v-show for instant tab switching) -->
-    <form v-if="!pageLoading" class="space-y-6" @submit.prevent="submit(false)">
+    <form v-if="!pageLoading && !loadError" class="space-y-6" @submit.prevent="submit(false)">
       <div v-show="activeTab === 'details'">
         <ProductDetailTab
           :form="form"
@@ -923,6 +1092,7 @@ const navTabs = computed(() => {
           @update:mode="mode = $event"
           @update:errors="errors = $event"
           @refresh-product="refreshManagedProduct"
+          @product-updated="handleProductUpdated"
           @add-supplier="addSelectedSupplier"
           @remove-supplier="removeSelectedSupplier"
           @select-images="onImagesSelected"
@@ -944,7 +1114,7 @@ const navTabs = computed(() => {
           />
           <template #fallback>
             <div class="flex h-48 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
-              <Spinner class="size-4" /> Menyiapkan daftar cabang…
+              <Spinner class="size-4" /> Menyiapkan alokasi cabang…
             </div>
           </template>
         </Suspense>
@@ -957,6 +1127,7 @@ const navTabs = computed(() => {
             v-model="selectedModifierGroupIds"
             :is-edit="isEdit"
             :product-id="productId"
+            @dirty-change="modifiersTabDirty = $event"
           />
           <template #fallback>
             <div class="flex h-48 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
@@ -973,7 +1144,7 @@ const navTabs = computed(() => {
       >
         <Suspense>
           <AsyncProductPricingTab
-            :form="form as any"
+            :form="form"
             :is-edit="isEdit"
             :product-id="productId"
             :active-variants="activeVariants"
@@ -994,7 +1165,7 @@ const navTabs = computed(() => {
 
       <!-- MOBILE STICKY FOOTER BAR (Hidden on instant-save tabs when no pending edits) -->
       <div
-        v-if="!isInstantSaveTab || isDirty"
+        v-if="showGlobalSaveActions"
         class="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t bg-background/95 px-4 py-3 shadow-lg backdrop-blur-md sm:hidden"
       >
         <Button
@@ -1020,7 +1191,7 @@ const navTabs = computed(() => {
           <Button
             type="submit"
             size="sm"
-            :disabled="loading || pageLoading || (isEdit && !isDirty)"
+            :disabled="loading || pageLoading || (isEdit && !hasDetailChanges)"
           >
             <Spinner v-if="loading && !savingAndContinuing" class="mr-1.5 size-3.5" />
             {{ isEdit ? "Simpan" : "Simpan Produk" }}
@@ -1028,5 +1199,29 @@ const navTabs = computed(() => {
         </div>
       </div>
     </form>
+
+    <!-- UNSAVED CHANGES LEAVE GUARD -->
+    <AlertDialog v-model:open="leaveDialogOpen">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Tinggalkan halaman ini?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Masih ada perubahan yang belum disimpan. Jika Anda keluar sekarang, perubahan tersebut tidak akan tersimpan.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel @click="resolveLeaveDialog(false)">
+            Tetap di Halaman
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            variant="destructive"
+            @click="resolveLeaveDialog(true)"
+          >
+            Tinggalkan Halaman
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </main>
 </template>

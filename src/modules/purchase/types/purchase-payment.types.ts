@@ -35,6 +35,9 @@ export interface PurchasePaymentListItem {
   supplier_name: string
   payment_date: string
   payment_method: PurchasePaymentMethod
+  payment_method_id?: number | null
+  cash_bank_account_id?: number | null
+  payment_method_name?: string | null
   amount: number | string
   reference_number: string | null
   status: PurchasePaymentStatus
@@ -57,6 +60,8 @@ export interface PurchasePaymentPayload {
   supplier_id: number
   payment_date: string
   payment_method: PurchasePaymentMethod
+  payment_method_id?: number | null
+  cash_bank_account_id?: number | null
   reference_number: string | null
   notes: string | null
   amount: number

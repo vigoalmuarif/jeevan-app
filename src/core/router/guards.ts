@@ -40,7 +40,7 @@ export const authGuard: NavigationGuardWithThis<undefined> = async (to) => {
 
   // Module guard
   if (module && !merchantStore.hasModule(module as string)) {
-    return { name: "forbidden", query: { reason: "module" } };
+    return { name: "forbidden", query: { reason: "module", module: String(module) } };
   }
 
   // Permission guard

@@ -65,6 +65,7 @@ import {
   Split,
   StickyNote,
   Tag,
+  Ticket,
   Trash2,
   User,
   UserPlus,
@@ -75,8 +76,11 @@ import type {
   PosCustomerOption,
   PosDeliveryChannel,
   PosPaymentFlow,
+  PosPriceListOption,
+  SalesDiscount,
   SalesDiscountType,
   SalesOrderType,
+  SalesTransactionAppliedDiscount,
 } from '../../../types/sales.types'
 import { formatRupiah } from '../../../utils/format'
 import type { CartLine, CartTotals } from '../types'
@@ -96,8 +100,13 @@ const props = defineProps<{
   customerSearchQuery: string
   loadingCustomers: boolean
   showWalkInOption: boolean
+  orderDiscountId?: number | null
   orderDiscountType: SalesDiscountType
   orderDiscountValue: number
+  voucherCode?: string
+  applyingVoucher?: boolean
+  discountPresets?: SalesDiscount[]
+  allowManualAdHocDiscount?: boolean
   showOrderDiscount: boolean
   orderNotes: string
   showOrderNotes: boolean
@@ -110,6 +119,8 @@ const props = defineProps<{
   deliveryChannels?: PosDeliveryChannel[]
   deliveryChannelCode?: string | null
   channelOrderRef?: string
+  priceLists?: PosPriceListOption[]
+  activePriceListId?: number | null
   activePriceListLabel?: string | null
   repricingPrices?: boolean
   paymentFlow?: PosPaymentFlow
@@ -132,13 +143,17 @@ const emit = defineEmits<{
   (e: 'update:orderType', value: SalesOrderType): void
   (e: 'update:deliveryChannelCode', value: string | null): void
   (e: 'update:channelOrderRef', value: string): void
+  (e: 'update:orderDiscountId', value: number | null): void
   (e: 'update:orderDiscountType', value: SalesDiscountType): void
   (e: 'update:orderDiscountValue', value: number): void
+  (e: 'update:voucherCode', value: string): void
+  (e: 'apply-voucher', code: string): void
   (e: 'update:showOrderDiscount', value: boolean): void
   (e: 'update:orderNotes', value: string): void
   (e: 'update:showOrderNotes', value: boolean): void
   (e: 'update:mobileCartOpen', value: boolean): void
   (e: 'select-customer', customer: PosCustomerOption | null): void
+  (e: 'select-price-list', priceListId: number | null): void
   (e: 'open-quick-customer'): void
   (e: 'open-clear-cart'): void
   (e: 'adjust-qty', line: CartLine, delta: number): void
@@ -146,9 +161,11 @@ const emit = defineEmits<{
   (e: 'toggle-line-discount', key: string): void
   (e: 'update-line-discount-type', key: string, type: SalesDiscountType): void
   (e: 'update-line-discount-value', key: string, value: number): void
+  (e: 'select-line-discount-preset', key: string, preset: SalesDiscount | null): void
   (e: 'toggle-line-notes', key: string): void
   (e: 'update-line-notes', key: string, notes: string): void
   (e: 'edit-line-modifiers', line: CartLine): void
+  (e: 'edit-line-bundle', line: CartLine): void
   (e: 'change-unit', line: CartLine, unitId: number): void
   (e: 'remove-line', key: string): void
   (e: 'open-hold'): void
@@ -168,12 +185,113 @@ const canCreateCustomer = computed(() => can('customer.create'))
 
 const deliveryRefPopoverOpen = ref(false)
 const breakdownOpen = ref(false)
+const voucherPopoverOpen = ref(false)
+const voucherDraftInput = ref('')
+
+function handleVoucherPopoverChange(isOpen: boolean) {
+  voucherPopoverOpen.value = isOpen
+  if (isOpen) {
+    voucherDraftInput.value = (props.voucherCode ?? '').trim().toUpperCase()
+  }
+}
+
+function applyVoucherCode() {
+  if (props.applyingVoucher) return
+  const clean = voucherDraftInput.value.trim().toUpperCase()
+  emit('apply-voucher', clean)
+  if (!clean) {
+    voucherPopoverOpen.value = false
+  }
+}
+
+function clearVoucherCode() {
+  if (props.applyingVoucher) return
+  voucherDraftInput.value = ''
+  emit('apply-voucher', '')
+}
+
+const activeVoucherBadgeLabel = computed(() => {
+  const code = (props.voucherCode ?? '').trim().toUpperCase()
+  if (!code) return ''
+  return code
+})
+
+const isVoucherValid = computed(() => Boolean(props.cartTotals.voucherFeedback?.valid))
+const hasVoucherError = computed(
+  () => Boolean((props.voucherCode ?? '').trim() && props.cartTotals.voucherFeedback && !props.cartTotals.voucherFeedback.valid),
+)
+
+const orderPresets = computed(() =>
+  (props.discountPresets ?? []).filter((d) => d.scope === 'order' || d.scope === 'both'),
+)
+
+const itemPresets = computed(() =>
+  (props.discountPresets ?? []).filter((d) => d.scope === 'item' || d.scope === 'both'),
+)
+
+const activeAutoPromotions = computed(() => {
+  const grouped = new Map<string, { source_type: string; source_code: string | null; name: string; discount_amount: number }>()
+  for (const d of props.cartTotals.appliedDiscounts ?? []) {
+    if (d.source_type !== 'promotion' && d.source_type !== 'voucher') continue
+    const key = `${d.source_type}:${String(d.source_id ?? d.source_code ?? d.name)}`
+    const prev = grouped.get(key)
+    const amt = Number(d.discount_amount || 0)
+    if (prev) {
+      prev.discount_amount = Math.round(((prev.discount_amount + amt) + Number.EPSILON) * 100) / 100
+    } else {
+      grouped.set(key, {
+        source_type: d.source_type,
+        source_code: d.source_code ?? null,
+        name: d.source_type === 'voucher' && d.source_code ? `Voucher ${d.source_code}` : d.name,
+        discount_amount: amt,
+      })
+    }
+  }
+  return Array.from(grouped.values())
+})
+
+function getLinePromos(lineIndex: number): SalesTransactionAppliedDiscount[] {
+  return (props.cartTotals.appliedDiscounts ?? []).filter(
+    (d) => (d.source_type === 'promotion' || d.source_type === 'voucher') && d.line_index === lineIndex,
+  )
+}
+
+function getLinePromoAmount(lineIndex: number): number {
+  return getLinePromos(lineIndex).reduce((sum, d) => sum + Number(d.discount_amount || 0), 0)
+}
+
+function getLineDisplayNetTotal(line: CartLine, lineIndex: number): number {
+  const promoAmt = getLinePromoAmount(lineIndex)
+  const net = Math.max(0, props.lineNetTotal(line) - promoAmt)
+  return Math.round((net + Number.EPSILON) * 100) / 100
+}
+
+const selectedOrderPreset = computed(() =>
+  props.orderDiscountId
+    ? orderPresets.value.find((d) => d.id === props.orderDiscountId) ?? null
+    : null,
+)
 
 const orderDiscountChipLabel = computed(() => {
+  if (selectedOrderPreset.value) {
+    return selectedOrderPreset.value.code
+  }
   if (props.orderDiscountType === 'none' || Number(props.orderDiscountValue || 0) <= 0) return ''
   if (props.orderDiscountType === 'percentage') return `-${props.orderDiscountValue}%`
   return `-${formatRupiah(Number(props.orderDiscountValue || 0))}`
 })
+
+function selectOrderPreset(preset: SalesDiscount) {
+  if (props.orderDiscountId === preset.id) {
+    emit('update:orderDiscountId', null)
+    emit('update:orderDiscountType', 'none')
+    emit('update:orderDiscountValue', 0)
+    return
+  }
+  emit('update:orderDiscountId', preset.id)
+  emit('update:orderDiscountType', preset.discount_type)
+  emit('update:orderDiscountValue', Number(preset.discount_value || 0))
+}
 
 const activeOrderTypes = computed<SalesOrderType[]>(() => {
   const list = (props.enabledOrderTypes ?? []).filter(
@@ -280,23 +398,34 @@ function handleOpenQuickCustomerFromPopover() {
             <Badge v-if="resumingHeldId" variant="default" class="h-5 px-1.5 text-[10px]">
               Hold
             </Badge>
-            <Badge
-              v-if="repricingPrices || activePriceListLabel"
-              variant="outline"
-              :class="
-                cn(
-                  'h-5 px-1.5 text-[10px] gap-1 max-w-[140px]',
-                  repricingPrices
-                    ? 'border-primary/30 bg-primary/10 text-primary'
-                    : 'border-warning/40 bg-warning/10 text-warning',
-                )
-              "
-              :title="activePriceListLabel ? `Tarif aktif: ${activePriceListLabel}` : 'Menyesuaikan harga'"
+            <Select
+              v-if="(priceLists?.length ?? 0) > 0"
+              :model-value="activePriceListId ? String(activePriceListId) : 'standard'"
+              :disabled="repricingPrices"
+              @update:model-value="(v) => emit('select-price-list', v === 'standard' ? null : Number(v))"
             >
-              <Spinner v-if="repricingPrices" class="size-2.5 shrink-0" />
-              <Tag v-else class="size-2.5 shrink-0" />
-              <span class="truncate">{{ repricingPrices ? 'Menyesuaikan...' : activePriceListLabel }}</span>
-            </Badge>
+              <SelectTrigger
+                class="h-6 w-auto max-w-[160px] gap-1 px-2 text-[11px] font-medium"
+                :class="activePriceListId ? 'border-primary/40 bg-primary/10 text-primary' : ''"
+                aria-label="Pilih daftar harga"
+              >
+                <Spinner v-if="repricingPrices" class="size-3 shrink-0" />
+                <Tag v-else class="size-3 shrink-0" />
+                <SelectValue placeholder="Harga Standar" />
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectGroup>
+                  <SelectItem value="standard">Harga Standar</SelectItem>
+                  <SelectItem
+                    v-for="pl in priceLists"
+                    :key="pl.id"
+                    :value="String(pl.id)"
+                  >
+                    {{ pl.name }}{{ pl.default_markup_percent ? ` (${pl.default_markup_percent > 0 ? '+' : ''}${pl.default_markup_percent}%)` : '' }}
+                  </SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </div>
 
           <div class="flex items-center gap-1 shrink-0">
@@ -677,7 +806,7 @@ function handleOpenQuickCustomerFromPopover() {
 
         <div v-else class="flex flex-col">
           <PosCartLineItem
-            v-for="line in cart"
+            v-for="(line, lineIdx) in cart"
             :key="line.key"
             :line="line"
             :allow-item-notes="allowItemNotes"
@@ -688,13 +817,18 @@ function handleOpenQuickCustomerFromPopover() {
             :is-over-stock="isLineOverStock(line)"
             :cart-base-qty-for-variant="cartBaseQtyByVariant.get(line.product_variant_id) ?? 0"
             :discount-amount="lineDiscountAmount(line)"
-            :net-total="lineNetTotal(line)"
+            :promo-discount-amount="getLinePromoAmount(lineIdx)"
+            :line-promos="getLinePromos(lineIdx)"
+            :item-discount-presets="itemPresets"
+            :net-total="getLineDisplayNetTotal(line, lineIdx)"
             @adjust-qty="(target: CartLine, delta: number) => emit('adjust-qty', target, delta)"
             @update-line-qty="(key: string, qty: number) => emit('update-line-qty', key, qty)"
             @update-line-discount-type="(key: string, type: SalesDiscountType) => emit('update-line-discount-type', key, type)"
             @update-line-discount-value="(key: string, val: number) => emit('update-line-discount-value', key, val)"
+            @select-line-discount-preset="(key: string, preset: SalesDiscount | null) => emit('select-line-discount-preset', key, preset)"
             @update-line-notes="(key: string, notes: string) => emit('update-line-notes', key, notes)"
             @edit-line-modifiers="(target: CartLine) => emit('edit-line-modifiers', target)"
+            @edit-line-bundle="(target: CartLine) => emit('edit-line-bundle', target)"
             @change-unit="(target: CartLine, unitId: number) => emit('change-unit', target, unitId)"
             @remove-line="(key: string) => emit('remove-line', key)"
             @cycle-line-course="(key: string) => emit('cycle-line-course', key)"
@@ -707,6 +841,31 @@ function handleOpenQuickCustomerFromPopover() {
 
       <!-- 3. SLIM COLLAPSIBLE SUMMARY & CHECKOUT DOCK -->
       <div class="flex flex-col gap-2 px-3 py-2.5 bg-muted/20 shrink-0">
+        <!-- Active Automatic Promotions Strip -->
+        <div
+          v-if="activeAutoPromotions.length > 0"
+          class="flex flex-wrap items-center gap-1"
+        >
+          <Badge
+            v-for="(promo, idx) in activeAutoPromotions"
+            :key="`${promo.source_code ?? promo.name}-${idx}`"
+            variant="outline"
+            class="h-5 px-2 text-[10px] font-medium border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+          >
+            {{ promo.name }} (-{{ formatRupiah(promo.discount_amount) }})
+          </Badge>
+        </div>
+
+        <!-- Upsell Promo Hints -->
+        <div
+          v-if="cartTotals.promoHints && cartTotals.promoHints.length > 0"
+          class="rounded-lg border border-sky-500/30 bg-sky-500/8 px-2.5 py-1.5 text-[11px] text-sky-800 dark:text-sky-300 space-y-0.5"
+        >
+          <p v-for="(hint, idx) in cartTotals.promoHints" :key="idx" class="leading-snug">
+            {{ hint }}
+          </p>
+        </div>
+
         <Collapsible v-model:open="breakdownOpen" class="flex flex-col gap-2">
           <!-- Toolbar Strip: Discount, Notes, Stock Warning & Collapsible Breakdown Trigger -->
           <div class="flex items-center justify-between gap-1.5 min-w-0">
@@ -735,24 +894,65 @@ function handleOpenQuickCustomerFromPopover() {
                     <span class="truncate">{{ orderDiscountChipLabel || 'Diskon' }}</span>
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent side="top" align="start" class="w-72 p-3">
+                <PopoverContent side="top" align="start" class="w-80 p-3 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <FieldLabel class="text-xs font-semibold">Diskon Transaksi</FieldLabel>
+                    <button
+                      v-if="orderDiscountId || orderDiscountType !== 'none' || orderDiscountValue > 0"
+                      type="button"
+                      class="text-[11px] text-muted-foreground hover:text-destructive transition-colors"
+                      @click="emit('update:orderDiscountId', null); emit('update:orderDiscountType', 'none'); emit('update:orderDiscountValue', 0)"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  <!-- Preset Master Diskon -->
+                  <div v-if="orderPresets.length > 0" class="space-y-1.5">
+                    <p class="text-[11px] font-medium text-muted-foreground">Preset Diskon Tersedia</p>
+                    <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                      <button
+                        v-for="preset in orderPresets"
+                        :key="preset.id"
+                        type="button"
+                        :class="
+                          cn(
+                            'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors text-left',
+                            orderDiscountId === preset.id
+                              ? 'border-primary bg-primary/10 text-primary font-semibold'
+                              : 'border-border bg-background hover:bg-muted/60 text-foreground',
+                          )
+                        "
+                        @click="selectOrderPreset(preset)"
+                      >
+                        <span class="truncate max-w-[130px]">{{ preset.name }}</span>
+                        <span class="tabular-nums opacity-80">
+                          ({{ preset.discount_type === 'percentage' ? `${preset.discount_value}%` : formatRupiah(preset.discount_value) }})
+                        </span>
+                        <span
+                          v-if="preset.requires_pin"
+                          class="rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1 text-[9px] font-semibold"
+                        >
+                          PIN
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <Separator v-if="orderPresets.length > 0" />
+
+                  <!-- Manual Ad-Hoc Input -->
                   <FieldGroup class="gap-2">
                     <Field class="gap-1.5">
                       <div class="flex items-center justify-between">
-                        <FieldLabel class="text-xs">Diskon Transaksi</FieldLabel>
-                        <button
-                          v-if="orderDiscountType !== 'none' || orderDiscountValue > 0"
-                          type="button"
-                          class="text-[11px] text-muted-foreground hover:text-destructive transition-colors"
-                          @click="emit('update:orderDiscountType', 'none'); emit('update:orderDiscountValue', 0)"
-                        >
-                          Reset
-                        </button>
+                        <FieldLabel class="text-[11px] text-muted-foreground">
+                          {{ allowManualAdHocDiscount === false ? 'Diskon Manual (Perlu PIN Supervisor)' : 'Diskon Manual Bebas' }}
+                        </FieldLabel>
                       </div>
                       <div class="flex items-center gap-2">
                         <Select
-                          :model-value="orderDiscountType"
-                          @update:model-value="(val) => { const next = String(val) as SalesDiscountType; emit('update:orderDiscountType', next); if (next === 'none') emit('update:orderDiscountValue', 0) }"
+                          :model-value="orderDiscountId ? 'none' : orderDiscountType"
+                          @update:model-value="(val) => { const next = String(val) as SalesDiscountType; emit('update:orderDiscountId', null); emit('update:orderDiscountType', next); if (next === 'none') emit('update:orderDiscountValue', 0) }"
                         >
                           <SelectTrigger class="h-8 w-[124px] text-xs">
                             <SelectValue />
@@ -766,18 +966,112 @@ function handleOpenQuickCustomerFromPopover() {
                           </SelectContent>
                         </Select>
                         <Input
-                          v-if="orderDiscountType !== 'none'"
+                          v-if="!orderDiscountId && orderDiscountType !== 'none'"
                           :model-value="orderDiscountValue"
                           type="number"
                           min="0"
                           :max="orderDiscountType === 'percentage' ? 100 : undefined"
                           class="h-8 flex-1 text-xs tabular-nums"
                           :placeholder="orderDiscountType === 'percentage' ? '0 - 100%' : 'Nominal Rp'"
-                          @update:model-value="(val) => emit('update:orderDiscountValue', val === '' ? 0 : Math.max(0, Number(val) || 0))"
+                          @update:model-value="(val) => { emit('update:orderDiscountId', null); emit('update:orderDiscountValue', val === '' ? 0 : Math.max(0, Number(val) || 0)) }"
                         />
                       </div>
                     </Field>
                   </FieldGroup>
+
+                  <div
+                    v-if="cartTotals.policyWarnings && cartTotals.policyWarnings.length > 0"
+                    class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 space-y-0.5 text-[11px] text-amber-800 dark:text-amber-300"
+                  >
+                    <p v-for="(warn, idx) in cartTotals.policyWarnings" :key="idx">{{ warn }}</p>
+                  </div>
+                </PopoverContent>
+              </Popover>
+
+              <!-- Voucher Code Popover -->
+              <Popover
+                :open="voucherPopoverOpen"
+                @update:open="handleVoucherPopoverChange"
+              >
+                <PopoverTrigger as-child>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    :class="
+                      cn(
+                        'rounded-full max-w-[128px]',
+                        isVoucherValid
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                          : hasVoucherError
+                            ? 'border-destructive/45 bg-destructive/10 text-destructive hover:bg-destructive/15'
+                            : 'text-muted-foreground',
+                      )
+                    "
+                    :title="activeVoucherBadgeLabel ? `Voucher ${activeVoucherBadgeLabel}` : 'Masukkan kode voucher'"
+                  >
+                    <Spinner v-if="applyingVoucher" class="size-3 shrink-0" />
+                    <Ticket v-else data-icon="inline-start" />
+                    <span class="truncate">{{ activeVoucherBadgeLabel || 'Voucher' }}</span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent side="top" align="start" class="w-80 p-3 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <FieldLabel class="text-xs font-semibold">Kode Voucher / Kupon</FieldLabel>
+                    <button
+                      v-if="voucherCode && voucherCode.trim()"
+                      type="button"
+                      :disabled="applyingVoucher"
+                      class="text-[11px] text-muted-foreground hover:text-destructive disabled:opacity-50 transition-colors"
+                      @click="clearVoucherCode"
+                    >
+                      Lepas
+                    </button>
+                  </div>
+
+                  <form class="flex items-center gap-1.5" @submit.prevent="applyVoucherCode">
+                    <Input
+                      v-model="voucherDraftInput"
+                      placeholder="Ketik atau scan kode voucher..."
+                      class="h-8 flex-1 text-xs uppercase tracking-tight"
+                      maxlength="64"
+                      :disabled="applyingVoucher"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      class="h-8 px-3 text-xs shrink-0"
+                      :disabled="applyingVoucher || !voucherDraftInput.trim()"
+                    >
+                      <Spinner v-if="applyingVoucher" class="size-3.5 mr-1" />
+                      {{ applyingVoucher ? 'Memeriksa...' : 'Pakai' }}
+                    </Button>
+                  </form>
+
+                  <div
+                    v-if="applyingVoucher"
+                    class="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground"
+                  >
+                    <Spinner class="size-3.5 shrink-0" />
+                    <span>Memeriksa kode voucher...</span>
+                  </div>
+
+                  <div
+                    v-else-if="cartTotals.voucherFeedback"
+                    :class="
+                      cn(
+                        'rounded-lg border px-2.5 py-2 text-[11px] leading-snug',
+                        cartTotals.voucherFeedback.valid
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-destructive/35 bg-destructive/10 text-destructive',
+                      )
+                    "
+                  >
+                    <p class="font-medium">{{ cartTotals.voucherFeedback.message }}</p>
+                    <p v-if="cartTotals.voucherFeedback.valid && cartTotals.voucherFeedback.discount_amount > 0" class="mt-0.5 tabular-nums">
+                      Potongan: -{{ formatRupiah(cartTotals.voucherFeedback.discount_amount) }}
+                    </p>
+                  </div>
                 </PopoverContent>
               </Popover>
 

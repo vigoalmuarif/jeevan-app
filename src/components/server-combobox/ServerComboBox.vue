@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="TOption extends Record<string, unknown>">
 import { computed, ref } from "vue";
-import { ChevronsUpDown, Loader2, SearchIcon } from "@lucide/vue";
+import { Check, ChevronsUpDown, Loader2, SearchIcon } from "@lucide/vue";
 import {
   Popover,
   PopoverContent,
@@ -173,12 +173,12 @@ function handleClear() {
         :aria-invalid="ariaInvalid || undefined"
         :class="
           cn(
-            'w-full justify-between font-normal',
-            !modelValue && 'text-muted-foreground', props.class
+            'w-full justify-between text-sm font-normal',
+            props.class
           )
         "
       >
-        <span class="truncate">
+        <span :class="cn('truncate text-sm font-normal', selectedLabel ? 'text-foreground' : 'text-muted-foreground')">
           {{ selectedLabel || placeholder }}
         </span>
         <ChevronsUpDown class="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -191,7 +191,7 @@ function handleClear() {
       :style="{ width: 'var(--reka-popover-trigger-width)' }"
       :collision-padding="8"
     >
-      <Command :filter="() => true" :highlight-on-hover="true">
+      <Command :model-value="modelValue != null ? String(modelValue) : ''" selection-behavior="replace" :filter="() => true" :highlight-on-hover="true">
         <InputGroup>
           <InputGroupInput v-model="query" :placeholder="searchPlaceholder" />
           <InputGroupAddon>
@@ -216,7 +216,10 @@ function handleClear() {
           </div>
 
           <!-- Empty state (hanya tampil jika TIDAK loading) -->
-          <div class="h-20 flex justify-center items-center" v-else-if="!isLoading && availableOptions.length === 0">
+          <div
+            v-else-if="!isLoading && availableOptions.length === 0"
+            class="flex h-20 items-center justify-center text-sm text-muted-foreground"
+          >
             {{ emptyText }}
           </div>
 
@@ -225,13 +228,19 @@ function handleClear() {
               v-for="option in availableOptions"
               :key="String(option[valueKey])"
               :value="String(option[valueKey])"
+              :class="cn('text-sm font-normal', String(option[valueKey]) === String(modelValue) && 'font-medium text-foreground')"
               @select="handleSelect(option as TOption)"
-              class="hover:bg-muted/80"
             >
               <!-- Default slot: label saja -->
-              <slot name="option" :option="option as TOption">
-                {{ option[labelKey] }}
-              </slot>
+              <div class="min-w-0 flex-1 truncate">
+                <slot name="option" :option="option as TOption">
+                  {{ option[labelKey] }}
+                </slot>
+              </div>
+              <Check
+                class="ml-auto size-4 shrink-0 text-primary"
+                :class="String(option[valueKey]) === String(modelValue) ? 'opacity-100' : 'opacity-0'"
+              />
             </CommandItem>
           </CommandGroup>
         </CommandList>

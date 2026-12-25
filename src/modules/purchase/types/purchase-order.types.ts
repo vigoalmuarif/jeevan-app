@@ -16,6 +16,7 @@ export type PurchaseOrderStatus =
 
 export interface PurchaseOrderItem {
   id: number
+  product_id?: number
   product_variant_id: number
   product_name?: string
   variant_name?: string
@@ -42,6 +43,7 @@ export interface PurchaseOrderItem {
   tax_amount: number | string
   line_total: number | string
   notes?: string | null
+  track_expiry?: boolean
   available_units?: Array<{
     unit_id: number
     unit_name: string
@@ -49,6 +51,7 @@ export interface PurchaseOrderItem {
     conversion_rate: number
     is_base: boolean
     unit_cost: number
+    suggested_unit_price?: number
   }>
   catalog_supplier_ids?: number[]
 }
@@ -87,6 +90,9 @@ export interface PurchaseOrder {
   cancelled_at?: string | null
   cancelled_by_name?: string | null
   cancel_reason?: string | null
+  closed_at?: string | null
+  closed_by_name?: string | null
+  close_reason?: string | null
   created_by_name?: string | null
   updated_by_name?: string | null
   approval_steps?: PurchaseApprovalStep[]
@@ -127,13 +133,51 @@ export interface PurchaseOrderListItem {
   branch_name?: string | null
   status: PurchaseOrderStatus
   items_count: number
+  received_percentage?: number
+  is_overdue?: boolean
   grand_total: number | string
+  current_approval_step?: CurrentApprovalStep | null
+  can_current_user_approve?: boolean | null
   created_at?: string
+}
+
+export interface PurchaseOrderSummary {
+  total_count: number
+  draft_count: number
+  pending_approval_count: number
+  revision_requested_count: number
+  open_receiving_count: number
+  overdue_count: number
+  received_count: number
+  closed_cancelled_count: number
+  total_amount: string
+  active_amount: string
+}
+
+export interface PurchaseOrderListParams {
+  search?: string
+  status?: string
+  supplier_id?: string | number
+  warehouse_id?: string | number
+  branch_id?: string | number
+  date_from?: string
+  date_to?: string
+  pending_my_approval?: string | boolean
+  overdue?: string | boolean
 }
 
 export interface PurchaseOrderOptions {
   suppliers: Array<{ id: number; name: string; code: string | null; payment_term_days: number }>
-  warehouses: Array<{ id: number; name: string; code: string | null }>
+  suppliers_has_more?: boolean
+  warehouses: Array<{
+    id: number
+    name: string
+    code: string | null
+    type?: string
+    is_system_outlet?: boolean
+    branch_id?: number | null
+  }>
+  has_physical_warehouses?: boolean
   branches: Array<{ id: number; name: string; code: string | null }>
   settings: {
     default_tax_rate: string
@@ -154,7 +198,6 @@ export interface PurchaseOrderItemPayload {
   discount_value?: number
   tax_rate?: number
   notes?: string | null
-  request_item_ids?: number[]
 }
 
 export interface PurchaseOrderPayload {

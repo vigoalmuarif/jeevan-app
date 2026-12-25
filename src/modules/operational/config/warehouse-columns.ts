@@ -27,10 +27,10 @@ export const warehouseColumns = (action: warehouseActions): ColumnDef<WarehouseI
     plainColumn<WarehouseInfo>("category", "Peran Gudang", (row) => row.category_label, {
       cell: ({ row }) => {
         const cat = row.original.category;
-        const label = row.original.category_label || (row.original.is_main ? "Gudang Utama" : "Gudang");
+        const label = row.original.category_label || (row.original.is_main ? "Gudang Cabang (POS)" : "Gudang Cabang");
 
         let badgeClass = "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300";
-        if (cat === "branch_primary") {
+        if (cat === "branch_primary" || cat === "branch_warehouse_pos") {
           badgeClass = "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300";
         } else if (cat === "branch_secondary") {
           badgeClass = "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300";

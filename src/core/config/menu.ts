@@ -5,6 +5,7 @@ import { purchaseMenu } from '@/modules/purchase/config/purchase.menu'
 import { operationalMenu } from '@/modules/operational/config/operational.menu'
 import { partnerMenu } from '@/modules/partner/config/partner.menu'
 import { inventoryMenu } from '@/modules/inventory/menus/inventory.menu'
+import { teamMenu } from '@/modules/team/config/team.menu'
 import {
   salesDisplayMenu,
   salesMenu,
@@ -64,6 +65,7 @@ export const appMenuSections: MenuSection[] = [
     label: 'Outlet & Pengaturan',
     items: [
       outletMenu,
+      teamMenu,
       {
         key: 'settings',
         label: 'Pengaturan',

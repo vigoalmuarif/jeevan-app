@@ -5,6 +5,7 @@ import { actionColumn, plainColumn } from '@/lib/data-table-column'
 import { useCan } from '@/core/composables/useCan'
 import PurchaseRequestTableAction from '../pages/purchase-request/PurchaseRequestTableAction.vue'
 import type { PurchaseRequestListItem } from '../types/purchase-request.types'
+import { formatIndonesianDate, formatPurchaseRequestSource } from '../utils/purchase-format'
 
 export interface PurchaseRequestActions {
   onShow: (row: PurchaseRequestListItem) => void
@@ -16,9 +17,9 @@ export interface PurchaseRequestActions {
   onReject: (row: PurchaseRequestListItem) => void
   onCancel: (row: PurchaseRequestListItem) => void
   onClose: (row: PurchaseRequestListItem) => void
+  onConvert: (row: PurchaseRequestListItem) => void
 }
 
-const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' })
 const currencyFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
 
 const statuses: Record<string, string> = {
@@ -45,19 +46,23 @@ const statusVariants: Record<string, 'secondary' | 'default' | 'destructive' | '
   cancelled: 'destructive',
 }
 
-function formatDateOnly(value: string | null | undefined): string {
-  if (!value) return '—'
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim())
-  if (match) {
-    const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    return Number.isNaN(date.getTime()) ? value : dateFormat.format(date)
+function statusBadgeLabel(row: PurchaseRequestListItem): string {
+  const base = statuses[row.status] ?? row.status
+  if (row.status === 'submitted' && row.current_approval_step) {
+    return `${base} · Lv.${row.current_approval_step.level}`
   }
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed)
+  if (row.status === 'partially_ordered' && typeof row.ordered_percentage === 'number' && row.ordered_percentage > 0) {
+    return `${base} (${row.ordered_percentage}%)`
+  }
+  return base
 }
 
-export const purchaseRequestColumns = (actions: PurchaseRequestActions): ColumnDef<PurchaseRequestListItem, any>[] => {
+export const purchaseRequestColumns = (
+  actions: PurchaseRequestActions,
+  opts?: { locationLabel?: string },
+): ColumnDef<PurchaseRequestListItem, unknown>[] => {
   const { can } = useCan()
+  const locationHeader = opts?.locationLabel ?? 'Gudang'
   const hasAnyAction =
     can('purchase.request.view') ||
     can('purchase.request.create') ||
@@ -67,21 +72,36 @@ export const purchaseRequestColumns = (actions: PurchaseRequestActions): ColumnD
     can('purchase.request.approve') ||
     can('purchase.request.reject') ||
     can('purchase.request.cancel') ||
-    can('purchase.request.close')
+    can('purchase.request.close') ||
+    can('purchase.request.convert') ||
+    can('purchase.order.create')
 
   return [
-    plainColumn<PurchaseRequestListItem>('document_number', 'No. PR', row => row.document_number),
-    plainColumn<PurchaseRequestListItem>('request_date', 'Tgl Pengajuan', row => formatDateOnly(row.request_date)),
-    plainColumn<PurchaseRequestListItem>('required_date', 'Tgl Dibutuhkan', row => formatDateOnly(row.required_date)),
-    plainColumn<PurchaseRequestListItem>('warehouse_name', 'Gudang', row => row.warehouse_name ?? '—'),
+    plainColumn<PurchaseRequestListItem>('document_number', 'No. PR', row => row.document_number, {
+      cell: ({ row }) => h('span', { class: 'font-medium tabular-nums' }, row.original.document_number),
+    }),
+    plainColumn<PurchaseRequestListItem>('request_date', 'Tgl Pengajuan', row => formatIndonesianDate(row.request_date)),
+    plainColumn<PurchaseRequestListItem>('required_date', 'Tgl Dibutuhkan', row => formatIndonesianDate(row.required_date)),
+    plainColumn<PurchaseRequestListItem>('warehouse_name', locationHeader, row => row.warehouse_name ?? '—'),
     plainColumn<PurchaseRequestListItem>('branch_name', 'Cabang', row => row.branch_name ?? '—'),
-    plainColumn<PurchaseRequestListItem>('items_count', 'Item', row => String(row.items_count)),
-    plainColumn<PurchaseRequestListItem>('estimated_total', 'Estimasi Total', row => Number(row.estimated_total ?? 0) > 0 ? currencyFormat.format(Number(row.estimated_total)) : '—'),
-    plainColumn<PurchaseRequestListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
+    plainColumn<PurchaseRequestListItem>('source', 'Sumber', row => formatPurchaseRequestSource(row.source)),
+    plainColumn<PurchaseRequestListItem>('items_count', 'Item', row => String(row.items_count), {
+      cell: ({ row }) => h('span', { class: 'tabular-nums' }, String(row.original.items_count)),
+    }),
+    plainColumn<PurchaseRequestListItem>('estimated_total', 'Estimasi Total', row => Number(row.estimated_total ?? 0) > 0 ? currencyFormat.format(Number(row.estimated_total)) : '—', {
+      cell: ({ row }) => h(
+        'span',
+        { class: 'tabular-nums' },
+        Number(row.original.estimated_total ?? 0) > 0
+          ? currencyFormat.format(Number(row.original.estimated_total))
+          : '—',
+      ),
+    }),
+    plainColumn<PurchaseRequestListItem>('status', 'Status', row => statusBadgeLabel(row), {
       cell: ({ row }) => h(
         Badge,
-        { variant: statusVariants[row.original.status] ?? 'secondary' },
-        () => statuses[row.original.status] ?? row.original.status
+        { variant: statusVariants[row.original.status] ?? 'secondary', class: 'tabular-nums' },
+        () => statusBadgeLabel(row.original),
       ),
     }),
     ...(hasAnyAction
@@ -95,6 +115,7 @@ export const purchaseRequestColumns = (actions: PurchaseRequestActions): ColumnD
           onReject: actions.onReject,
           onCancel: actions.onCancel,
           onClose: actions.onClose,
+          onConvert: actions.onConvert,
         })]
       : []),
   ]

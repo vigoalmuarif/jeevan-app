@@ -31,6 +31,7 @@ export interface ProductPayload {
   can_be_sold?: boolean
   can_be_purchased?: boolean
   is_taxable: boolean
+  tax_id?: number | null
   tax_rate: number | null
   min_stock: number | null
   weight: number | null
@@ -41,6 +42,7 @@ export interface ProductPayload {
   cost?: number
   default_price?: number
   variants?: ProductVariantPayload[]
+  modifier_group_ids?: number[]
   remove_image_ids?: number[]
   branch_overrides?: Array<{
     branch_id: number
@@ -186,16 +188,48 @@ export const productService = {
     const { data } = await api.patch<{ data: Product }>(`/products/${productId}/variants/${variantId}`, { is_active })
     return data.data
   },
+  async updateVariant(productId: number, variantId: number, payload: { sku?: string; name?: string | null; is_active?: boolean }) {
+    const { data } = await api.patch<{ data: Product }>(`/products/${productId}/variants/${variantId}`, payload)
+    return data.data
+  },
   async priceLists() {
-    const { data } = await api.get<{ data: Array<{ id: number; name: string; code?: string | null; is_default: boolean; is_active: boolean }> }>('/price-lists')
+    const { data } = await api.get<{
+      data: Array<{
+        id: number
+        name: string
+        code?: string | null
+        default_markup_percent?: number | null
+        rounding_unit?: number | null
+        rounding_mode?: 'nearest' | 'up' | 'down' | null
+        description?: string | null
+        is_default: boolean
+        is_active: boolean
+      }>
+    }>('/price-lists')
     return data.data
   },
   async createPriceList(payload: { name: string; code?: string; is_default: boolean }) {
-    const { data } = await api.post<{ data: { id: number; name: string; code?: string | null; is_default: boolean; is_active: boolean } }>('/price-lists', payload)
+    const { data } = await api.post<{
+      data: {
+        id: number
+        name: string
+        code?: string | null
+        default_markup_percent?: number | null
+        rounding_unit?: number | null
+        rounding_mode?: 'nearest' | 'up' | 'down' | null
+        description?: string | null
+        is_default: boolean
+        is_active: boolean
+      }
+    }>('/price-lists', payload)
     return data.data
   },
   async createUnitPrice(variantUnitId: number, payload: { price_list_id: number | null; branch_id: number | null; min_qty: number; price: number; pricing_mode: 'fixed' | 'margin' | 'follow_center'; reason?: string }) {
     const { data } = await api.post<{ data: unknown }>(`/variant-units/${variantUnitId}/prices`, payload)
+    return data.data
+  },
+  async updateUnitPrice(variantUnitId: number, priceId: number, payload: { price_list_id?: number | null; branch_id?: number | null; min_qty?: number; price?: number; pricing_mode?: 'fixed' | 'margin' | 'follow_center'; reason?: string | null }) {
+    const { data } = await api.patch<{ data: unknown }>(`/variant-units/${variantUnitId}/prices/${priceId}`, payload)
     return data.data
   },
   async deleteUnitPrice(variantUnitId: number, priceId: number) {

@@ -46,27 +46,29 @@ const settlementLabels: Record<string, string> = {
   credit_balance: 'Deposit',
 }
 
-const { can } = useCan()
+export const purchaseReturnColumns = (actions: PurchaseReturnActions): ColumnDef<PurchaseReturnListItem, any>[] => {
+  const { can } = useCan()
 
-export const purchaseReturnColumns = (actions: PurchaseReturnActions): ColumnDef<PurchaseReturnListItem, any>[] => [
-  plainColumn<PurchaseReturnListItem>('document_number', 'No. Retur', row => row.document_number),
-  plainColumn<PurchaseReturnListItem>('return_date', 'Tanggal', row => formatDate(row.return_date)),
-  plainColumn<PurchaseReturnListItem>('goods_receipt_number', 'No. Penerimaan', row => row.goods_receipt_number ?? '—'),
-  plainColumn<PurchaseReturnListItem>('supplier_name', 'Supplier', row => row.supplier_name ?? '—'),
-  plainColumn<PurchaseReturnListItem>('warehouse_name', 'Gudang', row => row.warehouse_name ?? '—'),
-  plainColumn<PurchaseReturnListItem>('reason_code', 'Alasan', row => reasonLabels[row.reason_code] ?? row.reason_code),
-  plainColumn<PurchaseReturnListItem>('settlement_method', 'Penyelesaian', row => settlementLabels[row.settlement_method] ?? row.settlement_method),
-  plainColumn<PurchaseReturnListItem>('grand_total', 'Total', row => currencyFormat.format(Number(row.grand_total))),
-  plainColumn<PurchaseReturnListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
-    cell: ({ row }) => h(Badge, { variant: statusVariants[row.original.status] ?? 'secondary' }, () => statuses[row.original.status] ?? row.original.status),
-  }),
-  ...(can('purchase.return.view') || can('purchase.return.create') || can('purchase.return.update') || can('purchase.return.delete') || can('purchase.return.post') || can('purchase.return.void')
-    ? [actionColumn<PurchaseReturnListItem>(PurchaseReturnTableAction, {
-        onShow: actions.onShow,
-        onEdit: actions.onEdit,
-        onDelete: actions.onDelete,
-        onPost: actions.onPost,
-        onVoid: actions.onVoid,
-      })]
-    : []),
-]
+  return [
+    plainColumn<PurchaseReturnListItem>('document_number', 'No. Retur', row => row.document_number),
+    plainColumn<PurchaseReturnListItem>('return_date', 'Tanggal', row => formatDate(row.return_date)),
+    plainColumn<PurchaseReturnListItem>('goods_receipt_number', 'No. Penerimaan', row => row.goods_receipt_number ?? '—'),
+    plainColumn<PurchaseReturnListItem>('supplier_name', 'Supplier', row => row.supplier_name ?? '—'),
+    plainColumn<PurchaseReturnListItem>('warehouse_name', 'Gudang', row => row.warehouse_name ?? '—'),
+    plainColumn<PurchaseReturnListItem>('reason_code', 'Alasan', row => reasonLabels[row.reason_code] ?? row.reason_code),
+    plainColumn<PurchaseReturnListItem>('settlement_method', 'Penyelesaian', row => settlementLabels[row.settlement_method] ?? row.settlement_method),
+    plainColumn<PurchaseReturnListItem>('grand_total', 'Total', row => currencyFormat.format(Number(row.grand_total))),
+    plainColumn<PurchaseReturnListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
+      cell: ({ row }) => h(Badge, { variant: statusVariants[row.original.status] ?? 'secondary' }, () => statuses[row.original.status] ?? row.original.status),
+    }),
+    ...(can('purchase.return.view') || can('purchase.return.create') || can('purchase.return.update') || can('purchase.return.delete') || can('purchase.return.post') || can('purchase.return.void')
+      ? [actionColumn<PurchaseReturnListItem>(PurchaseReturnTableAction, {
+          onShow: actions.onShow,
+          onEdit: actions.onEdit,
+          onDelete: actions.onDelete,
+          onPost: actions.onPost,
+          onVoid: actions.onVoid,
+        })]
+      : []),
+  ]
+}

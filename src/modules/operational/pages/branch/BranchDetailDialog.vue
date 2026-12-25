@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Dialog,
   DialogContent,
@@ -49,6 +49,13 @@ const loading = ref(false);
 const operationalData = ref<BranchOperational | null>(null);
 const resourcesData = ref<BranchResources | null>(null);
 const errorMessage = ref<string | null>(null);
+
+const systemOutletLocation = computed(() =>
+  resourcesData.value?.warehouses?.find((w) => w.is_system_outlet) ?? null,
+);
+const physicalWarehouses = computed(() =>
+  (resourcesData.value?.warehouses ?? []).filter((w) => !w.is_system_outlet),
+);
 
 async function loadBranchDetails(slug: string) {
   loading.value = true;
@@ -160,7 +167,7 @@ watch(
               <Building2 class="size-3.5" /> Ringkasan
             </TabsTrigger>
             <TabsTrigger value="warehouses" class="gap-1.5 text-xs">
-              <Warehouse class="size-3.5" /> Gudang ({{ resourcesData?.warehouses?.length ?? 0 }})
+              <Warehouse class="size-3.5" /> Lokasi Stok ({{ resourcesData?.warehouses?.length ?? 0 }})
             </TabsTrigger>
             <TabsTrigger value="users" class="gap-1.5 text-xs">
               <Users class="size-3.5" /> Staf ({{ resourcesData?.users?.length ?? 0 }})
@@ -258,10 +265,10 @@ watch(
             </div>
           </TabsContent>
 
-          <!-- TAB 2: GUDANG TERHUBUNG -->
-          <TabsContent value="warehouses" class="mt-5 space-y-3">
+          <!-- TAB 2: LOKASI STOK & GUDANG -->
+          <TabsContent value="warehouses" class="mt-5 space-y-4">
             <div class="flex items-center justify-between text-xs text-muted-foreground pb-1">
-              <span>Gudang yang melayani persediaan stok fisik cabang ini:</span>
+              <span>Stok Outlet bawaan dan gudang fisik cabang:</span>
               <RouterLink
                 to="/inventory/warehouse-stocks"
                 class="inline-flex items-center gap-1 text-primary hover:underline font-medium"
@@ -270,69 +277,115 @@ watch(
               </RouterLink>
             </div>
 
+            <!-- Stok Outlet Bawaan -->
             <div
-              v-if="!resourcesData?.warehouses || resourcesData.warehouses.length === 0"
-              class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"
-            >
-              Belum ada gudang yang terhubung ke cabang ini.
-            </div>
-
-            <div
-              v-for="wh in resourcesData?.warehouses"
-              :key="wh.id"
+              v-if="systemOutletLocation"
               class="rounded-xl border p-4 transition-all"
               :class="
-                wh.is_primary
+                systemOutletLocation.is_primary
                   ? 'bg-emerald-500/5 border-emerald-500/30 shadow-xs'
-                  : 'bg-card hover:border-border/80'
+                  : 'bg-card'
               "
             >
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="flex items-start gap-3">
-                  <div
-                    class="flex size-9 shrink-0 items-center justify-center rounded-lg"
-                    :class="
-                      wh.is_primary
-                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-muted text-muted-foreground'
-                    "
-                  >
-                    <Warehouse class="size-5" />
+                  <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                    <Store class="size-5" />
                   </div>
                   <div class="space-y-1">
-                    <div class="flex items-center gap-2">
-                      <span class="font-semibold text-sm text-foreground">{{ wh.name }}</span>
-                      <span class="font-mono text-xs text-muted-foreground">({{ wh.code }})</span>
-                      <span
-                        v-if="wh.is_primary"
-                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
-                      >
-                        ● Gudang Utama POS
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="font-semibold text-sm text-foreground">{{ systemOutletLocation.name }}</span>
+                      <span class="font-mono text-xs text-muted-foreground">({{ systemOutletLocation.code }})</span>
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
+                        Stok Outlet {{ systemOutletLocation.is_primary ? '· Titik Potong POS' : '(Bawaan)' }}
                       </span>
                     </div>
                     <div class="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-                      <span class="capitalize">Tipe: {{ wh.type === 'distribution_center' ? 'Pusat Distribusi' : 'Gudang Penyimpanan' }}</span>
-                      <span>•</span>
-                      <span :class="wh.is_active ? 'text-emerald-600 font-medium' : 'text-muted-foreground'">
-                        {{ wh.is_active ? "Gudang Aktif" : "Nonaktif" }}
-                      </span>
-                      <template v-if="wh.regions && wh.regions.length > 0">
-                        <span>•</span>
-                        <span>Regional: {{ wh.regions.map((r: any) => r.name).join(', ') }}</span>
-                      </template>
+                      <span>Lokasi stok otomatis milik cabang ini</span>
                     </div>
                   </div>
                 </div>
+                <RouterLink
+                  :to="`/inventory/warehouse-stocks?filter[warehouse_id]=${systemOutletLocation.id}`"
+                  as-child
+                >
+                  <Button variant="outline" size="sm" class="h-8 text-xs gap-1.5">
+                    Lihat Stok <ExternalLink class="size-3" />
+                  </Button>
+                </RouterLink>
+              </div>
+            </div>
 
-                <div class="flex items-center gap-2 self-end sm:self-center">
-                  <RouterLink
-                    :to="`/inventory/warehouse-stocks?filter[warehouse_id]=${wh.id}`"
-                    as-child
-                  >
-                    <Button variant="outline" size="sm" class="h-8 text-xs gap-1.5">
-                      Lihat Stok <ExternalLink class="size-3" />
-                    </Button>
-                  </RouterLink>
+            <!-- Gudang Cabang Tambahan -->
+            <div class="space-y-2.5 pt-1">
+              <div class="text-xs font-medium text-foreground">
+                Gudang Cabang Tambahan ({{ physicalWarehouses.length }})
+              </div>
+
+              <div
+                v-if="physicalWarehouses.length === 0"
+                class="rounded-xl border border-dashed p-6 text-center text-xs text-muted-foreground"
+              >
+                Cabang ini tidak memiliki gudang tambahan. Seluruh stok dikelola langsung melalui Stok Outlet.
+              </div>
+
+              <div
+                v-for="wh in physicalWarehouses"
+                :key="wh.id"
+                class="rounded-xl border p-4 transition-all"
+                :class="
+                  wh.is_primary
+                    ? 'bg-emerald-500/5 border-emerald-500/30 shadow-xs'
+                    : 'bg-card hover:border-border/80'
+                "
+              >
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-start gap-3">
+                    <div
+                      class="flex size-9 shrink-0 items-center justify-center rounded-lg"
+                      :class="
+                        wh.is_primary
+                          ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-muted text-muted-foreground'
+                      "
+                    >
+                      <Warehouse class="size-5" />
+                    </div>
+                    <div class="space-y-1">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-semibold text-sm text-foreground">{{ wh.name }}</span>
+                        <span class="font-mono text-xs text-muted-foreground">({{ wh.code }})</span>
+                        <span
+                          v-if="wh.is_primary"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                        >
+                          ● Titik Potong POS
+                        </span>
+                      </div>
+                      <div class="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
+                        <span class="capitalize">Tipe: {{ wh.type === 'distribution_center' ? 'Pusat Distribusi' : 'Gudang Cabang' }}</span>
+                        <span>•</span>
+                        <span :class="wh.is_active ? 'text-emerald-600 font-medium' : 'text-muted-foreground'">
+                          {{ wh.is_active ? "Gudang Aktif" : "Nonaktif" }}
+                        </span>
+                        <template v-if="wh.regions && wh.regions.length > 0">
+                          <span>•</span>
+                          <span>Regional: {{ wh.regions.map((r: any) => r.name).join(', ') }}</span>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 self-end sm:self-center">
+                    <RouterLink
+                      :to="`/inventory/warehouse-stocks?filter[warehouse_id]=${wh.id}`"
+                      as-child
+                    >
+                      <Button variant="outline" size="sm" class="h-8 text-xs gap-1.5">
+                        Lihat Stok <ExternalLink class="size-3" />
+                      </Button>
+                    </RouterLink>
+                  </div>
                 </div>
               </div>
             </div>

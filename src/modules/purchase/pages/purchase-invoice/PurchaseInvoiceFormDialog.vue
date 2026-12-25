@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Alert02Icon, CheckmarkCircleIcon, Delete03Icon, File01Icon, Info } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -140,7 +140,13 @@ const invoiceType = ref<'goods' | 'expense'>('goods')
 const expenseItems = ref<ExpenseRow[]>([emptyExpenseRow()])
 const currentInvoice = ref<PurchaseInvoice>()
 const invoiceableReceipts = ref<PurchaseInvoiceReceiptOption[]>([])
+const selectedReceiptMap = reactive<Record<number, PurchaseInvoiceReceiptOption>>({})
 const selectedReceiptIds = ref<number[]>([])
+const receiptSearch = ref('')
+const receiptPage = ref(1)
+const receiptHasMore = ref(false)
+const receiptTotal = ref(0)
+const loadingMoreReceipts = ref(false)
 const overrideRows = ref<OverrideRow[]>([])
 const loadingOverrides = ref(false)
 const overrideWarning = ref('')
@@ -173,7 +179,9 @@ function formatDateOnly(value: string | null | undefined): string {
 }
 
 const selectedReceipts = computed(() =>
-  invoiceableReceipts.value.filter(receipt => selectedReceiptIds.value.includes(receipt.id)),
+  selectedReceiptIds.value
+    .map(id => selectedReceiptMap[id] ?? invoiceableReceipts.value.find(r => r.id === id))
+    .filter((receipt): receipt is PurchaseInvoiceReceiptOption => Boolean(receipt)),
 )
 
 const supplierOptions = computed(() => props.suppliers.map(supplier => ({
@@ -242,7 +250,13 @@ const totals = computed(() => {
   const whtRate = form.value.withholding_tax_type !== 'none'
     ? Math.max(0, Number(form.value.withholding_tax_rate) || 0)
     : 0
-  const whtAmount = Math.round(dpp * (whtRate / 100))
+  const unchangedEditWht = isEdit.value
+    && currentInvoice.value
+    && form.value.withholding_tax_type === (currentInvoice.value.withholding_tax_type ?? 'none')
+    && Math.abs(whtRate - Number(currentInvoice.value.withholding_tax_rate ?? 0)) <= 0.0001
+  const whtAmount = unchangedEditWht
+    ? Number(currentInvoice.value?.withholding_tax_amount ?? 0)
+    : Math.round(dpp * (whtRate / 100))
   const grand = subtotal - discount + tax + rounding - whtAmount
 
   return { subtotal, discount, tax, rounding, whtAmount, varianceTotal, grand }
@@ -282,12 +296,22 @@ function setWithholdingType(val: unknown) {
 }
 
 function resetForm() {
+  if (receiptSearchTimer) {
+    clearTimeout(receiptSearchTimer)
+    receiptSearchTimer = null
+  }
   form.value = initialDraft()
   invoiceType.value = 'goods'
   expenseItems.value = [emptyExpenseRow()]
   currentInvoice.value = undefined
   invoiceableReceipts.value = []
+  Object.keys(selectedReceiptMap).forEach(key => delete selectedReceiptMap[Number(key)])
   selectedReceiptIds.value = []
+  receiptSearch.value = ''
+  receiptPage.value = 1
+  receiptHasMore.value = false
+  receiptTotal.value = 0
+  loadingMoreReceipts.value = false
   overrideRows.value = []
   loadingOverrides.value = false
   overrideWarning.value = ''
@@ -302,26 +326,55 @@ function errorFor(key: string) {
   return errors.value[key] ?? ''
 }
 
-async function loadInvoiceableReceipts(preselectReceiptId?: number) {
+let receiptSearchTimer: ReturnType<typeof setTimeout> | null = null
+
+async function loadInvoiceableReceipts(preselectReceiptId?: number, resetPage: boolean = true) {
   if (!form.value.supplier_id || invoiceType.value !== 'goods') {
     invoiceableReceipts.value = []
     selectedReceiptIds.value = []
+    receiptPage.value = 1
+    receiptHasMore.value = false
+    receiptTotal.value = 0
     return
   }
+  const targetPage = resetPage ? 1 : receiptPage.value + 1
   const seq = ++receiptsRequestSeq
-  loadingReceipts.value = true
+  if (resetPage) {
+    loadingReceipts.value = true
+  } else {
+    loadingMoreReceipts.value = true
+  }
   receiptLoadFailed.value = false
   generalError.value = ''
   try {
-    const rows = await purchaseInvoiceService.getInvoiceableReceipts(Number(form.value.supplier_id))
+    const result = await purchaseInvoiceService.getInvoiceableReceiptsPage(Number(form.value.supplier_id), {
+      search: receiptSearch.value || undefined,
+      page: targetPage,
+      per_page: 30,
+    })
     if (seq !== receiptsRequestSeq || !open.value) return
-    invoiceableReceipts.value = rows
+
+    const rows = result.data
+    if (resetPage) {
+      invoiceableReceipts.value = rows
+    } else {
+      const existingIds = new Set(invoiceableReceipts.value.map(r => r.id))
+      invoiceableReceipts.value = [
+        ...invoiceableReceipts.value,
+        ...rows.filter(r => !existingIds.has(r.id)),
+      ]
+    }
+    for (const row of rows) {
+      if (selectedReceiptIds.value.includes(row.id) || row.id === preselectReceiptId) {
+        selectedReceiptMap[row.id] = row
+      }
+    }
+    receiptPage.value = result.meta.current_page
+    receiptHasMore.value = result.meta.current_page < result.meta.last_page
+    receiptTotal.value = result.meta.total
+
     if (preselectReceiptId && rows.some(r => r.id === preselectReceiptId)) {
       selectedReceiptIds.value = [preselectReceiptId]
-    } else {
-      selectedReceiptIds.value = selectedReceiptIds.value.filter(id =>
-        rows.some(receipt => receipt.id === id),
-      )
     }
   } catch (error) {
     if (seq !== receiptsRequestSeq || !open.value) return
@@ -330,9 +383,25 @@ async function loadInvoiceableReceipts(preselectReceiptId?: number) {
   } finally {
     if (seq === receiptsRequestSeq) {
       loadingReceipts.value = false
+      loadingMoreReceipts.value = false
     }
   }
 }
+
+watch(receiptSearch, () => {
+  if (isEdit.value || invoiceType.value !== 'goods' || !form.value.supplier_id) return
+  if (receiptSearchTimer) clearTimeout(receiptSearchTimer)
+  receiptSearchTimer = setTimeout(() => {
+    void loadInvoiceableReceipts(undefined, true)
+  }, 250)
+})
+
+onBeforeUnmount(() => {
+  if (receiptSearchTimer) {
+    clearTimeout(receiptSearchTimer)
+    receiptSearchTimer = null
+  }
+})
 
 async function loadInvoice() {
   if (!props.selectedInvoice) return
@@ -397,12 +466,22 @@ watch(open, async isOpen => {
 watch(() => form.value.supplier_id, async (supplierId, previousSupplierId) => {
   if (suppressSupplierWatch || isEdit.value || invoiceType.value !== 'goods') return
   if (!supplierId || supplierId === previousSupplierId) return
-  if (previousSupplierId) selectedReceiptIds.value = []
-  await loadInvoiceableReceipts()
+  if (previousSupplierId) {
+    selectedReceiptIds.value = []
+    Object.keys(selectedReceiptMap).forEach(key => delete selectedReceiptMap[Number(key)])
+  }
+  receiptSearch.value = ''
+  await loadInvoiceableReceipts(undefined, true)
 })
 
 function toggleReceipt(receiptId: number, checked: boolean | 'indeterminate') {
   const isChecked = checked === true
+  if (isChecked) {
+    const found = invoiceableReceipts.value.find(r => r.id === receiptId)
+    if (found) selectedReceiptMap[receiptId] = found
+  } else {
+    delete selectedReceiptMap[receiptId]
+  }
   selectedReceiptIds.value = isChecked
     ? [...new Set([...selectedReceiptIds.value, receiptId])]
     : selectedReceiptIds.value.filter(id => id !== receiptId)
@@ -432,6 +511,39 @@ async function continueToDetails() {
   }
   step.value = 2
   const seq = ++overridesRequestSeq
+
+  // Gunakan item yang sudah dikirim langsung oleh GET /purchase/goods-receipts/invoiceable (0 HTTP request tambahan).
+  // Fallback ke goodsReceiptService.show(id) hanya jika GR tertentu tidak menyertakan items.
+  const selectedMap = new Map(selectedReceipts.value.map(r => [r.id, r]))
+  const missingIds = selectedReceiptIds.value.filter(id => !selectedMap.get(id)?.items)
+
+  if (missingIds.length === 0) {
+    const rows: OverrideRow[] = []
+    for (const id of selectedReceiptIds.value) {
+      const gr = selectedMap.get(id)
+      if (!gr?.items) continue
+      for (const item of gr.items) {
+        rows.push({
+          goods_receipt_item_id: item.id,
+          goods_receipt_number: gr.document_number,
+          product_label: `${item.product_name ?? 'Produk'}${item.variant_name ? ` / ${item.variant_name}` : ''}`,
+          unit_quantity: Number(item.unit_quantity),
+          unit_name: item.unit_name ?? '',
+          receipt_unit_price: Number(item.unit_price),
+          unit_price: Number(item.unit_price),
+          is_tax_inclusive: Boolean(gr.is_tax_inclusive),
+          tax_rate: Number(item.tax_rate) || 0,
+          discount_amount: Number(item.discount_amount) || 0,
+          allocated_discount_amount: Number(item.allocated_discount_amount) || 0,
+          gr_subtotal: Number(item.subtotal ?? Math.max(0, Number(item.line_total) - Number(item.tax_amount))),
+          gr_tax_amount: Number(item.tax_amount) || 0,
+        })
+      }
+    }
+    overrideRows.value = rows
+    return
+  }
+
   loadingOverrides.value = true
   try {
     const details = await Promise.all(selectedReceiptIds.value.map(id => goodsReceiptService.show(id)))
@@ -779,7 +891,16 @@ async function submit() {
                 <h3 class="text-sm font-semibold">Penerimaan Siap Difakturkan</h3>
                 <p class="text-xs text-muted-foreground">Hanya penerimaan posted yang belum ditautkan ke faktur.</p>
               </div>
-              <Badge variant="secondary" class="tabular-nums">{{ selectedReceiptIds.length }} dipilih</Badge>
+              <div class="flex flex-wrap items-center gap-2">
+                <Input
+                  v-if="form.supplier_id"
+                  v-model="receiptSearch"
+                  placeholder="Cari no. GR / surat jalan..."
+                  class="h-8 w-52 bg-background text-xs"
+                  :disabled="loading"
+                />
+                <Badge variant="secondary" class="tabular-nums">{{ selectedReceiptIds.length }} dipilih</Badge>
+              </div>
             </div>
             <div v-if="loadingReceipts" class="flex min-h-36 items-center justify-center gap-2 text-sm text-muted-foreground">
               <Spinner /> Memuat penerimaan...
@@ -788,7 +909,7 @@ async function submit() {
               Pilih supplier untuk melihat penerimaan yang siap difakturkan.
             </div>
             <div v-else-if="invoiceableReceipts.length === 0" class="p-8 text-center text-sm text-muted-foreground">
-              Tidak ada penerimaan posted yang belum difakturkan untuk supplier ini.
+              {{ receiptSearch.trim() ? 'Tidak ada penerimaan yang cocok dengan pencarian.' : 'Tidak ada penerimaan posted yang belum difakturkan untuk supplier ini.' }}
             </div>
             <div v-else class="max-h-72 divide-y overflow-y-auto">
               <div
@@ -816,6 +937,20 @@ async function submit() {
                     <span v-if="receipt.delivery_note_number">Surat jalan: {{ receipt.delivery_note_number }}</span>
                   </div>
                 </div>
+              </div>
+              <div v-if="receiptHasMore" class="flex items-center justify-between bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+                <span class="tabular-nums">Menampilkan {{ invoiceableReceipts.length }} dari {{ receiptTotal }} GR</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-7 text-xs"
+                  :disabled="loadingMoreReceipts"
+                  @click="loadInvoiceableReceipts(undefined, false)"
+                >
+                  <Spinner v-if="loadingMoreReceipts" data-icon="inline-start" />
+                  Muat lebih banyak
+                </Button>
               </div>
             </div>
           </section>

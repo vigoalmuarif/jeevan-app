@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
 import {
-  AlertCircle,
-  Check,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  Store,
-  X,
-} from "@lucide/vue";
+  AlertCircleIcon,
+  Cancel01Icon,
+  RefreshIcon,
+  RotateLeft01Icon,
+  Search01Icon,
+  Store01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { toast } from "vue-sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,7 @@ interface UnifiedBranchRow {
 const rows = ref<UnifiedBranchRow[]>([]);
 const loading = ref(false);
 const loadingMore = ref(false);
+const loadError = ref("");
 const search = ref("");
 const currentPage = ref(1);
 const lastPage = ref(1);
@@ -90,6 +92,7 @@ const createOverrideStats = computed(() => {
 
 async function fetchBranches(page = 1, append = false) {
   if (!props.canBeSold) return;
+  loadError.value = "";
   if (append) loadingMore.value = true;
   else loading.value = true;
 
@@ -125,9 +128,11 @@ async function fetchBranches(page = 1, append = false) {
       totalBranches.value = res.meta?.total ?? rows.value.length;
     }
   } catch (error) {
-    toast.error(
-      `Gagal memuat daftar cabang: ${normalizeError(error).message}`,
-    );
+    const message = normalizeError(error).message;
+    if (!append) {
+      loadError.value = message;
+    }
+    toast.error(`Gagal memuat daftar cabang: ${message}`);
   } finally {
     loading.value = false;
     loadingMore.value = false;
@@ -265,13 +270,13 @@ defineExpose({
       class="rounded-2xl border border-amber-500/25 bg-amber-500/[0.04] p-5 text-sm"
     >
       <div class="flex items-start gap-3">
-        <AlertCircle class="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <HugeiconsIcon :icon="AlertCircleIcon" class="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <div class="space-y-1">
-          <h3 class="font-semibold text-foreground">
+          <h3 class="text-sm font-semibold leading-snug text-foreground">
             Barang Khusus Internal (Tidak Tampil di Kasir)
           </h3>
-          <p class="text-xs leading-relaxed text-muted-foreground">
-            Pengaturan ketersediaan cabang dinonaktifkan karena opsi
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            Pengaturan alokasi cabang dinonaktifkan karena opsi
             <strong>Tampilkan di Kasir</strong> sedang dimatikan pada tab Detail Produk.
           </p>
         </div>
@@ -287,9 +292,9 @@ defineExpose({
       <div class="flex flex-col gap-4 border-b border-border/70 p-5 sm:p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
-              <Store class="size-4 text-primary" />
-              Ketersediaan di Semua Cabang
+            <h2 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="Store01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Alokasi Produk per Cabang
               <Badge
                 v-if="totalBranches > 0"
                 variant="secondary"
@@ -298,11 +303,11 @@ defineExpose({
                 {{ totalBranches }} cabang
               </Badge>
             </h2>
-            <p class="mt-1 text-xs text-muted-foreground">
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
               {{
                 isEdit
-                  ? "Atur ketersediaan produk di setiap cabang. Setiap perubahan langsung tersimpan otomatis."
-                  : "Secara otomatis, produk mengikuti pengaturan masing-masing cabang. Anda juga dapat langsung menentukan cabang mana saja yang menjual produk ini."
+                  ? "Atur alokasi ketersediaan produk di setiap cabang. Setiap perubahan langsung tersimpan otomatis."
+                  : "Secara otomatis, alokasi produk mengikuti pengaturan masing-masing cabang. Anda juga dapat langsung menentukan cabang mana saja yang menjual produk ini."
               }}
             </p>
           </div>
@@ -316,7 +321,7 @@ defineExpose({
               class="h-8 text-xs"
               @click="applyBulkCreate('include')"
             >
-              <Check class="mr-1.5 size-3.5 text-emerald-600" />
+              <HugeiconsIcon :icon="Tick02Icon" data-icon="inline-start" class="text-emerald-600" aria-hidden="true" />
               Jual di Semua Cabang
             </Button>
             <Button
@@ -327,7 +332,7 @@ defineExpose({
               class="h-8 text-xs text-muted-foreground"
               @click="applyBulkCreate('inherit')"
             >
-              <RotateCcw class="mr-1.5 size-3.5" />
+              <HugeiconsIcon :icon="RotateLeft01Icon" data-icon="inline-start" aria-hidden="true" />
               Kembalikan ke Otomatis
             </Button>
           </div>
@@ -345,6 +350,7 @@ defineExpose({
             v-for="variant in activeVariants"
             :key="variant.id"
             type="button"
+            :aria-pressed="selectedVariantId === variant.id"
             class="rounded-lg border px-2.5 py-1 text-xs font-medium transition-all"
             :class="
               selectedVariantId === variant.id
@@ -360,23 +366,23 @@ defineExpose({
         <!-- Search Bar -->
         <div class="flex items-center gap-2">
           <div class="relative flex-1 sm:max-w-sm">
-            <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <HugeiconsIcon :icon="Search01Icon" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
               v-model="search"
               placeholder="Cari nama atau kode cabang..."
-              class="h-9 bg-background pl-9 text-xs"
+              class="bg-background pl-9"
             />
           </div>
           <Button
             type="button"
             variant="outline"
             size="icon"
-            class="size-9 shrink-0"
+            class="shrink-0"
             :disabled="loading"
             title="Muat ulang daftar cabang"
             @click="fetchBranches(1, false)"
           >
-            <RefreshCw class="size-3.5" :class="loading ? 'animate-spin' : ''" />
+            <HugeiconsIcon :icon="RefreshIcon" class="size-3.5" :class="loading ? 'animate-spin' : ''" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -396,13 +402,39 @@ defineExpose({
         </div>
       </div>
 
+      <!-- Error State -->
+      <div
+        v-else-if="loadError && rows.length === 0"
+        class="flex flex-col items-center justify-center px-6 py-14 text-center"
+      >
+        <div class="flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+          <HugeiconsIcon :icon="AlertCircleIcon" class="size-5" aria-hidden="true" />
+        </div>
+        <p class="mt-3 text-sm font-medium text-foreground">
+          Gagal memuat daftar cabang
+        </p>
+        <p class="mt-1 max-w-sm text-xs text-muted-foreground">
+          {{ loadError }}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="mt-4 h-8 gap-1.5 text-xs"
+          @click="fetchBranches(1, false)"
+        >
+          <HugeiconsIcon :icon="RefreshIcon" data-icon="inline-start" aria-hidden="true" />
+          Coba Lagi
+        </Button>
+      </div>
+
       <!-- Empty State -->
       <div
         v-else-if="rows.length === 0"
         class="flex flex-col items-center justify-center px-6 py-14 text-center"
       >
         <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <Store class="size-5" />
+          <HugeiconsIcon :icon="Store01Icon" class="size-5" aria-hidden="true" />
         </div>
         <p class="mt-3 text-sm font-medium text-foreground">
           {{ search.trim() ? "Cabang tidak ditemukan" : "Belum ada cabang aktif" }}
@@ -519,6 +551,7 @@ defineExpose({
             >
               <button
                 type="button"
+                :aria-pressed="getCreateState(row.branch_id) === 'include'"
                 class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all"
                 :class="
                   getCreateState(row.branch_id) === 'include'
@@ -527,11 +560,12 @@ defineExpose({
                 "
                 @click="setCreateState(row.branch_id, 'include')"
               >
-                <Check class="size-3" />
+                <HugeiconsIcon :icon="Tick02Icon" class="size-3" aria-hidden="true" />
                 Dijual
               </button>
               <button
                 type="button"
+                :aria-pressed="getCreateState(row.branch_id) === 'inherit'"
                 class="rounded-md px-2.5 py-1 text-xs font-medium transition-all"
                 :class="
                   getCreateState(row.branch_id) === 'inherit'
@@ -544,6 +578,7 @@ defineExpose({
               </button>
               <button
                 type="button"
+                :aria-pressed="getCreateState(row.branch_id) === 'exclude'"
                 class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all"
                 :class="
                   getCreateState(row.branch_id) === 'exclude'
@@ -552,7 +587,7 @@ defineExpose({
                 "
                 @click="setCreateState(row.branch_id, 'exclude')"
               >
-                <X class="size-3" />
+                <HugeiconsIcon :icon="Cancel01Icon" class="size-3" aria-hidden="true" />
                 Nonaktif
               </button>
             </div>
@@ -564,6 +599,7 @@ defineExpose({
             >
               <button
                 type="button"
+                :aria-pressed="getEditVariantState(row)?.override_type === 'include'"
                 :disabled="busyBranchId === row.branch_id"
                 class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all disabled:opacity-50"
                 :class="
@@ -573,11 +609,12 @@ defineExpose({
                 "
                 @click="setEditState(row, 'include')"
               >
-                <Check class="size-3" />
+                <HugeiconsIcon :icon="Tick02Icon" class="size-3" aria-hidden="true" />
                 Dijual
               </button>
               <button
                 type="button"
+                :aria-pressed="!getEditVariantState(row)?.override_type"
                 :disabled="busyBranchId === row.branch_id"
                 class="rounded-md px-2.5 py-1 text-xs font-medium transition-all disabled:opacity-50"
                 :class="
@@ -591,6 +628,7 @@ defineExpose({
               </button>
               <button
                 type="button"
+                :aria-pressed="getEditVariantState(row)?.override_type === 'exclude'"
                 :disabled="busyBranchId === row.branch_id"
                 class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all disabled:opacity-50"
                 :class="
@@ -600,7 +638,7 @@ defineExpose({
                 "
                 @click="setEditState(row, 'exclude')"
               >
-                <X class="size-3" />
+                <HugeiconsIcon :icon="Cancel01Icon" class="size-3" aria-hidden="true" />
                 Nonaktif
               </button>
             </div>

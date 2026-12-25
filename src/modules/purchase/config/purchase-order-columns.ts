@@ -1,10 +1,21 @@
 import { h } from 'vue'
 import type { ColumnDef } from '@tanstack/vue-table'
+import {
+  CancelCircleIcon,
+  CheckmarkCircleIcon,
+  Clock01Icon,
+  File01Icon,
+  PackageCheck,
+  RotateClockwiseIcon,
+  UnavailableIcon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/vue'
 import { Badge } from '@/components/ui/badge'
 import { actionColumn, plainColumn } from '@/lib/data-table-column'
 import { useCan } from '@/core/composables/useCan'
 import PurchaseOrderTableAction from '../pages/purchase-order/PurchaseOrderTableAction.vue'
-import type { PurchaseOrderListItem } from '../types/purchase-order.types'
+import type { PurchaseOrderListItem, PurchaseOrderStatus } from '../types/purchase-order.types'
+import { formatIndonesianDate } from '../utils/purchase-format'
 
 export interface PurchaseOrderActions {
   onShow: (row: PurchaseOrderListItem) => void
@@ -12,12 +23,13 @@ export interface PurchaseOrderActions {
   onDelete: (row: PurchaseOrderListItem) => void
   onSubmit: (row: PurchaseOrderListItem) => void
   onApprove: (row: PurchaseOrderListItem) => void
+  onRequestRevision: (row: PurchaseOrderListItem) => void
+  onReject: (row: PurchaseOrderListItem) => void
   onCancel: (row: PurchaseOrderListItem) => void
   onClose: (row: PurchaseOrderListItem) => void
   onReceive: (row: PurchaseOrderListItem) => void
 }
 
-const dateFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' })
 const currencyFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
 
 const statuses: Record<string, string> = {
@@ -44,19 +56,44 @@ const statusVariants: Record<string, 'secondary' | 'default' | 'destructive' | '
   cancelled: 'destructive',
 }
 
-function formatDateOnly(value: string | null | undefined): string {
-  if (!value) return '—'
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim())
-  if (match) {
-    const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    return Number.isNaN(date.getTime()) ? value : dateFormat.format(date)
+function statusIconFor(status: PurchaseOrderStatus): unknown {
+  switch (status) {
+    case 'pending_approval':
+      return Clock01Icon
+    case 'revision_requested':
+      return RotateClockwiseIcon
+    case 'approved':
+      return CheckmarkCircleIcon
+    case 'partially_received':
+    case 'received':
+      return PackageCheck
+    case 'rejected':
+    case 'cancelled':
+      return CancelCircleIcon
+    case 'closed':
+      return UnavailableIcon
+    default:
+      return File01Icon
   }
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed)
 }
 
-export const purchaseOrderColumns = (actions: PurchaseOrderActions): ColumnDef<PurchaseOrderListItem, unknown>[] => {
+function statusBadgeLabel(row: PurchaseOrderListItem): string {
+  const base = statuses[row.status] ?? row.status
+  if (row.status === 'pending_approval' && row.current_approval_step) {
+    return `${base} · Lv.${row.current_approval_step.level}`
+  }
+  if (row.status === 'partially_received' && typeof row.received_percentage === 'number' && row.received_percentage > 0) {
+    return `${base} (${row.received_percentage}%)`
+  }
+  return base
+}
+
+export const purchaseOrderColumns = (
+  actions: PurchaseOrderActions,
+  opts?: { locationLabel?: string },
+): ColumnDef<PurchaseOrderListItem, unknown>[] => {
   const { can } = useCan()
+  const locationHeader = opts?.locationLabel ?? 'Gudang Tujuan'
   const hasAnyAction =
     can('purchase.order.view') ||
     can('purchase.order.create') ||
@@ -68,24 +105,53 @@ export const purchaseOrderColumns = (actions: PurchaseOrderActions): ColumnDef<P
     (can('purchase.receipt.create') && can('purchase.receipt.view'))
 
   return [
-    plainColumn<PurchaseOrderListItem>('document_number', 'No. PO', row => row.document_number),
-    plainColumn<PurchaseOrderListItem>('order_date', 'Tanggal Order', row => formatDateOnly(row.order_date)),
-    plainColumn<PurchaseOrderListItem>('expected_date', 'Estimasi Datang', row => formatDateOnly(row.expected_date)),
+    plainColumn<PurchaseOrderListItem>('document_number', 'No. PO', row => row.document_number, {
+      cell: ({ row }) => h('span', { class: 'font-medium tabular-nums' }, row.original.document_number),
+    }),
+    plainColumn<PurchaseOrderListItem>('order_date', 'Tanggal Order', row => formatIndonesianDate(row.order_date), {
+      cell: ({ row }) => h('span', { class: 'tabular-nums' }, formatIndonesianDate(row.original.order_date)),
+    }),
+    plainColumn<PurchaseOrderListItem>('expected_date', 'Estimasi Datang', row => formatIndonesianDate(row.expected_date), {
+      cell: ({ row }) => {
+        const text = formatIndonesianDate(row.original.expected_date)
+        if (!row.original.is_overdue) {
+          return h('span', { class: 'tabular-nums' }, text)
+        }
+        return h('div', { class: 'flex flex-wrap items-center gap-1.5' }, [
+          h('span', { class: 'tabular-nums font-medium text-destructive' }, text),
+          h(Badge, { variant: 'destructive', class: 'px-1.5 py-0 text-[10px]' }, () => 'Terlambat'),
+        ])
+      },
+    }),
     plainColumn<PurchaseOrderListItem>('supplier_name', 'Supplier', row => row.supplier_name ?? '—'),
-    plainColumn<PurchaseOrderListItem>('warehouse_name', 'Gudang Tujuan', row => row.warehouse_name ?? '—'),
+    plainColumn<PurchaseOrderListItem>('warehouse_name', locationHeader, row => row.warehouse_name ?? '—', {
+      cell: ({ row }) => {
+        const name = row.original.warehouse_name ?? '—'
+        if (!row.original.branch_name) {
+          return h('span', name)
+        }
+        return h('div', { class: 'flex flex-col' }, [
+          h('span', name),
+          h('span', { class: 'text-xs text-muted-foreground' }, row.original.branch_name),
+        ])
+      },
+    }),
     plainColumn<PurchaseOrderListItem>('items_count', 'Item', row => String(row.items_count), {
       header: () => h('div', { class: 'text-right' }, 'Item'),
       cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, String(row.original.items_count)),
     }),
     plainColumn<PurchaseOrderListItem>('grand_total', 'Total', row => currencyFormat.format(Number(row.grand_total)), {
       header: () => h('div', { class: 'text-right' }, 'Total'),
-      cell: ({ row }) => h('div', { class: 'text-right tabular-nums font-medium' }, currencyFormat.format(Number(row.original.grand_total))),
+      cell: ({ row }) => h('div', { class: 'text-right font-medium tabular-nums' }, currencyFormat.format(Number(row.original.grand_total))),
     }),
-    plainColumn<PurchaseOrderListItem>('status', 'Status', row => statuses[row.status] ?? row.status, {
+    plainColumn<PurchaseOrderListItem>('status', 'Status', row => statusBadgeLabel(row), {
       cell: ({ row }) => h(
         Badge,
-        { variant: statusVariants[row.original.status] ?? 'secondary' },
-        () => statuses[row.original.status] ?? row.original.status,
+        { variant: statusVariants[row.original.status] ?? 'secondary', class: 'gap-1 tabular-nums' },
+        () => [
+          h(HugeiconsIcon, { icon: statusIconFor(row.original.status), class: 'size-3 shrink-0', 'aria-hidden': 'true' }),
+          h('span', statusBadgeLabel(row.original)),
+        ],
       ),
     }),
     ...(hasAnyAction
@@ -95,6 +161,8 @@ export const purchaseOrderColumns = (actions: PurchaseOrderActions): ColumnDef<P
           onDelete: actions.onDelete,
           onSubmit: actions.onSubmit,
           onApprove: actions.onApprove,
+          onRequestRevision: actions.onRequestRevision,
+          onReject: actions.onReject,
           onCancel: actions.onCancel,
           onClose: actions.onClose,
           onReceive: actions.onReceive,

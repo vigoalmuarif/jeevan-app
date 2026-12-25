@@ -23,6 +23,8 @@ import {
   purchaseSettingsService,
   type PurchaseSettingsPayload,
 } from '../../services/purchase-settings.service'
+import { taxService } from '@/modules/settings/services/tax.service'
+import type { TaxItem } from '@/modules/settings/types/tax.types'
 import PurchaseApprovalMatrixSection from './PurchaseApprovalMatrixSection.vue'
 
 type PurchaseSettingsSection = 'workflow' | 'tax' | 'print' | 'approval'
@@ -33,6 +35,7 @@ const saving = ref(false)
 const initialSnapshot = ref('')
 
 const form = reactive<PurchaseSettingsPayload>({
+  default_tax_id: null,
   default_tax_rate: 11,
   tax_in_cost: false,
   prices_include_tax: false,
@@ -105,6 +108,7 @@ const prProductScopeOptions = [
 
 function serializeForm(): string {
   return JSON.stringify({
+    default_tax_id: form.default_tax_id ?? null,
     default_tax_rate: Number(form.default_tax_rate) || 0,
     tax_in_cost: Boolean(form.tax_in_cost),
     prices_include_tax: Boolean(form.prices_include_tax),
@@ -130,6 +134,7 @@ function serializeForm(): string {
 const isDirty = computed(() => initialSnapshot.value !== '' && serializeForm() !== initialSnapshot.value)
 
 function applyPayload(data: PurchaseSettingsPayload) {
+  form.default_tax_id = data.default_tax_id ?? null
   form.default_tax_rate = Number(data.default_tax_rate ?? 11)
   form.tax_in_cost = Boolean(data.tax_in_cost)
   form.prices_include_tax = Boolean(data.prices_include_tax)
@@ -152,10 +157,42 @@ function applyPayload(data: PurchaseSettingsPayload) {
   initialSnapshot.value = serializeForm()
 }
 
+const purchaseTaxes = ref<TaxItem[]>([])
+
+const purchaseTaxOptions = computed(() => [
+  { value: 'manual', label: 'Tarif Manual' },
+  ...purchaseTaxes.value.map(t => ({
+    value: String(t.id),
+    label: `${t.name} (${t.rate}%)`,
+  })),
+])
+
+const selectedPurchaseTaxValue = computed(() =>
+  form.default_tax_id ? String(form.default_tax_id) : 'manual',
+)
+
+function handleSelectPurchaseTax(val: string | number) {
+  const key = String(val)
+  if (key === 'manual') {
+    form.default_tax_id = null
+    return
+  }
+  const taxId = Number(key)
+  const picked = purchaseTaxes.value.find(t => t.id === taxId)
+  form.default_tax_id = Number.isFinite(taxId) ? taxId : null
+  if (picked) {
+    form.default_tax_rate = Number(picked.rate)
+  }
+}
+
 async function fetchSettings() {
   loading.value = true
   try {
-    const data = await purchaseSettingsService.get()
+    const [data, taxes] = await Promise.all([
+      purchaseSettingsService.get(),
+      taxService.options('purchase').catch(() => [] as TaxItem[]),
+    ])
+    purchaseTaxes.value = taxes
     applyPayload(data)
   } catch (err) {
     toast.error(normalizeError(err).message)
@@ -321,6 +358,19 @@ onMounted(fetchSettings)
 
           <div class="p-6 space-y-6">
             <div class="grid gap-5 sm:grid-cols-2">
+              <Field v-if="purchaseTaxes.length > 0" class="sm:col-span-2">
+                <FieldLabel>Master Pajak Pembelian</FieldLabel>
+                <ComboboxSelect
+                  :model-value="selectedPurchaseTaxValue"
+                  :options="purchaseTaxOptions"
+                  placeholder="Pilih master pajak pembelian..."
+                  @update:model-value="handleSelectPurchaseTax"
+                />
+                <p class="text-[11px] text-muted-foreground">
+                  Pilih dari Master Pajak atau gunakan Tarif Manual di bawah.
+                </p>
+              </Field>
+
               <Field>
                 <FieldLabel>Tarif PPN Default (%)</FieldLabel>
                 <div class="relative">
@@ -330,6 +380,7 @@ onMounted(fetchSettings)
                     min="0"
                     max="100"
                     step="0.5"
+                    :disabled="form.default_tax_id !== null"
                     class="pr-8"
                   />
                   <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>

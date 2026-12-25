@@ -98,8 +98,14 @@ async function handleDownloadPdf() {
             <HugeiconsIcon :icon="Delete03Icon" aria-hidden="true" /> Hapus draft
           </DropdownMenuItem>
         </template>
-        <DropdownMenuItem v-if="row.status === 'posted' && can('purchase.receipt.void')" variant="destructive" @click="emit('void', row)">
-          <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" /> Batalkan (void)
+        <DropdownMenuItem
+          v-if="row.status === 'posted' && can('purchase.receipt.void')"
+          variant="destructive"
+          :disabled="Boolean(row.is_invoiced)"
+          @click="emit('void', row)"
+        >
+          <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" />
+          {{ row.is_invoiced ? 'Sudah difakturkan' : 'Batalkan (void)' }}
         </DropdownMenuItem>
       </DropdownMenuGroup>
     </DropdownMenuContent>

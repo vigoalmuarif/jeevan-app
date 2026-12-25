@@ -6,15 +6,19 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
 import {
-  Check,
-  ExternalLink,
-  Pencil,
-  Plus,
-  Search,
-  SlidersHorizontal,
-} from "@lucide/vue";
+  Add01Icon,
+  AlertCircleIcon,
+  LinkSquare01Icon,
+  PencilEdit01Icon,
+  RefreshIcon,
+  Search01Icon,
+  SlidersHorizontalIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { toast } from "vue-sonner";
+import { normalizeError } from "@/lib/errors";
 import type { ModifierGroup } from "@/core/types/product.types";
 import { modifierGroupService } from "../../services/modifier-group.service";
 
@@ -31,11 +35,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "update:modelValue", value: number[]): void;
   (e: "saved", groups: ModifierGroup[]): void;
+  (e: "dirtyChange", dirty: boolean): void;
 }>();
 
 const router = useRouter();
 const allGroups = ref<ModifierGroup[]>([]);
 const loading = ref(true);
+const loadError = ref("");
 const saving = ref(false);
 const search = ref("");
 const localSelected = ref<number[]>([...props.modelValue]);
@@ -66,6 +72,14 @@ const hasUnsavedChanges = computed(() => {
   const b = [...props.modelValue].sort((x, y) => x - y).join(",");
   return a !== b;
 });
+
+watch(
+  hasUnsavedChanges,
+  (dirty) => {
+    emit("dirtyChange", dirty);
+  },
+  { immediate: true },
+);
 
 function formatRupiah(value: number): string {
   return new Intl.NumberFormat("id-ID", {
@@ -128,26 +142,32 @@ async function saveProductModifiers() {
     emit("update:modelValue", [...localSelected.value]);
     emit("saved", res.data);
     toast.success(res.message || "Modifier produk berhasil disimpan.");
-  } catch {
-    toast.error("Gagal menyimpan modifier produk.");
+  } catch (error) {
+    toast.error(normalizeError(error).message);
   } finally {
     saving.value = false;
   }
 }
 
-onMounted(async () => {
+async function fetchGroups() {
   loading.value = true;
+  loadError.value = "";
   try {
     const res = await modifierGroupService.list({
       is_active: true,
       per_page: 100,
     });
     allGroups.value = res.data;
-  } catch {
-    toast.error("Gagal memuat daftar grup modifier.");
+  } catch (error) {
+    loadError.value = normalizeError(error).message;
+    toast.error(loadError.value);
   } finally {
     loading.value = false;
   }
+}
+
+onMounted(() => {
+  void fetchGroups();
 });
 </script>
 
@@ -157,8 +177,8 @@ onMounted(async () => {
     <div class="flex flex-col gap-4 border-b border-border/70 p-5 sm:p-6">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
-            <SlidersHorizontal class="size-4 text-primary" />
+          <h2 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+            <HugeiconsIcon :icon="SlidersHorizontalIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
             Pilihan &amp; Topping Produk
             <Badge
               v-if="localSelected.length > 0"
@@ -168,7 +188,7 @@ onMounted(async () => {
               {{ localSelected.length }} dipilih
             </Badge>
           </h2>
-          <p class="mt-1 text-xs text-muted-foreground">
+          <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
             Pilih atau buat grup pilihan tambahan (seperti Level Gula, Level Es, atau Extra Topping) yang muncul saat kasir melayani pesanan.
           </p>
         </div>
@@ -183,7 +203,7 @@ onMounted(async () => {
             @click="openFullManagerInNewTab"
           >
             Kelola Semua
-            <ExternalLink class="size-3.5" />
+            <HugeiconsIcon :icon="LinkSquare01Icon" data-icon="inline-end" aria-hidden="true" />
           </Button>
           <Button
             type="button"
@@ -192,7 +212,7 @@ onMounted(async () => {
             class="h-8 gap-1.5 text-xs"
             @click="openCreateDialog"
           >
-            <Plus class="size-3.5" />
+            <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" aria-hidden="true" />
             Buat Pilihan Baru
           </Button>
           <Button
@@ -211,11 +231,11 @@ onMounted(async () => {
 
       <!-- Search -->
       <div class="relative sm:max-w-sm">
-        <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <HugeiconsIcon :icon="Search01Icon" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input
           v-model="search"
           placeholder="Cari nama grup atau pilihan tambahan..."
-          class="h-9 bg-background pl-9 text-xs"
+          class="bg-background pl-9"
         />
       </div>
     </div>
@@ -227,11 +247,36 @@ onMounted(async () => {
       </div>
 
       <div
+        v-else-if="loadError"
+        class="flex flex-col items-center justify-center rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-12 text-center"
+      >
+        <div class="flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+          <HugeiconsIcon :icon="AlertCircleIcon" class="size-5" aria-hidden="true" />
+        </div>
+        <p class="mt-3 text-sm font-medium text-foreground">
+          Gagal memuat grup modifier
+        </p>
+        <p class="mt-1 max-w-sm text-xs text-muted-foreground">
+          {{ loadError }}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="mt-4 h-8 gap-1.5 text-xs"
+          @click="fetchGroups"
+        >
+          <HugeiconsIcon :icon="RefreshIcon" data-icon="inline-start" aria-hidden="true" />
+          Coba Lagi
+        </Button>
+      </div>
+
+      <div
         v-else-if="filteredGroups.length === 0"
         class="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-4 py-12 text-center"
       >
         <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <SlidersHorizontal class="size-5" />
+          <HugeiconsIcon :icon="SlidersHorizontalIcon" class="size-5" aria-hidden="true" />
         </div>
         <p class="mt-3 text-sm font-medium text-foreground">
           {{ search.trim() ? "Pilihan tidak ditemukan" : "Belum ada pilihan tambahan" }}
@@ -246,7 +291,7 @@ onMounted(async () => {
           class="mt-4 h-8 gap-1.5 text-xs"
           @click="openCreateDialog"
         >
-          <Plus class="size-3.5" />
+          <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" aria-hidden="true" />
           Buat Pilihan Pertama
         </Button>
       </div>
@@ -257,6 +302,7 @@ onMounted(async () => {
           :key="group.id"
           role="button"
           tabindex="0"
+          :aria-pressed="localSelected.includes(group.id)"
           class="group flex cursor-pointer flex-col gap-2.5 rounded-xl border p-4 text-left transition-all"
           :class="
             localSelected.includes(group.id)
@@ -292,7 +338,7 @@ onMounted(async () => {
                 title="Ubah grup modifier"
                 @click.stop="openEditDialog(group)"
               >
-                <Pencil class="size-3.5" />
+                <HugeiconsIcon :icon="PencilEdit01Icon" class="size-3.5" aria-hidden="true" />
               </button>
               <span
                 class="flex size-5 items-center justify-center rounded-md border transition-colors"
@@ -302,9 +348,11 @@ onMounted(async () => {
                     : 'border-muted-foreground/40 bg-card'
                 "
               >
-                <Check
+                <HugeiconsIcon
                   v-if="localSelected.includes(group.id)"
-                  class="size-3.5 stroke-[3]"
+                  :icon="Tick02Icon"
+                  class="size-3.5"
+                  aria-hidden="true"
                 />
               </span>
             </div>

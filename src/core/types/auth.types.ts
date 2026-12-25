@@ -29,10 +29,17 @@ export interface AuthBranch {
 export type AuthSubscription = AuthSubrcription
 
 export interface AuthSubrcription {
-  name: string
-  status: string
-  current_period_start: string
-  current_period_end: string
+  name: string | null
+  plan_code?: string | null
+  status: string | null
+  access_mode?: 'full' | 'grace_period' | 'read_only'
+  is_trial?: boolean
+  is_in_grace_period?: boolean
+  is_read_only?: boolean
+  days_remaining?: number | null
+  current_period_start: string | null
+  current_period_end: string | null
+  grace_period_ends_at?: string | null
 }
 
 export interface SessionResponse {

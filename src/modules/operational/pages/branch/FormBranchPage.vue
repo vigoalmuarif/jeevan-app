@@ -71,6 +71,21 @@ const generalError = ref("");
 
 const initialRegionOption = ref<ComboboxOption | null>(null);
 const connectedWarehouses = ref<WarehouseInfo[]>([]);
+const showAdvancedPosSource = ref(false);
+
+const systemOutletWarehouse = computed(() =>
+  connectedWarehouses.value.find((w) => w.is_system_outlet),
+);
+const physicalWarehouses = computed(() =>
+  connectedWarehouses.value.filter((w) => !w.is_system_outlet),
+);
+const posStockSourceLabel = computed(() => {
+  const primary = connectedWarehouses.value.find((w) => w.id === branch.value.primary_warehouse_id);
+  if (!primary || primary.is_system_outlet) {
+    return "Stok Outlet (Otomatis)";
+  }
+  return `Gudang: ${primary.name} (${primary.code})`;
+});
 
 const initialBranch: BranchPayload = {
   code: "",
@@ -170,6 +185,10 @@ function syncBranchResponse(data: BranchEditResponse) {
   branch.value.warehouse_ids = (data.warehouses ?? []).map((w) => w.id);
   branch.value.primary_warehouse_id =
     data.primary_warehouse_id ?? (data.warehouses?.[0]?.id ?? null);
+  const currentPrimary = connectedWarehouses.value.find(
+    (w) => w.id === branch.value.primary_warehouse_id,
+  );
+  showAdvancedPosSource.value = Boolean(currentPrimary && !currentPrimary.is_system_outlet);
 
   selected.value = {
     village_code: data.address?.village?.kode,
@@ -538,15 +557,15 @@ onMounted(async () => {
         </CardContent>
       </Card>
 
-      <!-- 4. Gudang Operasional & Kasir (POS) -->
+      <!-- 4. Stok Outlet & Pengaturan Gudang Cabang -->
       <Card>
         <CardHeader class="pb-4">
           <div class="flex items-center gap-2">
             <Warehouse class="size-5 text-primary" />
-            <CardTitle class="text-base font-semibold">Gudang Operasional & Kasir (POS)</CardTitle>
+            <CardTitle class="text-base font-semibold">Stok Outlet &amp; Pengaturan Gudang</CardTitle>
           </div>
           <CardDescription class="text-xs">
-            Titik potong saldo stok fisik untuk transaksi penjualan kasir di cabang ini.
+            Setiap cabang otomatis memiliki lokasi Stok Outlet sendiri tanpa perlu membuat gudang.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -557,71 +576,130 @@ onMounted(async () => {
             </div>
             <div class="space-y-1">
               <h4 class="text-sm font-semibold text-foreground">
-                Gudang Utama Dibuat Otomatis
+                Stok Outlet Otomatis Aktif
               </h4>
               <p class="text-xs text-muted-foreground leading-relaxed">
-                Saat cabang baru ini disimpan, sistem akan secara otomatis membuat dan menugaskan satu
-                <strong>Gudang Utama</strong> dengan nama <em>Gudang {{ branch.name || 'Cabang Baru' }}</em>.
-                Gudang ini akan langsung menjadi titik potong stok kasir POS cabang.
+                Saat cabang <strong>{{ branch.name || 'Cabang Baru' }}</strong> disimpan, sistem otomatis menyiapkan
+                <strong>Stok Outlet</strong> bawaan untuk kasir POS &amp; penerimaan barang tanpa perlu membuat gudang terpisah.
               </p>
             </div>
           </div>
 
-          <!-- JIKA MODE EDIT: Tampilkan Pemilih Gudang Utama Kasir -->
+          <!-- JIKA MODE EDIT -->
           <div v-else class="space-y-4">
-            <FieldSet>
-              <Field :data-invalid="!!errors.primary_warehouse_id" class="max-w-md">
-                <FieldLabel for="primary-warehouse" required>Gudang Utama (POS Primary)</FieldLabel>
-                <Select
-                  :model-value="branch.primary_warehouse_id ? String(branch.primary_warehouse_id) : ''"
-                  @update:model-value="branch.primary_warehouse_id = $event ? Number($event) : null"
-                >
-                  <SelectTrigger id="primary-warehouse" class="text-sm">
-                    <SelectValue placeholder="Pilih gudang utama kasir..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem
-                      v-for="wh in connectedWarehouses"
-                      :key="wh.id"
-                      :value="String(wh.id)"
+            <!-- Ringkasan Stok Outlet Bawaan -->
+            <div class="rounded-xl border bg-emerald-500/5 border-emerald-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  <Store class="size-5" />
+                </div>
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-sm font-semibold text-foreground">
+                      {{ systemOutletWarehouse?.name || branch.name || 'Stok Outlet' }}
+                    </span>
+                    <span
+                      v-if="systemOutletWarehouse?.code"
+                      class="font-mono text-[11px] text-muted-foreground"
                     >
-                      {{ wh.name }} ({{ wh.code }})
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <FieldDescription>
-                  Semua transaksi kasir di cabang ini memotong saldo stok dari gudang ini.
-                </FieldDescription>
-                <FieldError v-if="errors.primary_warehouse_id">{{ errors.primary_warehouse_id }}</FieldError>
-              </Field>
-            </FieldSet>
-
-            <!-- List Gudang yang Terhubung Saat Ini -->
-            <div class="space-y-2 pt-2 border-t">
-              <span class="text-xs font-medium text-foreground">Gudang yang Terhubung:</span>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div
-                  v-for="wh in connectedWarehouses"
-                  :key="wh.id"
-                  class="flex items-center justify-between p-3 rounded-lg border text-xs"
-                  :class="wh.id === branch.primary_warehouse_id ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-muted/30'"
-                >
-                  <div class="flex items-center gap-2.5">
-                    <Warehouse class="size-4 text-muted-foreground" />
-                    <div>
-                      <span class="font-medium text-foreground">{{ wh.name }}</span>
-                      <span class="font-mono text-[11px] text-muted-foreground ml-1">({{ wh.code }})</span>
-                    </div>
+                      ({{ systemOutletWarehouse.code }})
+                    </span>
+                    <Badge class="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[10px]">
+                      Stok Outlet Bawaan
+                    </Badge>
                   </div>
-                  <Badge
-                    v-if="wh.id === branch.primary_warehouse_id"
-                    class="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-[10px]"
-                  >
-                    POS Utama
-                  </Badge>
+                  <p class="text-xs text-muted-foreground">
+                    Sumber stok kasir POS saat ini: <strong class="text-foreground">{{ posStockSourceLabel }}</strong>
+                  </p>
                 </div>
               </div>
+
+              <RouterLink
+                v-if="physicalWarehouses.length === 0"
+                :to="{ name: 'operational.warehouses.create' }"
+                class="text-xs font-medium text-primary hover:underline shrink-0"
+              >
+                + Tambah Gudang Cabang (Opsional)
+              </RouterLink>
             </div>
+
+            <!-- Jika cabang punya gudang fisik tambahan: tampilkan daftar & pengaturan lanjutan POS -->
+            <template v-if="physicalWarehouses.length > 0">
+              <div class="space-y-2 pt-2 border-t">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-medium text-foreground">Gudang Cabang Terhubung ({{ physicalWarehouses.length }}):</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 text-xs text-primary"
+                    @click="showAdvancedPosSource = !showAdvancedPosSource"
+                  >
+                    {{ showAdvancedPosSource ? "Sembunyikan Pengaturan Lanjutan" : "Pengaturan Lanjutan (Titik Potong POS)" }}
+                  </Button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div
+                    v-for="wh in physicalWarehouses"
+                    :key="wh.id"
+                    class="flex items-center justify-between p-3 rounded-lg border text-xs"
+                    :class="wh.id === branch.primary_warehouse_id ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-muted/30'"
+                  >
+                    <div class="flex items-center gap-2.5">
+                      <Warehouse class="size-4 text-muted-foreground" />
+                      <div>
+                        <span class="font-medium text-foreground">{{ wh.name }}</span>
+                        <span class="font-mono text-[11px] text-muted-foreground ml-1">({{ wh.code }})</span>
+                      </div>
+                    </div>
+                    <Badge
+                      v-if="wh.id === branch.primary_warehouse_id"
+                      class="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-[10px]"
+                    >
+                      Titik Potong POS
+                    </Badge>
+                    <Badge
+                      v-else
+                      variant="outline"
+                      class="text-muted-foreground text-[10px]"
+                    >
+                      Gudang Cabang
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Pengaturan Lanjutan: Override Titik Potong Stok Kasir POS -->
+              <div v-if="showAdvancedPosSource" class="rounded-xl border bg-muted/20 p-4 space-y-3">
+                <FieldSet>
+                  <Field :data-invalid="!!errors.primary_warehouse_id" class="max-w-md">
+                    <FieldLabel for="primary-warehouse">Pengaturan Lanjutan: Titik Potong Stok Kasir (POS)</FieldLabel>
+                    <Select
+                      :model-value="branch.primary_warehouse_id ? String(branch.primary_warehouse_id) : ''"
+                      @update:model-value="branch.primary_warehouse_id = $event ? Number($event) : null"
+                    >
+                      <SelectTrigger id="primary-warehouse" class="text-sm bg-background">
+                        <SelectValue placeholder="Pilih sumber stok kasir POS..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem
+                          v-for="wh in connectedWarehouses"
+                          :key="wh.id"
+                          :value="String(wh.id)"
+                        >
+                          {{ wh.is_system_outlet ? `Stok Outlet — ${wh.name} (Default)` : `Gudang: ${wh.name} (${wh.code})` }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>
+                      Default menggunakan Stok Outlet. Alihkan ke Gudang Cabang hanya jika kasir langsung memotong stok gudang (mis. toko bahan bangunan/grosir).
+                    </FieldDescription>
+                    <FieldError v-if="errors.primary_warehouse_id">{{ errors.primary_warehouse_id }}</FieldError>
+                  </Field>
+                </FieldSet>
+              </div>
+            </template>
           </div>
         </CardContent>
       </Card>

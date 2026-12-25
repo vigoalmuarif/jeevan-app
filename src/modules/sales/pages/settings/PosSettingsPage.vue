@@ -7,6 +7,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
+import { MoneyInput } from '@/components/ui/input-group'
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/ui/number-field'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Select,
@@ -83,6 +91,10 @@ const channelPriceLists = ref<PosChannelPriceLists>({
 const deliveryChannels = ref<PosDeliveryChannel[]>([])
 const customDeliveryName = ref('')
 const showCustomDeliveryInput = ref(false)
+const allowManualAdHocDiscount = ref(true)
+const maxCashierDiscountPercent = ref<number | ''>('')
+const maxCashierDiscountAmount = ref<number | ''>('')
+const requireReasonForManualDiscount = ref(false)
 
 const DELIVERY_PRESETS = [
   { code: 'gofood', name: 'GoFood' },
@@ -348,6 +360,10 @@ function syncFormFromConfig(cfg: PosConfig | null) {
         price_list_id: ch.price_list_id ?? null,
       }))
     : []
+  allowManualAdHocDiscount.value = cfg.discount_policy?.allow_manual_ad_hoc_discount ?? true
+  maxCashierDiscountPercent.value = cfg.discount_policy?.max_cashier_discount_percent ?? ''
+  maxCashierDiscountAmount.value = cfg.discount_policy?.max_cashier_discount_amount ?? ''
+  requireReasonForManualDiscount.value = cfg.discount_policy?.require_reason_for_manual_discount ?? false
 }
 
 watch(activeConfig, (cfg) => {
@@ -384,6 +400,18 @@ async function handleSave() {
       enable_item_notes: enableItemNotes.value,
       barcode_fast_scan: barcodeFastScan.value,
       require_customer: requireCustomer.value,
+      discount_policy: {
+        allow_manual_ad_hoc_discount: allowManualAdHocDiscount.value,
+        max_cashier_discount_percent:
+          maxCashierDiscountPercent.value !== '' && Number(maxCashierDiscountPercent.value) >= 0
+            ? Number(maxCashierDiscountPercent.value)
+            : null,
+        max_cashier_discount_amount:
+          maxCashierDiscountAmount.value !== '' && Number(maxCashierDiscountAmount.value) >= 0
+            ? Number(maxCashierDiscountAmount.value)
+            : null,
+        require_reason_for_manual_discount: requireReasonForManualDiscount.value,
+      },
       ...(isFnbBranch.value
         ? {
             enabled_order_types: enabledOrderTypes.value,
@@ -424,6 +452,7 @@ async function handleResetPreset() {
       auto_cleaning_after_payment: null,
       channel_price_lists: null,
       delivery_channels: null,
+      discount_policy: null,
     })
     branchPosConfigs.value = {
       ...branchPosConfigs.value,
@@ -1139,6 +1168,81 @@ onMounted(() => {
                   <p class="text-[11px] text-muted-foreground">Mewajibkan data pelanggan sebelum menyelesaikan transaksi (Laundry / Distributor).</p>
                 </div>
                 <Switch id="set-req-cust" v-model="requireCustomer" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <!-- Card 3: Kebijakan Diskon Kasir & Guardrail Anti-Fraud -->
+        <Card class="rounded-2xl border-border/80 shadow-xs lg:col-span-2">
+          <CardHeader class="pb-3 flex flex-row items-start justify-between gap-3">
+            <div>
+              <CardTitle class="text-sm font-semibold flex items-center gap-2">
+                <Tag class="w-4 h-4 text-primary" />
+                <span>Kebijakan Diskon Kasir &amp; Guardrail PIN</span>
+              </CardTitle>
+              <CardDescription class="text-xs">
+                Batasi pemberian diskon manual kasir pada cabang ini. Transaksi yang melebihi batas otomatis memerlukan PIN Supervisor.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              class="shrink-0 gap-1"
+              @click="router.push({ name: 'sales.discounts.index' })"
+            >
+              <span>Kelola Master Diskon</span>
+              <ExternalLink class="w-3 h-3" />
+            </Button>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="flex items-center justify-between gap-3 rounded-xl border p-3 bg-muted/20">
+                <div>
+                  <Label for="set-allow-adhoc" class="text-xs font-medium cursor-pointer">Izinkan Diskon Manual Bebas</Label>
+                  <p class="text-[11px] text-muted-foreground">Jika nonaktif, kasir hanya bisa memakai Preset Master Diskon atau meminta PIN Supervisor.</p>
+                </div>
+                <Switch id="set-allow-adhoc" v-model="allowManualAdHocDiscount" />
+              </div>
+
+              <div class="flex items-center justify-between gap-3 rounded-xl border p-3 bg-muted/20">
+                <div>
+                  <Label for="set-req-disc-reason" class="text-xs font-medium cursor-pointer">Wajib Alasan Diskon Manual</Label>
+                  <p class="text-[11px] text-muted-foreground">Kasir wajib memilih alasan operasional setiap kali menerapkan diskon manual.</p>
+                </div>
+                <Switch id="set-req-disc-reason" v-model="requireReasonForManualDiscount" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="space-y-1.5">
+                <Label class="text-xs font-medium">Batas Maks. Diskon Kasir Tanpa PIN (%)</Label>
+                <NumberField
+                  :model-value="maxCashierDiscountPercent === '' ? undefined : Number(maxCashierDiscountPercent)"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  @update:model-value="(val) => { maxCashierDiscountPercent = val === undefined || Number.isNaN(val) ? '' : val }"
+                >
+                  <NumberFieldContent>
+                    <NumberFieldDecrement />
+                    <NumberFieldInput class="h-9 text-xs tabular-nums" placeholder="Kosongkan = tanpa batas" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+                <p class="text-[11px] text-muted-foreground">Contoh: 10 berarti diskon di atas 10% wajib PIN Supervisor.</p>
+              </div>
+
+              <div class="space-y-1.5">
+                <Label class="text-xs font-medium">Batas Maks. Nominal Diskon Kasir Tanpa PIN (Rp)</Label>
+                <MoneyInput
+                  v-model="maxCashierDiscountAmount"
+                  class="h-9"
+                  input-class="text-xs"
+                  placeholder="Kosongkan = tanpa batas"
+                />
+                <p class="text-[11px] text-muted-foreground">Contoh: Rp 50.000 berarti potongan lebih besar wajib PIN Supervisor.</p>
               </div>
             </div>
           </CardContent>

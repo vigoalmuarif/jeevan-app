@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { AlertCircle, WifiOff } from '@lucide/vue'
 import { createIdempotencyKey, salesService } from '../../services/sales.service'
+import { discountService } from '../../services/discount.service'
 import OpenShiftDialog from '../../components/OpenShiftDialog.vue'
 import CloseShiftDialog from '../../components/CloseShiftDialog.vue'
 import CashMovementDialog from '../../components/CashMovementDialog.vue'
@@ -31,7 +32,7 @@ import ReceiptDialog from '../../components/ReceiptDialog.vue'
 import PosTopBar from './components/PosTopBar.vue'
 import PosCatalogPanel from './components/PosCatalogPanel.vue'
 import PosCartSidebar from './components/PosCartSidebar.vue'
-import PosCheckoutDialog from './components/PosCheckoutDialog.vue'
+import PosCheckoutDialog, { type CheckoutAuthorizationPayload } from './components/PosCheckoutDialog.vue'
 import PosHeldBillsDialog from './components/PosHeldBillsDialog.vue'
 import PosLockOverlay from './components/PosLockOverlay.vue'
 import PosPinSettingsDialog from './components/PosPinSettingsDialog.vue'
@@ -39,7 +40,7 @@ import { usePosCapabilities } from './composables/usePosCapabilities'
 import { usePosCart } from './composables/usePosCart'
 import { usePosLock } from './composables/usePosLock'
 import { usePosShortcuts } from './composables/usePosShortcuts'
-import type { CartLine, SelectedCartModifier } from './types'
+import type { CartLine, SelectedBundleComponent, SelectedCartModifier } from './types'
 import type {
   CashierShift,
   CashierShiftSummary,
@@ -49,8 +50,10 @@ import type {
   PosCategoryOption,
   PosConfig,
   PosCustomerOption,
+  PosDiscountReasonOption,
   PosPaymentMethodOption,
   PosPriceListOption,
+  SalesDiscount,
   SalesOrderType,
   SalesPaymentPayload,
   SalesTransaction,
@@ -58,6 +61,9 @@ import type {
 
 const PosModifierDialog = defineAsyncComponent(
   () => import('./components/extensions/PosModifierDialog.vue'),
+)
+const PosBundleDialog = defineAsyncComponent(
+  () => import('./components/extensions/PosBundleDialog.vue'),
 )
 const PosTableSelectorSheet = defineAsyncComponent(
   () => import('./components/extensions/PosTableSelectorSheet.vue'),
@@ -157,6 +163,8 @@ const categories = ref<PosCategoryOption[]>([])
 const customers = ref<PosCustomerOption[]>([])
 const paymentMethods = ref<PosPaymentMethodOption[]>([])
 const priceLists = ref<PosPriceListOption[]>([])
+const discountPresets = ref<SalesDiscount[]>([])
+const discountReasons = ref<PosDiscountReasonOption[]>([])
 
 // Active filters & selections
 const selectedBranchId = ref<number | null>(null)
@@ -205,6 +213,17 @@ const {
 })
 const allowDecimalQty = computed(() => posCapabilities.value.decimal_qty)
 const serviceChargeEnabled = computed(() => posCapabilities.value.service_charge)
+const activeBranchDiscountPolicy = computed(() => {
+  const cfg = selectedBranchId.value
+    ? branchPosConfigs.value[selectedBranchId.value] ?? fallbackPosConfig.value
+    : fallbackPosConfig.value
+  return cfg?.discount_policy ?? {
+    allow_manual_ad_hoc_discount: true,
+    max_cashier_discount_percent: null,
+    max_cashier_discount_amount: null,
+    require_reason_for_manual_discount: false,
+  }
+})
 const orderType = ref<SalesOrderType>('retail')
 const selectedDeliveryChannelCode = ref<string | null>(null)
 const channelOrderRef = ref('')
@@ -218,9 +237,19 @@ const activeDeliveryChannel = computed(() => {
   )
 })
 
-const activePriceListId = computed<number | null>(() =>
-  getPriceListIdForOrderType(orderType.value, activeDeliveryChannel.value?.code ?? null),
-)
+// undefined = ikuti otomatis channel/default; null = paksa Harga Standar; number = daftar harga manual
+const manualPriceListId = ref<number | null | undefined>(undefined)
+
+const activePriceListId = computed<number | null>(() => {
+  if (manualPriceListId.value !== undefined) {
+    return manualPriceListId.value
+  }
+  return getPriceListIdForOrderType(orderType.value, activeDeliveryChannel.value?.code ?? null)
+})
+
+function handleSelectPriceList(nextId: number | null) {
+  manualPriceListId.value = nextId
+}
 
 const activePriceListLabel = computed<string | null>(() => {
   if (!activePriceListId.value) return null
@@ -266,12 +295,17 @@ watch(
 )
 
 watch(orderType, (next) => {
+  manualPriceListId.value = undefined
   if (next !== 'dine_in' && selectedTable.value && !activeTableOpenTx.value) {
     selectedTable.value = null
   }
   if (next !== 'delivery') {
     channelOrderRef.value = ''
   }
+})
+
+watch(selectedDeliveryChannelCode, () => {
+  manualPriceListId.value = undefined
 })
 
 let repriceSeq = 0
@@ -409,6 +443,7 @@ function handleSplitBillCompleted(payload: {
     selectedTable.value = null
     activeTableOpenTx.value = null
     channelOrderRef.value = ''
+    manualPriceListId.value = undefined
     clearCart()
   }
   void Promise.all([loadActiveShift({ silent: true }), loadHeld({ silent: true })])
@@ -495,6 +530,9 @@ async function submitSaveTableOrder(voidAuth?: {
           modifier_option_id: m.modifier_option_id,
           quantity: m.quantity,
         })),
+        ...(buildLineBundleSelectionsPayload(line).length > 0
+          ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
+          : {}),
       })),
     })
     voidSentItemDialogOpen.value = false
@@ -502,6 +540,7 @@ async function submitSaveTableOrder(voidAuth?: {
     selectedTable.value = null
     activeTableOpenTx.value = null
     channelOrderRef.value = ''
+    manualPriceListId.value = undefined
     clearCart()
     await loadHeld({ silent: true })
   } catch (err) {
@@ -536,9 +575,35 @@ const modifierDialogInitialNotes = ref('')
 const modifierDialogInitialQty = ref(1)
 const modifierDialogEditingKey = ref<string | null>(null)
 
+// Bundle Combo Picker Dialog state (Fase 4 — Lintas Industri)
+const bundleDialogOpen = ref(false)
+const bundleDialogItem = ref<PosCatalogItem | null>(null)
+const bundleDialogInitialSelections = ref<SelectedBundleComponent[]>([])
+const bundleDialogInitialNotes = ref('')
+const bundleDialogInitialQty = ref(1)
+const bundleDialogEditingKey = ref<string | null>(null)
+
+function buildLineBundleSelectionsPayload(line: CartLine) {
+  return (line.bundle_selections ?? [])
+    .filter((s) => s.product_bundle_group_id !== null && s.product_bundle_item_id > 0)
+    .map((s) => ({
+      product_bundle_group_id: s.product_bundle_group_id!,
+      product_bundle_item_id: s.product_bundle_item_id,
+    }))
+}
+
 function handleSelectCatalogItem(item: PosCatalogItem) {
   if (item.is_sold_out) {
     toast.warning(`Menu "${item.product_name}" sedang ditandai Habis Hari Ini (86).`)
+    return
+  }
+  if (item.bundle && item.bundle.bundle_type === 'configurable') {
+    bundleDialogItem.value = item
+    bundleDialogInitialSelections.value = []
+    bundleDialogInitialNotes.value = ''
+    bundleDialogInitialQty.value = 1
+    bundleDialogEditingKey.value = null
+    bundleDialogOpen.value = true
     return
   }
   if (item.modifier_groups && item.modifier_groups.length > 0) {
@@ -551,6 +616,43 @@ function handleSelectCatalogItem(item: PosCatalogItem) {
     return
   }
   addToCart(item)
+}
+
+function handleEditLineBundle(line: CartLine) {
+  const catalogItem = catalog.value.find((c) => c.product_variant_id === line.product_variant_id)
+  if (!catalogItem?.bundle || catalogItem.bundle.bundle_type !== 'configurable') return
+  bundleDialogItem.value = catalogItem
+  bundleDialogInitialSelections.value = line.bundle_selections ?? []
+  bundleDialogInitialNotes.value = line.notes ?? ''
+  bundleDialogInitialQty.value = line.quantity
+  bundleDialogEditingKey.value = line.key
+  bundleDialogOpen.value = true
+}
+
+function handleBundleConfirmed(payload: {
+  item: PosCatalogItem
+  selections: SelectedBundleComponent[]
+  unitPrice: number
+  notes: string
+  quantity: number
+  editingLineKey: string | null
+}) {
+  if (payload.editingLineKey) {
+    updateLineBundle(
+      payload.editingLineKey,
+      payload.selections,
+      payload.unitPrice,
+      payload.notes,
+      payload.quantity,
+    )
+    return
+  }
+  addToCart(payload.item, undefined, {
+    bundleSelections: payload.selections,
+    bundleUnitPrice: payload.unitPrice,
+    notes: payload.notes,
+    quantity: payload.quantity,
+  })
 }
 
 function handleEditLineModifiers(line: CartLine) {
@@ -585,8 +687,11 @@ function handleModifierConfirmed(payload: {
 // Cart composable
 const {
   cart,
+  orderDiscountId,
   orderDiscountType,
   orderDiscountValue,
+  voucherCode,
+  serverPricingPreview,
   showOrderDiscount,
   showOrderNotes,
   orderNotes,
@@ -606,12 +711,14 @@ const {
   clearAllPriceResolveTimers,
   addToCart,
   updateLineModifiers,
+  updateLineBundle,
   changeLineUnit,
   adjustQty,
   updateLineQty,
   toggleLineDiscount,
   updateLineDiscountType,
   updateLineDiscountValue,
+  selectLineDiscountPreset,
   toggleLineNotes,
   updateLineNotes,
   removeLine,
@@ -925,6 +1032,7 @@ function persistCartDraftNow() {
         cart: cart.value,
         orderDiscountType: orderDiscountType.value,
         orderDiscountValue: orderDiscountValue.value,
+        voucherCode: voucherCode.value,
         orderNotes: orderNotes.value,
         resumingHeldId: resumingHeldId.value,
         selectedCustomer: selectedCustomer.value,
@@ -949,6 +1057,7 @@ function restoreCartDraftForBranch(branchId: number | null) {
       cart?: typeof cart.value
       orderDiscountType?: typeof orderDiscountType.value
       orderDiscountValue?: number
+      voucherCode?: string
       orderNotes?: string
       resumingHeldId?: number | null
       selectedCustomer?: PosCustomerOption | null
@@ -970,6 +1079,7 @@ function restoreCartDraftForBranch(branchId: number | null) {
     }))
     orderDiscountType.value = parsed.orderDiscountType ?? 'none'
     orderDiscountValue.value = Number(parsed.orderDiscountValue ?? 0)
+    voucherCode.value = typeof parsed.voucherCode === 'string' ? parsed.voucherCode : ''
     showOrderDiscount.value = orderDiscountType.value !== 'none' && orderDiscountValue.value > 0
     orderNotes.value = typeof parsed.orderNotes === 'string' ? parsed.orderNotes : ''
     showOrderNotes.value = orderNotes.value.trim().length > 0
@@ -1001,6 +1111,7 @@ async function initializePos() {
     await loadBranchState()
     if (cart.value.length > 0) {
       void syncVisibleStocks({ force: true })
+      void evaluateServerPricingNow()
     }
   } else {
     loadingCatalog.value = false
@@ -1384,6 +1495,7 @@ async function openCheckout() {
     return
   }
   await flushPendingPriceResolutions()
+  await evaluateServerPricingNow()
   if (!checkoutIdempotencyKey.value) {
     checkoutIdempotencyKey.value = createIdempotencyKey()
   }
@@ -1402,7 +1514,10 @@ function handleShiftOpened(payload: { shift: CashierShift; summary: CashierShift
   toast.success('Shift kasir berhasil dibuka!')
 }
 
-async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
+async function submitCheckout(
+  paymentsPayload: SalesPaymentPayload[],
+  authPayload?: CheckoutAuthorizationPayload,
+) {
   if (!selectedBranchId.value || !activeShift.value) return
   checkoutSubmitting.value = true
   checkoutError.value = ''
@@ -1413,6 +1528,7 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
     product_variant_unit_id: line.product_variant_unit_id,
     quantity: line.quantity,
     unit_price: line.unit_price,
+    sales_discount_id: line.sales_discount_id ?? null,
     discount_type: line.discount_type,
     discount_value: line.discount_value,
     notes: line.notes.trim() || null,
@@ -1420,6 +1536,9 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
       modifier_option_id: m.modifier_option_id,
       quantity: m.quantity,
     })),
+    ...(buildLineBundleSelectionsPayload(line).length > 0
+      ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
+      : {}),
   }))
 
   const tablePayload =
@@ -1433,6 +1552,16 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
           guest_count: null,
         }
 
+  const discountPayload = {
+    order_discount_id: orderDiscountId.value,
+    voucher_code: voucherCode.value.trim() ? voucherCode.value.trim().toUpperCase() : null,
+    discount_type: orderDiscountType.value,
+    discount_value: Number(orderDiscountValue.value || 0),
+    discount_reason_code_id: authPayload?.discount_reason_code_id ?? null,
+    discount_reason_note: authPayload?.discount_reason_note ?? null,
+    supervisor_pin: authPayload?.supervisor_pin ?? null,
+  }
+
   try {
     const res = resumingHeldId.value
       ? await salesService.completeHeldTransaction(
@@ -1445,8 +1574,7 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
             sales_channel: activeSalesChannelName.value,
             channel_order_ref: orderType.value === 'delivery' ? (channelOrderRef.value.trim() || null) : null,
             ...tablePayload,
-            discount_type: orderDiscountType.value,
-            discount_value: Number(orderDiscountValue.value || 0),
+            ...discountPayload,
             notes: orderNotes.value.trim() || null,
             items: itemsPayload,
             payments: paymentsPayload,
@@ -1464,8 +1592,7 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
             sales_channel: activeSalesChannelName.value,
             channel_order_ref: orderType.value === 'delivery' ? (channelOrderRef.value.trim() || null) : null,
             ...tablePayload,
-            discount_type: orderDiscountType.value,
-            discount_value: Number(orderDiscountValue.value || 0),
+            ...discountPayload,
             notes: orderNotes.value.trim() || null,
             items: itemsPayload,
             payments: paymentsPayload,
@@ -1482,6 +1609,7 @@ async function submitCheckout(paymentsPayload: SalesPaymentPayload[]) {
     selectedTable.value = null
     activeTableOpenTx.value = null
     channelOrderRef.value = ''
+    manualPriceListId.value = undefined
     clearCart()
     await Promise.all([
       syncVisibleStocks({ force: true }),
@@ -1509,6 +1637,7 @@ async function submitHoldBill() {
       sales_channel: activeSalesChannelName.value,
       channel_order_ref: orderType.value === 'delivery' ? (channelOrderRef.value.trim() || null) : null,
       hold_label: holdLabelInput.value.trim() || 'Bill Tertahan',
+      order_discount_id: orderDiscountId.value,
       discount_type: orderDiscountType.value,
       discount_value: Number(orderDiscountValue.value || 0),
       notes: orderNotes.value.trim() || null,
@@ -1516,6 +1645,7 @@ async function submitHoldBill() {
         product_variant_unit_id: line.product_variant_unit_id,
         quantity: line.quantity,
         unit_price: line.unit_price,
+        sales_discount_id: line.sales_discount_id ?? null,
         discount_type: line.discount_type,
         discount_value: line.discount_value,
         notes: line.notes.trim() || null,
@@ -1525,12 +1655,16 @@ async function submitHoldBill() {
           modifier_option_id: m.modifier_option_id,
           quantity: m.quantity,
         })),
+        ...(buildLineBundleSelectionsPayload(line).length > 0
+          ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
+          : {}),
       })),
     })
     holdLabelDialog.value = false
     holdLabelInput.value = ''
     channelOrderRef.value = ''
     toast.success(res.message || 'Transaksi berhasil ditahan.')
+    manualPriceListId.value = undefined
     clearCart()
     await loadHeld()
   } catch (err) {
@@ -1580,6 +1714,7 @@ async function resumeHeldBill(tx: SalesTransaction) {
   if (fullTx.order_type) {
     orderType.value = fullTx.order_type
   }
+  manualPriceListId.value = fullTx.price_list_id ?? undefined
   loadCartFromHeldTransaction(fullTx)
   toast.info(`Melanjutkan bill ${fullTx.hold_label || fullTx.transaction_number}`)
 }
@@ -1640,6 +1775,7 @@ watch(selectedBranchId, (nextBranchId, prevBranchId) => {
   void loadBranchState().then(() => {
     if (cart.value.length > 0) {
       void syncVisibleStocks({ force: true })
+      void evaluateServerPricingNow()
     }
   })
 })
@@ -1688,6 +1824,135 @@ watch(onlyInStock, (enabled) => {
     window.localStorage.setItem('jeevan_pos_only_in_stock', enabled ? '1' : '0')
   }
 })
+
+let pricingEvalTimer: ReturnType<typeof setTimeout> | null = null
+let pricingEvalAbort: AbortController | null = null
+const applyingVoucher = ref(false)
+let skipNextVoucherEvalWatch = false
+
+async function handleApplyVoucher(rawCode: string) {
+  if (applyingVoucher.value) return
+  const clean = rawCode.trim().toUpperCase()
+  skipNextVoucherEvalWatch = true
+  voucherCode.value = clean
+  if (!selectedBranchId.value || cart.value.length === 0) {
+    skipNextVoucherEvalWatch = false
+    return
+  }
+  applyingVoucher.value = true
+  try {
+    await evaluateServerPricingNow()
+  } finally {
+    applyingVoucher.value = false
+    skipNextVoucherEvalWatch = false
+  }
+}
+
+async function loadDiscountOptions() {
+  if (!selectedBranchId.value) return
+  try {
+    const res = await discountService.getPosOptions({
+      branch_id: selectedBranchId.value,
+      order_type: orderType.value,
+    })
+    discountPresets.value = res.discounts ?? []
+    discountReasons.value = res.reasons ?? []
+  } catch {
+    discountPresets.value = []
+    discountReasons.value = []
+  }
+}
+
+async function evaluateServerPricingNow() {
+  if (pricingEvalTimer) {
+    clearTimeout(pricingEvalTimer)
+    pricingEvalTimer = null
+  }
+  if (!selectedBranchId.value || cart.value.length === 0) {
+    if (pricingEvalAbort) pricingEvalAbort.abort()
+    serverPricingPreview.value = null
+    return
+  }
+
+  if (pricingEvalAbort) pricingEvalAbort.abort()
+  pricingEvalAbort = new AbortController()
+  try {
+    const evaluated = await discountService.evaluatePricing(
+      {
+        branch_id: selectedBranchId.value,
+        customer_id: selectedCustomerId.value,
+        price_list_id: activePriceListId.value,
+        order_type: orderType.value,
+        order_discount_id: orderDiscountId.value,
+        voucher_code: voucherCode.value.trim() ? voucherCode.value.trim().toUpperCase() : null,
+        discount_type: orderDiscountType.value,
+        discount_value: Number(orderDiscountValue.value || 0),
+        items: cart.value.map((line) => ({
+          product_variant_unit_id: line.product_variant_unit_id,
+          quantity: line.quantity,
+          sales_discount_id: line.sales_discount_id ?? null,
+          discount_type: line.discount_type,
+          discount_value: line.discount_value,
+          modifiers: (line.modifiers ?? []).map((m) => ({
+            modifier_option_id: m.modifier_option_id,
+            quantity: m.quantity,
+          })),
+          ...(buildLineBundleSelectionsPayload(line).length > 0
+            ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
+            : {}),
+        })),
+      },
+      pricingEvalAbort.signal,
+    )
+    serverPricingPreview.value = evaluated
+  } catch {
+    // Fallback ke kalkulasi lokal pro-rata jika request dibatalkan / offline
+  }
+}
+
+function scheduleServerPricingEvaluation() {
+  if (pricingEvalTimer) clearTimeout(pricingEvalTimer)
+  if (!selectedBranchId.value || cart.value.length === 0) {
+    if (pricingEvalAbort) pricingEvalAbort.abort()
+    serverPricingPreview.value = null
+    return
+  }
+
+  pricingEvalTimer = setTimeout(() => {
+    void evaluateServerPricingNow()
+  }, 180)
+}
+
+watch(
+  () => [selectedBranchId.value, orderType.value],
+  ([branchId]) => {
+    if (branchId) {
+      void loadDiscountOptions()
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [
+    selectedBranchId.value,
+    orderType.value,
+    activePriceListId.value,
+    selectedCustomerId.value,
+    orderDiscountId.value,
+    orderDiscountType.value,
+    orderDiscountValue.value,
+    voucherCode.value,
+    cart.value.map((l) => `${l.key}:${l.quantity}:${l.unit_price}:${l.sales_discount_id ?? ''}:${l.discount_type}:${l.discount_value}`).join('|'),
+  ],
+  () => {
+    if (skipNextVoucherEvalWatch) {
+      skipNextVoucherEvalWatch = false
+      return
+    }
+    scheduleServerPricingEvaluation()
+  },
+)
 
 watch(checkoutDialog, (isOpen) => {
   if (!isOpen) checkoutError.value = ''
@@ -1863,9 +2128,14 @@ onUnmounted(() => {
         v-model:order-type="orderType"
         v-model:delivery-channel-code="selectedDeliveryChannelCode"
         v-model:channel-order-ref="channelOrderRef"
+        v-model:order-discount-id="orderDiscountId"
         v-model:order-discount-type="orderDiscountType"
         v-model:order-discount-value="orderDiscountValue"
+        v-model:voucher-code="voucherCode"
+        :applying-voucher="applyingVoucher"
         v-model:show-order-discount="showOrderDiscount"
+        :discount-presets="discountPresets"
+        :allow-manual-ad-hoc-discount="activeBranchDiscountPolicy.allow_manual_ad_hoc_discount"
         v-model:order-notes="orderNotes"
         v-model:show-order-notes="showOrderNotes"
         v-model:mobile-cart-open="mobileCartOpen"
@@ -1885,6 +2155,8 @@ onUnmounted(() => {
         :show-order-type="posCapabilities.order_type"
         :enabled-order-types="enabledOrderTypes"
         :delivery-channels="deliveryChannels"
+        :price-lists="priceLists"
+        :active-price-list-id="activePriceListId"
         :active-price-list-label="activePriceListLabel"
         :repricing-prices="repricingPrices"
         :payment-flow="paymentFlow"
@@ -1902,14 +2174,18 @@ onUnmounted(() => {
         @select-customer="selectCustomer"
         @open-quick-customer="quickCustomerDialog = true"
         @open-clear-cart="clearCartDialog = true"
+        @select-price-list="handleSelectPriceList"
+        @apply-voucher="handleApplyVoucher"
         @adjust-qty="adjustQty"
         @update-line-qty="updateLineQty"
         @toggle-line-discount="toggleLineDiscount"
         @update-line-discount-type="updateLineDiscountType"
         @update-line-discount-value="updateLineDiscountValue"
+        @select-line-discount-preset="selectLineDiscountPreset"
         @toggle-line-notes="toggleLineNotes"
         @update-line-notes="updateLineNotes"
         @edit-line-modifiers="handleEditLineModifiers"
+        @edit-line-bundle="handleEditLineBundle"
         @change-unit="changeLineUnit"
         @remove-line="removeLine"
         @open-hold="holdLabelDialog = true"
@@ -1932,6 +2208,7 @@ onUnmounted(() => {
       :cart-totals="cartTotals"
       :total-cart-qty="totalCartQty"
       :payment-methods="paymentMethods"
+      :discount-reasons="discountReasons"
       :submitting="checkoutSubmitting"
       :error="checkoutError"
       @submit="submitCheckout"
@@ -2095,6 +2372,17 @@ onUnmounted(() => {
       :initial-quantity="modifierDialogInitialQty"
       :editing-line-key="modifierDialogEditingKey"
       @confirm="handleModifierConfirmed"
+    />
+
+    <PosBundleDialog
+      v-if="bundleDialogOpen"
+      v-model:open="bundleDialogOpen"
+      :item="bundleDialogItem"
+      :initial-selections="bundleDialogInitialSelections"
+      :initial-notes="bundleDialogInitialNotes"
+      :initial-quantity="bundleDialogInitialQty"
+      :editing-line-key="bundleDialogEditingKey"
+      @confirm="handleBundleConfirmed"
     />
 
     <PosTableSelectorSheet

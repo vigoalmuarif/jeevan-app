@@ -52,7 +52,11 @@ const soldOutCount = computed(() => props.catalog.filter((item) => item.is_sold_
 
 const displayedCatalog = computed(() =>
   props.onlyInStock
-    ? props.catalog.filter((item) => !item.is_sold_out && (!item.track_stock || item.on_hand_stock > 0))
+    ? props.catalog.filter((item) => {
+        if (item.is_sold_out) return false
+        const eff = getEffectiveStock(item)
+        return eff === null || eff > 0
+      })
     : props.catalog,
 )
 
@@ -78,11 +82,23 @@ function getProductPlaceholderTone(id: number): string {
   return PRODUCT_PLACEHOLDER_TONES[Math.abs(id) % PRODUCT_PLACEHOLDER_TONES.length]!
 }
 
+function getEffectiveStock(item: PosCatalogItem): number | null {
+  if (item.bundle) {
+    if (item.bundle.bundle_type === 'fixed' && item.available_stock !== null && item.available_stock !== undefined) {
+      return item.available_stock
+    }
+    return null
+  }
+  if (!item.track_stock) return null
+  return item.on_hand_stock
+}
+
 function getStockStatus(item: PosCatalogItem): 'sold_out' | 'untracked' | 'out' | 'low' | 'ok' {
   if (item.is_sold_out) return 'sold_out'
-  if (!item.track_stock) return 'untracked'
-  if (item.on_hand_stock <= 0) return 'out'
-  if (item.on_hand_stock <= 5) return 'low'
+  const eff = getEffectiveStock(item)
+  if (eff === null) return 'untracked'
+  if (eff <= 0) return 'out'
+  if (eff <= 5) return 'low'
   return 'ok'
 }
 
@@ -365,6 +381,13 @@ defineExpose({ focusSearch })
                   {{ item.product_name }}
                 </p>
                 <Badge
+                  v-if="item.bundle"
+                  variant="secondary"
+                  class="h-4 px-1.5 text-[10px] font-semibold shrink-0 bg-primary/10 text-primary border-primary/20"
+                >
+                  {{ item.bundle.bundle_type === 'configurable' ? 'Combo' : 'Paket' }}
+                </Badge>
+                <Badge
                   v-if="item.units.length > 1"
                   variant="secondary"
                   class="hidden md:inline-flex h-4 px-1.5 text-[10px] font-medium shrink-0"
@@ -383,14 +406,14 @@ defineExpose({ focusSearch })
                   class="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums"
                 >
                   <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {{ item.on_hand_stock }}
+                  {{ getEffectiveStock(item) }}
                 </span>
                 <span
                   v-else-if="getStockStatus(item) === 'low'"
                   class="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums"
                 >
                   <span class="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                  Sisa {{ item.on_hand_stock }}
+                  Sisa {{ getEffectiveStock(item) }}
                 </span>
                 <span
                   v-else-if="getStockStatus(item) === 'sold_out'"
@@ -420,14 +443,14 @@ defineExpose({ focusSearch })
               class="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-              {{ item.on_hand_stock }}
+              {{ getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'low'"
               class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-              Sisa {{ item.on_hand_stock }}
+              Sisa {{ getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'sold_out'"
@@ -513,13 +536,13 @@ defineExpose({ focusSearch })
               class="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-background/90 backdrop-blur-xs px-2 py-0.5 text-[10px] font-semibold text-foreground shadow-xs ring-1 ring-black/5 dark:ring-white/10 tabular-nums"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {{ item.on_hand_stock }}
+              {{ getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'low'"
               class="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-semibold text-white shadow-xs tabular-nums"
             >
-              Sisa {{ item.on_hand_stock }}
+              Sisa {{ getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'sold_out'"
@@ -545,6 +568,13 @@ defineExpose({ focusSearch })
               class="absolute top-2 right-2 rounded-full bg-primary text-primary-foreground px-2 py-0.5 text-[11px] font-bold shadow-sm tabular-nums"
             >
               {{ cartQtyByVariant.get(item.product_variant_id) }}×
+            </span>
+
+            <span
+              v-if="item.bundle"
+              class="absolute bottom-1.5 right-2 rounded-md bg-primary/90 text-primary-foreground px-1.5 py-0.5 text-[10px] font-semibold shadow-2xs"
+            >
+              {{ item.bundle.bundle_type === 'configurable' ? 'Combo' : 'Paket' }}
             </span>
 
             <span

@@ -25,11 +25,44 @@ export const purchaseInvoiceService = {
   },
 
   async getInvoiceableReceipts(supplierId: number) {
-    const { data } = await api.get<PurchaseInvoiceReceiptOption[] | { data: PurchaseInvoiceReceiptOption[] }>(
-      '/purchase/goods-receipts/invoiceable',
-      { params: { supplier_id: supplierId } },
-    )
-    return unwrapResource(data)
+    const pageResult = await this.getInvoiceableReceiptsPage(supplierId, { per_page: 100, page: 1 })
+    return pageResult.data
+  },
+
+  async getInvoiceableReceiptsPage(
+    supplierId: number,
+    params?: { search?: string; page?: number; per_page?: number },
+  ): Promise<{
+    data: PurchaseInvoiceReceiptOption[]
+    meta: { current_page: number; last_page: number; per_page: number; total: number }
+  }> {
+    const { data } = await api.get<
+      | PurchaseInvoiceReceiptOption[]
+      | {
+          data: PurchaseInvoiceReceiptOption[]
+          meta?: { current_page: number; last_page: number; per_page: number; total: number }
+        }
+    >('/purchase/goods-receipts/invoiceable', {
+      params: {
+        supplier_id: supplierId,
+        search: params?.search?.trim() || undefined,
+        page: params?.page ?? 1,
+        per_page: params?.per_page ?? 30,
+      },
+    })
+
+    if (Array.isArray(data)) {
+      return {
+        data,
+        meta: { current_page: 1, last_page: 1, per_page: data.length || 30, total: data.length },
+      }
+    }
+
+    const rows = unwrapResource(data)
+    return {
+      data: rows,
+      meta: data.meta ?? { current_page: 1, last_page: 1, per_page: rows.length || 30, total: rows.length },
+    }
   },
 
   async show(id: number) {

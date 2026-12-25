@@ -6,6 +6,7 @@ import { productBrandRoutes } from "./brand.route";
 import { productModifierRoutes } from "./modifier.route";
 import { productPriceListRoutes } from "./price-list.route";
 import { productRecipeRoutes } from "./recipe.route";
+import { productBundleRoutes } from "./bundle.route";
 
 export const productGroupRoutes: RouteRecordRaw[] = [
    {
@@ -14,6 +15,7 @@ export const productGroupRoutes: RouteRecordRaw[] = [
     component: () => import('@/core/layouts/DashboardLayout.vue'),
     children: [
       ...productRoutes,
+      ...productBundleRoutes,
       ...productUnitRoutes,
       ...productCategoryRoutes,
       ...productBrandRoutes,

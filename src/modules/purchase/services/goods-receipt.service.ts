@@ -3,15 +3,25 @@ import type { ServerTableResponse } from '@/core/types/data-table.types'
 import type {
   GoodsReceipt,
   GoodsReceiptListItem,
+  GoodsReceiptListParams,
   GoodsReceiptOptions,
   GoodsReceiptPayload,
   GoodsReceiptProductOption,
+  GoodsReceiptSummary,
 } from '../types/goods-receipt.types'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
 
 export const goodsReceiptService = {
   async getOptions() {
     const { data } = await api.get<{ data: GoodsReceiptOptions }>('/goods-receipts/options')
+    return data.data
+  },
+
+  async getSummary(params?: GoodsReceiptListParams, requestOptions?: { signal?: AbortSignal }) {
+    const { data } = await api.get<{ data: GoodsReceiptSummary }>('/goods-receipts/summary', {
+      params,
+      signal: requestOptions?.signal,
+    })
     return data.data
   },
 
@@ -27,8 +37,10 @@ export const goodsReceiptService = {
     }))
   }) satisfies ComboboxFetcher,
 
-  async show(id: number) {
-    const { data } = await api.get<{ data: GoodsReceipt }>(`/goods-receipts/${id}`)
+  async show(id: number, requestOptions?: { signal?: AbortSignal }) {
+    const { data } = await api.get<{ data: GoodsReceipt }>(`/goods-receipts/${id}`, {
+      signal: requestOptions?.signal,
+    })
     return data.data
   },
 

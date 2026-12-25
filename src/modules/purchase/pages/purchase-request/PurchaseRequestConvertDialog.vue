@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  Alert02Icon,
   DeliveryTruck01Icon,
   PackageCheck,
   ShoppingBag01Icon,
@@ -16,6 +17,7 @@ import { DatePicker } from '@/components/ui/date-picker'
 import { Field, FieldLabel } from '@/components/ui/field'
 import ServerComboBox from '@/components/server-combobox/ServerComboBox.vue'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
+import { useStockLocationOptions } from '@/core/composables/useStockLocationOptions'
 import {
   Dialog,
   DialogContent,
@@ -44,6 +46,12 @@ import type {
   PurchaseRequestOptions,
 } from '../../types/purchase-request.types'
 import type { ApprovedItemsFilter } from '../../services/purchase-request.service'
+import {
+  calculateTaxBreakdown,
+  formatIndonesianDate,
+  multiplyMoneyHalfUp,
+  toLocalIsoDate,
+} from '../../utils/purchase-format'
 
 const router = useRouter()
 const open = defineModel<boolean>('open', { default: false })
@@ -53,8 +61,14 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ converted: [] }>()
 
+const { hasPhysicalWarehouses, locationLabel } = useStockLocationOptions(
+  () => props.options.warehouses,
+  () => props.options.has_physical_warehouses,
+)
+
 const loading = ref(false)
 const itemsLoading = ref(false)
+const hasMoreItems = ref(false)
 const approvedItems = ref<ApprovedPurchaseRequestItem[]>([])
 const itemCatalog = reactive<Record<number, ApprovedPurchaseRequestItem>>({})
 const filters = reactive<ApprovedItemsFilter>({
@@ -75,23 +89,19 @@ type ItemFormState = {
 }
 
 const itemStates = reactive<Record<number, ItemFormState>>({})
-const orderDate = ref<string | null>(new Date().toISOString().slice(0, 10))
+const orderDate = ref<string | null>(toLocalIsoDate())
 const expectedDate = ref<string | null>(null)
 const isTaxInclusive = ref<boolean>(props.options.settings.prices_include_tax ?? false)
 const generalError = ref('')
+const validationErrorMessages = ref<string[]>([])
 
 let loadSequence = 0
 let suppressFilterWatch = false
 
 const currencyFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
 const quantityFormat = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 })
-const dateFormat = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
 
-function formatDateShort(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(`${value}T00:00:00`)
-  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed)
-}
+const activeSupplierIdSet = computed(() => new Set(props.options.suppliers.map(s => s.id)))
 
 function findSupplierCatalog(item: ApprovedPurchaseRequestItem, supplierId: number | null): ApprovedItemSupplierCatalog | null {
   if (!supplierId || !item.supplier_catalogs?.length) return null
@@ -102,13 +112,12 @@ function resolveCatalogPrice(
   item: ApprovedPurchaseRequestItem,
   supplierId: number | null,
 ): { price: number; source: PriceSource } {
-  const conv = Number(item.conversion_rate) || 1
   const catalog = findSupplierCatalog(item, supplierId)
   if (catalog && catalog.contract_price !== null && catalog.contract_price > 0) {
-    return { price: Math.round(catalog.contract_price * conv * 100) / 100, source: 'contract' }
+    return { price: multiplyMoneyHalfUp(item.conversion_rate, catalog.contract_price), source: 'contract' }
   }
   if (catalog && catalog.last_purchase_price !== null && catalog.last_purchase_price > 0) {
-    return { price: Math.round(catalog.last_purchase_price * conv * 100) / 100, source: 'last_purchase' }
+    return { price: multiplyMoneyHalfUp(item.conversion_rate, catalog.last_purchase_price), source: 'last_purchase' }
   }
   return { price: Number(item.estimated_unit_price) || 0, source: 'pr_estimate' }
 }
@@ -149,10 +158,29 @@ function priceWarning(item: ApprovedPurchaseRequestItem): string | null {
   }
   return null
 }
+
 const supplierOptions = computed(() => props.options.suppliers.map(supplier => ({
   value: String(supplier.id),
   label: supplier.code ? `${supplier.name} (${supplier.code})` : supplier.name,
 })))
+
+function supplierOptionsForItem(item: ApprovedPurchaseRequestItem) {
+  const catalogs = item.supplier_catalogs ?? []
+  if (catalogs.length === 0) {
+    return supplierOptions.value
+  }
+  const catalogMap = new Map(catalogs.map(c => [c.supplier_id, c]))
+  return props.options.suppliers
+    .filter(s => catalogMap.has(s.id))
+    .map(s => {
+      const cat = catalogMap.get(s.id)
+      const baseLabel = s.code ? `${s.name} (${s.code})` : s.name
+      return {
+        value: String(s.id),
+        label: cat?.is_preferred ? `${baseLabel} · Utama` : baseLabel,
+      }
+    })
+}
 
 const hasActiveFilters = computed(() =>
   Boolean(
@@ -177,19 +205,40 @@ function maxUnitQuantity(item: ApprovedPurchaseRequestItem): number {
   return Math.floor(rawMax * 10000) / 10000
 }
 
+function resolveInitialSupplierId(item: ApprovedPurchaseRequestItem): number | null {
+  const activeSet = activeSupplierIdSet.value
+  const catalogs = item.supplier_catalogs ?? []
+  const allowedSet = catalogs.length > 0 ? new Set(catalogs.map(c => c.supplier_id)) : null
+
+  const candidates = [item.suggested_supplier_id, item.preferred_supplier_id]
+  for (const cand of candidates) {
+    if (cand && activeSet.has(cand) && (!allowedSet || allowedSet.has(cand))) {
+      return cand
+    }
+  }
+  if (catalogs.length > 0) {
+    const firstActive = catalogs.find(c => activeSet.has(c.supplier_id))
+    return firstActive?.supplier_id ?? null
+  }
+  return null
+}
+
 async function loadApprovedItems() {
   const seq = ++loadSequence
   itemsLoading.value = true
   generalError.value = ''
+  validationErrorMessages.value = []
   try {
-    const rows = await purchaseRequestService.getApprovedItems(filters)
+    const res = await purchaseRequestService.getApprovedItemsWithMeta(filters)
     if (seq !== loadSequence) return
+    const rows = res.data
+    hasMoreItems.value = Boolean(res.meta?.has_more)
     approvedItems.value = rows
     for (const item of rows) {
       itemCatalog[item.purchase_request_item_id] = item
       if (!itemStates[item.purchase_request_item_id]) {
         const maxUnitQty = maxUnitQuantity(item)
-        const initialSupplierId = item.suggested_supplier_id ?? item.preferred_supplier_id ?? null
+        const initialSupplierId = resolveInitialSupplierId(item)
         const resolved = resolveCatalogPrice(item, initialSupplierId)
         itemStates[item.purchase_request_item_id] = {
           selected: props.initialPrId ? item.purchase_request_id === props.initialPrId : false,
@@ -251,9 +300,11 @@ watch(open, isOpen => {
     suppressFilterWatch = true
     resetItemStates()
     clearFilters()
-    orderDate.value = new Date().toISOString().slice(0, 10)
+    hasMoreItems.value = false
+    orderDate.value = toLocalIsoDate()
     expectedDate.value = null
     isTaxInclusive.value = props.options.settings.prices_include_tax ?? false
+    validationErrorMessages.value = []
     if (props.initialPrId) {
       filters.purchase_request_id = props.initialPrId
     }
@@ -262,6 +313,7 @@ watch(open, isOpen => {
   } else {
     loadSequence += 1
     generalError.value = ''
+    validationErrorMessages.value = []
   }
 })
 
@@ -287,23 +339,17 @@ const missingSupplierCount = computed(() =>
 )
 
 function calculateLineTotals(item: ApprovedPurchaseRequestItem, state: ItemFormState) {
-  const gross = (Number(state.unit_quantity) || 0) * (Number(state.unit_price) || 0)
-  const rate = Number(item.tax_rate ?? props.options.settings.default_tax_rate ?? 0) || 0
-  if (rate <= 0) {
-    return { basis: gross, tax: 0, total: gross }
-  }
-  if (isTaxInclusive.value) {
-    const basis = gross / (1 + rate / 100)
-    const tax = gross - basis
-    return { basis, tax, total: gross }
-  }
-  const tax = gross * (rate / 100)
-  return { basis: gross, tax, total: gross + tax }
+  const rate = item.tax_rate ?? props.options.settings.default_tax_rate ?? 0
+  return calculateTaxBreakdown(state.unit_quantity, state.unit_price, rate, isTaxInclusive.value)
 }
 
-const totalEstimatedPO = computed(() =>
-  previewGroups.value.reduce((sum, group) => sum + group.grand_total, 0),
-)
+const totalEstimatedPO = computed(() => {
+  const totalCents = previewGroups.value.reduce(
+    (sum, group) => sum + Math.round(group.grand_total * 100),
+    0,
+  )
+  return totalCents / 100
+})
 
 // Grup berdasarkan (supplier_id, warehouse_id, branch_id) agar atribusi cabang PO tidak tercampur
 const previewGroups = computed(() => {
@@ -314,6 +360,9 @@ const previewGroups = computed(() => {
     warehouse_name: string
     branch_id: number | null
     branch_name: string | null
+    subtotal_cents: number
+    tax_cents: number
+    grand_cents: number
     subtotal: number
     tax_total: number
     grand_total: number
@@ -333,9 +382,12 @@ const previewGroups = computed(() => {
         supplier_id: state.supplier_id,
         supplier_name: supplier?.name ?? `Supplier #${state.supplier_id}`,
         warehouse_id: item.warehouse_id,
-        warehouse_name: item.warehouse_name ?? `Gudang #${item.warehouse_id}`,
+        warehouse_name: item.warehouse_name ?? `${locationLabel.value} #${item.warehouse_id}`,
         branch_id: item.branch_id,
         branch_name: item.branch_name,
+        subtotal_cents: 0,
+        tax_cents: 0,
+        grand_cents: 0,
         subtotal: 0,
         tax_total: 0,
         grand_total: 0,
@@ -343,9 +395,12 @@ const previewGroups = computed(() => {
       }
     }
     const calc = calculateLineTotals(item, state)
-    groups[key].subtotal += calc.basis
-    groups[key].tax_total += calc.tax
-    groups[key].grand_total += calc.total
+    groups[key].subtotal_cents += Math.round(calc.basis * 100)
+    groups[key].tax_cents += Math.round(calc.tax * 100)
+    groups[key].grand_cents += Math.round(calc.total * 100)
+    groups[key].subtotal = groups[key].subtotal_cents / 100
+    groups[key].tax_total = groups[key].tax_cents / 100
+    groups[key].grand_total = groups[key].grand_cents / 100
     groups[key].items.push({ item, state })
   }
 
@@ -365,15 +420,21 @@ const displayedItems = computed(() => {
 const selectedCount = computed(() => selectedEntries.value.length)
 
 const allVisibleSelected = computed(() =>
-  approvedItems.value.length > 0 &&
-  approvedItems.value.every(item => itemStates[item.purchase_request_item_id]?.selected === true),
+  displayedItems.value.length > 0 &&
+  displayedItems.value.every(item => itemStates[item.purchase_request_item_id]?.selected === true),
 )
 
 function toggleSelectAll(checked: boolean) {
-  for (const item of approvedItems.value) {
+  if (!checked) {
+    for (const state of Object.values(itemStates)) {
+      state.selected = false
+    }
+    return
+  }
+  for (const item of displayedItems.value) {
     const state = itemStates[item.purchase_request_item_id]
     if (state) {
-      state.selected = checked
+      state.selected = true
     }
   }
 }
@@ -451,6 +512,7 @@ async function handleConvert() {
 
   loading.value = true
   generalError.value = ''
+  validationErrorMessages.value = []
 
   const payload: ConvertPurchaseRequestPayload = {
     groups: previewGroups.value.map((group): ConvertOrderGroupPayload => ({
@@ -486,7 +548,10 @@ async function handleConvert() {
     emit('converted')
     open.value = false
   } catch (error) {
-    generalError.value = normalizeError(error).message
+    const normalized = normalizeError(error)
+    generalError.value = normalized.message
+    const detailMsgs = Object.values(normalized.errors).filter(Boolean)
+    validationErrorMessages.value = Array.from(new Set(detailMsgs))
   } finally {
     loading.value = false
   }
@@ -499,7 +564,7 @@ async function handleConvert() {
       <!-- Sticky Full-Bleed Header -->
       <DialogHeader class="shrink-0 border-b bg-muted/20 px-6 py-4 pr-12 text-left">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
+          <div class="flex min-w-0 items-center gap-3">
             <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <HugeiconsIcon :icon="PackageCheck" aria-hidden="true" />
             </div>
@@ -522,14 +587,29 @@ async function handleConvert() {
       <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div class="flex flex-col gap-5">
           <Alert v-if="generalError" variant="destructive">
+            <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
             <AlertTitle>Terjadi kesalahan</AlertTitle>
-            <AlertDescription>{{ generalError }}</AlertDescription>
+            <AlertDescription class="flex flex-col gap-1">
+              <span>{{ generalError }}</span>
+              <ul v-if="validationErrorMessages.length > 0" class="list-disc pl-4 text-xs">
+                <li v-for="msg in validationErrorMessages" :key="msg">{{ msg }}</li>
+              </ul>
+            </AlertDescription>
           </Alert>
 
           <Alert v-if="missingSupplierCount > 0" variant="destructive">
+            <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
             <AlertTitle>Supplier Belum Dipilih</AlertTitle>
             <AlertDescription>
               {{ missingSupplierCount }} item yang dicentang belum memiliki supplier. Pilih supplier terlebih dahulu agar seluruh item terpilih dapat dibuatkan PO.
+            </AlertDescription>
+          </Alert>
+
+          <Alert v-if="hasMoreItems" variant="default">
+            <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+            <AlertTitle>Daftar Item Dibatasi</AlertTitle>
+            <AlertDescription>
+              Menampilkan 200 item disetujui pertama. Gunakan filter No. PR, {{ locationLabel.toLowerCase() }}, cabang, atau produk di bawah untuk mempersempit hasil.
             </AlertDescription>
           </Alert>
 
@@ -564,7 +644,7 @@ async function handleConvert() {
               <div class="flex h-8 w-full items-center gap-2 rounded-lg border border-primary/20 bg-primary/[0.06] px-3 text-xs text-muted-foreground">
                 <span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
                 <span>
-                  Draft PO otomatis dikelompokkan per <strong class="font-medium text-foreground">Supplier &amp; Gudang</strong>. Diskon &amp; pajak khusus dapat disesuaikan di Draft PO.
+                  Draft PO otomatis dikelompokkan per <strong class="font-medium text-foreground">Supplier &amp; {{ hasPhysicalWarehouses ? 'Gudang' : 'Outlet' }}</strong>. Diskon &amp; pajak khusus dapat disesuaikan di Draft PO.
                 </span>
               </div>
             </div>
@@ -585,14 +665,16 @@ async function handleConvert() {
                   </Button>
                 </div>
                 <div class="flex items-center gap-3 text-xs">
-                  <button
+                  <Button
                     v-if="hasActiveFilters"
                     type="button"
-                    class="font-medium text-primary hover:underline"
+                    variant="link"
+                    size="xs"
+                    class="h-auto p-0"
                     @click="clearFilters"
                   >
                     Reset filter
-                  </button>
+                  </Button>
                   <span class="text-muted-foreground tabular-nums">
                     <strong class="font-semibold text-foreground">{{ selectedCount }}</strong> dari {{ displayedItems.length }} item dipilih
                   </span>
@@ -617,9 +699,9 @@ async function handleConvert() {
                   :fetcher="filterFetchers.warehouse_id"
                   value-key="id"
                   label-key="label"
-                  placeholder="Semua gudang"
-                  search-placeholder="Cari gudang..."
-                  empty-text="Gudang tidak ditemukan."
+                  :placeholder="hasPhysicalWarehouses ? 'Semua gudang' : 'Semua outlet'"
+                  :search-placeholder="`Cari ${locationLabel.toLowerCase()}...`"
+                  :empty-text="`${locationLabel} tidak ditemukan.`"
                   @update:model-value="value => filters.warehouse_id = value ? Number(value) : null"
                 />
                 <ServerComboBox
@@ -653,202 +735,202 @@ async function handleConvert() {
             </div>
 
             <div v-else-if="displayedItems.length === 0" class="flex flex-col items-center justify-center py-14 text-center text-muted-foreground">
-              <HugeiconsIcon :icon="ShoppingBag01Icon" class="mb-2.5 size-10 opacity-35" />
+              <HugeiconsIcon :icon="ShoppingBag01Icon" class="mb-2.5 size-10 opacity-35" aria-hidden="true" />
               <p class="text-sm font-medium text-foreground">Tidak ada item Purchase Request yang siap dipesan</p>
               <p class="mt-0.5 text-xs">Pastikan Purchase Request sudah disetujui dan masih memiliki sisa kuantitas.</p>
             </div>
 
             <div v-else class="max-h-[46vh] overflow-x-auto overflow-y-auto overscroll-contain">
-                  <table class="w-full min-w-[1040px] border-collapse text-left text-sm">
-                    <thead class="sticky top-0 z-10 border-b bg-muted/95 text-xs font-medium text-muted-foreground backdrop-blur-xs">
-                      <tr>
-                        <th class="w-11 px-3 py-2.5 text-center">
-                          <Checkbox
-                            :model-value="allVisibleSelected"
-                            aria-label="Pilih semua item"
-                            @update:model-value="checked => toggleSelectAll(checked === true)"
-                          />
-                        </th>
-                        <th class="px-3 py-2.5">Dokumen PR</th>
-                        <th class="px-3 py-2.5">Produk / Varian</th>
-                        <th class="px-3 py-2.5 text-right">Sisa PR</th>
-                        <th class="w-52 px-3 py-2.5">Qty Pesan</th>
-                        <th class="w-56 px-3 py-2.5">Supplier</th>
-                        <th class="w-44 px-3 py-2.5 text-right">Harga Beli</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y">
-                      <tr
-                        v-for="item in displayedItems"
-                        :key="item.purchase_request_item_id"
-                        class="transition-colors"
-                        :class="itemStates[item.purchase_request_item_id]?.selected ? 'bg-primary/[0.04]' : 'hover:bg-muted/20'"
-                      >
-                        <td class="px-3 py-3 text-center align-middle">
-                          <Checkbox
-                            :model-value="itemStates[item.purchase_request_item_id]?.selected === true"
-                            :aria-label="`Pilih ${item.product_name}`"
-                            @update:model-value="checked => setItemSelected(item.purchase_request_item_id, checked)"
-                          />
-                        </td>
-                        <td class="px-3 py-3 align-middle whitespace-nowrap">
-                          <p class="text-xs font-semibold text-foreground tabular-nums">{{ item.document_number }}</p>
-                          <p class="text-[11px] text-muted-foreground">{{ item.warehouse_name }}</p>
-                          <p
-                            v-if="item.required_date"
-                            class="text-[11px] text-muted-foreground tabular-nums"
-                          >
-                            Butuh: {{ formatDateShort(item.required_date) }}
-                          </p>
-                        </td>
-                        <td class="px-3 py-3 align-middle">
-                          <p class="text-sm font-medium leading-snug text-foreground">{{ item.product_name }}</p>
-                          <p class="text-xs text-muted-foreground tabular-nums">
-                            {{ item.variant_name ? `${item.variant_name} · ` : '' }}SKU {{ item.sku }}
-                          </p>
-                        </td>
-                        <td class="px-3 py-3 text-right align-middle whitespace-nowrap">
-                          <p class="text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                            {{ quantityFormat.format(maxUnitQuantity(item)) }} {{ item.unit_code || 'unit' }}
-                          </p>
-                          <p
-                            v-if="Number(item.conversion_rate) > 1"
-                            class="text-[11px] text-muted-foreground tabular-nums"
-                          >
-                            {{ quantityFormat.format(Number(item.remaining_base_quantity)) }} dasar
-                          </p>
-                        </td>
-                        <td class="px-3 py-3 align-middle">
-                          <div class="flex items-center gap-1.5">
-                            <NumberField
-                              class="w-full min-w-[116px] flex-1"
-                              :model-value="
-                                itemStates[item.purchase_request_item_id]?.unit_quantity === ''
-                                  ? undefined
-                                  : Number(itemStates[item.purchase_request_item_id]?.unit_quantity ?? 0)
-                              "
-                              :min="0"
-                              :max="maxUnitQuantity(item)"
-                              :step="1"
-                              :format-options="{ maximumFractionDigits: 4 }"
-                              locale="id-ID"
-                              :disabled="!itemStates[item.purchase_request_item_id]?.selected"
-                              @update:model-value="val => setItemQuantity(item.purchase_request_item_id, val)"
-                            >
-                              <NumberFieldContent>
-                                <NumberFieldDecrement />
-                                <NumberFieldInput placeholder="0" class="tabular-nums" />
-                                <NumberFieldIncrement />
-                              </NumberFieldContent>
-                            </NumberField>
-                            <span
-                              class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/40 px-2 text-xs font-medium text-muted-foreground select-none"
-                              :class="!itemStates[item.purchase_request_item_id]?.selected && 'opacity-50'"
-                            >
-                              {{ item.unit_code || 'unit' }}
-                            </span>
-                          </div>
-                          <p
-                            v-if="moqWarning(item)"
-                            class="mt-1 text-[11px] text-amber-600 dark:text-amber-400"
-                          >
-                            {{ moqWarning(item) }}
-                          </p>
-                        </td>
-                        <td class="px-3 py-3 align-middle">
-                          <ComboboxSelect
-                            :model-value="itemStates[item.purchase_request_item_id]?.supplier_id ? String(itemStates[item.purchase_request_item_id]?.supplier_id) : ''"
-                            :options="supplierOptions"
-                            placeholder="Pilih supplier"
-                            search-placeholder="Cari supplier..."
-                            :disabled="!itemStates[item.purchase_request_item_id]?.selected"
-                            @update:model-value="val => setItemSupplier(item.purchase_request_item_id, val)"
-                          />
-                        </td>
-                        <td class="px-3 py-3 text-right align-middle">
-                          <MoneyInput
-                            :model-value="itemStates[item.purchase_request_item_id]?.unit_price ?? 0"
-                            class="text-right"
-                            placeholder="0"
-                            :disabled="!itemStates[item.purchase_request_item_id]?.selected"
-                            @update:model-value="val => setItemPrice(item.purchase_request_item_id, val)"
-                          />
-                          <p
-                            v-if="priceSourceLabel(itemStates[item.purchase_request_item_id]?.price_source)"
-                            class="mt-1 text-[11px] text-muted-foreground"
-                          >
-                            {{ priceSourceLabel(itemStates[item.purchase_request_item_id]?.price_source) }}
-                          </p>
-                          <p
-                            v-if="priceWarning(item)"
-                            class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400"
-                          >
-                            {{ priceWarning(item) }}
-                          </p>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <!-- Preview Purchase Order yang akan dibuat -->
-              <section v-if="previewGroups.length > 0" class="flex flex-col gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-4">
-                <div class="flex items-center justify-between gap-2">
-                  <h4 class="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <HugeiconsIcon :icon="ShoppingBag01Icon" class="size-4 text-primary" aria-hidden="true" />
-                    Rencana Dokumen Purchase Order
-                  </h4>
-                  <Badge variant="secondary" class="tabular-nums">
-                    {{ previewGroups.length }} Dokumen PO
-                  </Badge>
-                </div>
-                <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div
-                    v-for="(grp, idx) in previewGroups"
-                    :key="idx"
-                    class="flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-card text-xs text-card-foreground shadow-2xs"
+              <table class="w-full min-w-[1040px] border-collapse text-left text-sm">
+                <thead class="sticky top-0 z-10 border-b bg-muted/95 text-xs font-medium text-muted-foreground backdrop-blur-xs">
+                  <tr>
+                    <th class="w-11 px-3 py-2.5 text-center">
+                      <Checkbox
+                        :model-value="allVisibleSelected"
+                        aria-label="Pilih semua item"
+                        @update:model-value="checked => toggleSelectAll(checked === true)"
+                      />
+                    </th>
+                    <th class="px-3 py-2.5">Dokumen PR</th>
+                    <th class="px-3 py-2.5">Produk / Varian</th>
+                    <th class="px-3 py-2.5 text-right">Sisa PR</th>
+                    <th class="w-52 px-3 py-2.5">Qty Pesan</th>
+                    <th class="w-56 px-3 py-2.5">Supplier</th>
+                    <th class="w-44 px-3 py-2.5 text-right">Harga Beli</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">
+                  <tr
+                    v-for="item in displayedItems"
+                    :key="item.purchase_request_item_id"
+                    class="transition-colors"
+                    :class="itemStates[item.purchase_request_item_id]?.selected ? 'bg-primary/[0.04]' : 'hover:bg-muted/20'"
                   >
-                    <div class="flex items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2.5">
-                      <span class="flex items-center gap-1.5 font-semibold text-foreground">
-                        <HugeiconsIcon :icon="DeliveryTruck01Icon" class="size-3.5 text-primary" />
-                        {{ grp.supplier_name }}
-                      </span>
-                      <div class="flex items-center gap-1">
-                        <Badge variant="outline" class="bg-card text-[11px] font-normal">{{ grp.warehouse_name }}</Badge>
-                        <Badge v-if="grp.branch_name" variant="secondary" class="text-[11px] font-normal">{{ grp.branch_name }}</Badge>
-                      </div>
-                    </div>
-                    <div class="flex flex-1 flex-col gap-1.5 px-3.5 py-2.5 text-muted-foreground">
-                      <div
-                        v-for="entry in grp.items"
-                        :key="entry.item.purchase_request_item_id"
-                        class="flex items-center justify-between gap-3"
+                    <td class="px-3 py-3 text-center align-middle">
+                      <Checkbox
+                        :model-value="itemStates[item.purchase_request_item_id]?.selected === true"
+                        :aria-label="`Pilih ${item.product_name}`"
+                        @update:model-value="checked => setItemSelected(item.purchase_request_item_id, checked)"
+                      />
+                    </td>
+                    <td class="px-3 py-3 align-middle whitespace-nowrap">
+                      <p class="text-xs font-semibold text-foreground tabular-nums">{{ item.document_number }}</p>
+                      <p class="text-[11px] text-muted-foreground">{{ item.warehouse_name }}</p>
+                      <p
+                        v-if="item.required_date"
+                        class="text-[11px] text-muted-foreground tabular-nums"
                       >
-                        <span class="truncate text-foreground/90">{{ entry.item.product_name }}</span>
-                        <span class="shrink-0 tabular-nums">
-                          {{ quantityFormat.format(Number(entry.state.unit_quantity) || 0) }} {{ entry.item.unit_code }} × {{ currencyFormat.format(Number(entry.state.unit_price) || 0) }}
+                        Butuh: {{ formatIndonesianDate(item.required_date) }}
+                      </p>
+                    </td>
+                    <td class="px-3 py-3 align-middle">
+                      <p class="text-sm font-medium leading-snug text-foreground">{{ item.product_name }}</p>
+                      <p class="text-xs text-muted-foreground tabular-nums">
+                        {{ item.variant_name ? `${item.variant_name} · ` : '' }}SKU {{ item.sku }}
+                      </p>
+                    </td>
+                    <td class="px-3 py-3 text-right align-middle whitespace-nowrap">
+                      <p class="text-xs font-semibold text-foreground tabular-nums">
+                        {{ quantityFormat.format(maxUnitQuantity(item)) }} {{ item.unit_code || 'unit' }}
+                      </p>
+                      <p
+                        v-if="Number(item.conversion_rate) > 1"
+                        class="text-[11px] text-muted-foreground tabular-nums"
+                      >
+                        {{ quantityFormat.format(Number(item.remaining_base_quantity)) }} dasar
+                      </p>
+                    </td>
+                    <td class="px-3 py-3 align-middle">
+                      <div class="flex items-center gap-1.5">
+                        <NumberField
+                          class="w-full min-w-[116px] flex-1"
+                          :model-value="
+                            itemStates[item.purchase_request_item_id]?.unit_quantity === ''
+                              ? undefined
+                              : Number(itemStates[item.purchase_request_item_id]?.unit_quantity ?? 0)
+                          "
+                          :min="0"
+                          :max="maxUnitQuantity(item)"
+                          :step="1"
+                          :format-options="{ maximumFractionDigits: 4 }"
+                          locale="id-ID"
+                          :disabled="!itemStates[item.purchase_request_item_id]?.selected"
+                          @update:model-value="val => setItemQuantity(item.purchase_request_item_id, val)"
+                        >
+                          <NumberFieldContent>
+                            <NumberFieldDecrement />
+                            <NumberFieldInput placeholder="0" class="tabular-nums" />
+                            <NumberFieldIncrement />
+                          </NumberFieldContent>
+                        </NumberField>
+                        <span
+                          class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/40 px-2 text-xs font-medium text-muted-foreground select-none"
+                          :class="!itemStates[item.purchase_request_item_id]?.selected && 'opacity-50'"
+                        >
+                          {{ item.unit_code || 'unit' }}
                         </span>
                       </div>
-                    </div>
-                    <div class="flex flex-col gap-1 border-t bg-muted/20 px-3.5 py-2">
-                      <div
-                        v-if="grp.tax_total > 0"
-                        class="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums"
+                      <p
+                        v-if="moqWarning(item)"
+                        class="mt-1 text-[11px] text-destructive"
                       >
-                        <span>Pajak (PPN){{ isTaxInclusive ? ' (Inklusif)' : '' }}</span>
-                        <span>{{ currencyFormat.format(Math.round(grp.tax_total)) }}</span>
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <span class="text-muted-foreground">Estimasi Total PO</span>
-                        <span class="text-sm font-semibold text-primary tabular-nums">
-                          {{ currencyFormat.format(Math.round(grp.grand_total)) }}
-                        </span>
-                      </div>
-                    </div>
+                        {{ moqWarning(item) }}
+                      </p>
+                    </td>
+                    <td class="px-3 py-3 align-middle">
+                      <ComboboxSelect
+                        :model-value="itemStates[item.purchase_request_item_id]?.supplier_id ? String(itemStates[item.purchase_request_item_id]?.supplier_id) : ''"
+                        :options="supplierOptionsForItem(item)"
+                        placeholder="Pilih supplier"
+                        search-placeholder="Cari supplier..."
+                        :disabled="!itemStates[item.purchase_request_item_id]?.selected"
+                        @update:model-value="val => setItemSupplier(item.purchase_request_item_id, val)"
+                      />
+                    </td>
+                    <td class="px-3 py-3 text-right align-middle">
+                      <MoneyInput
+                        :model-value="itemStates[item.purchase_request_item_id]?.unit_price ?? 0"
+                        class="text-right"
+                        placeholder="0"
+                        :disabled="!itemStates[item.purchase_request_item_id]?.selected"
+                        @update:model-value="val => setItemPrice(item.purchase_request_item_id, val)"
+                      />
+                      <p
+                        v-if="priceSourceLabel(itemStates[item.purchase_request_item_id]?.price_source)"
+                        class="mt-1 text-[11px] text-muted-foreground"
+                      >
+                        {{ priceSourceLabel(itemStates[item.purchase_request_item_id]?.price_source) }}
+                      </p>
+                      <p
+                        v-if="priceWarning(item)"
+                        class="mt-0.5 text-[11px] text-destructive"
+                      >
+                        {{ priceWarning(item) }}
+                      </p>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Preview Purchase Order yang akan dibuat -->
+          <section v-if="previewGroups.length > 0" class="flex flex-col gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-4">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <HugeiconsIcon :icon="ShoppingBag01Icon" class="size-4 text-primary" aria-hidden="true" />
+                Rencana Dokumen Purchase Order
+              </h4>
+              <Badge variant="secondary" class="tabular-nums">
+                {{ previewGroups.length }} Dokumen PO
+              </Badge>
+            </div>
+            <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div
+                v-for="(grp, idx) in previewGroups"
+                :key="idx"
+                class="flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-card text-xs text-card-foreground shadow-2xs"
+              >
+                <div class="flex items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2.5">
+                  <span class="flex items-center gap-1.5 font-semibold text-foreground">
+                    <HugeiconsIcon :icon="DeliveryTruck01Icon" class="size-3.5 text-primary" aria-hidden="true" />
+                    {{ grp.supplier_name }}
+                  </span>
+                  <div class="flex items-center gap-1">
+                    <Badge variant="outline" class="bg-card text-[11px] font-normal">{{ grp.warehouse_name }}</Badge>
+                    <Badge v-if="grp.branch_name" variant="secondary" class="text-[11px] font-normal">{{ grp.branch_name }}</Badge>
                   </div>
                 </div>
-              </section>
+                <div class="flex flex-1 flex-col gap-1.5 px-3.5 py-2.5 text-muted-foreground">
+                  <div
+                    v-for="entry in grp.items"
+                    :key="entry.item.purchase_request_item_id"
+                    class="flex items-center justify-between gap-3"
+                  >
+                    <span class="truncate text-foreground/90">{{ entry.item.product_name }}</span>
+                    <span class="shrink-0 tabular-nums">
+                      {{ quantityFormat.format(Number(entry.state.unit_quantity) || 0) }} {{ entry.item.unit_code }} × {{ currencyFormat.format(Number(entry.state.unit_price) || 0) }}
+                    </span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-1 border-t bg-muted/20 px-3.5 py-2">
+                  <div
+                    v-if="grp.tax_total > 0"
+                    class="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums"
+                  >
+                    <span>Pajak (PPN){{ isTaxInclusive ? ' (Inklusif)' : '' }}</span>
+                    <span>{{ currencyFormat.format(Math.round(grp.tax_total)) }}</span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">Estimasi Total PO</span>
+                    <span class="text-sm font-semibold text-primary tabular-nums">
+                      {{ currencyFormat.format(Math.round(grp.grand_total)) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 

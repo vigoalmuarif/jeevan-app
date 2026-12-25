@@ -148,7 +148,7 @@ const statusIcon = computed(() => {
           <div>
             <span class="font-bold">Dokumen ini telah dibatalkan (void):</span>
             <span class="ml-1">{{ returnData?.void_reason || 'Tanpa keterangan' }}</span>
-            <span v-if="returnData?.voided_at" class="ml-1.5 font-mono text-[11px] opacity-90">
+            <span v-if="returnData?.voided_at" class="ml-1.5 font-sans tracking-tight tabular-nums text-[11px] opacity-90">
               ({{ formatDateTime(returnData.voided_at) }})
             </span>
           </div>
@@ -179,7 +179,7 @@ const statusIcon = computed(() => {
           </div>
           <div>
             <span class="text-muted-foreground block text-xs">Rujukan Penerimaan (GR)</span>
-            <span class="font-semibold flex items-center gap-1.5 mt-0.5 text-foreground font-mono">
+            <span class="font-semibold flex items-center gap-1.5 mt-0.5 text-foreground font-sans tracking-tight tabular-nums">
               <HugeiconsIcon :icon="File01Icon" class="h-3.5 w-3.5 text-primary" />
               {{ returnData?.goods_receipt?.document_number ?? '—' }}
             </span>
@@ -213,7 +213,7 @@ const statusIcon = computed(() => {
           </div>
           <div v-if="returnData?.purchase_invoice_number" class="col-span-2">
             <span class="text-muted-foreground block text-xs">Faktur Pembelian yang Dipotong</span>
-            <span class="font-semibold mt-0.5 block text-primary font-mono">
+            <span class="font-semibold mt-0.5 block text-primary font-sans tracking-tight tabular-nums">
               {{ returnData.purchase_invoice_number }}
             </span>
           </div>
@@ -228,7 +228,7 @@ const statusIcon = computed(() => {
             </div>
             <div>
               <span class="text-muted-foreground block">No. Referensi</span>
-              <span class="font-semibold font-mono">{{ returnData.refund_reference_number || '—' }}</span>
+              <span class="font-semibold font-sans tracking-tight tabular-nums">{{ returnData.refund_reference_number || '—' }}</span>
             </div>
             <div>
               <span class="text-muted-foreground block">Tanggal Terima Dana</span>
@@ -254,7 +254,7 @@ const statusIcon = computed(() => {
             >
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <span class="text-muted-foreground font-mono">#{{ idx + 1 }} · SKU {{ item.sku }}</span>
+                  <span class="text-muted-foreground font-sans tracking-tight tabular-nums">#{{ idx + 1 }} · SKU {{ item.sku }}</span>
                   <div class="font-bold text-sm text-foreground">{{ item.product_name }}</div>
                   <div v-if="item.variant_name" class="text-muted-foreground">{{ item.variant_name }}</div>
                 </div>
@@ -295,7 +295,7 @@ const statusIcon = computed(() => {
                     <div class="font-semibold text-foreground">{{ item.product_name }}</div>
                     <div class="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
                       <span v-if="item.variant_name" class="font-medium text-foreground/80">{{ item.variant_name }} ·</span>
-                      <span class="font-mono text-muted-foreground/90">SKU: {{ item.sku }}</span>
+                      <span class="font-sans tracking-tight tabular-nums text-muted-foreground/90">SKU: {{ item.sku }}</span>
                     </div>
                   </td>
                   <td class="py-3 px-4 text-right font-bold text-foreground">
@@ -361,9 +361,10 @@ const statusIcon = computed(() => {
           </Button>
         </template>
         <PurchasePdfActions
+          v-if="returnData?.id"
           type="return"
-          :document-id="returnData?.id"
-          :document-number="returnData?.document_number"
+          :document-id="returnData.id"
+          :document-number="returnData.document_number"
         />
       </DialogFooter>
     </DialogContent>

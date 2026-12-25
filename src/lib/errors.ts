@@ -23,12 +23,14 @@ export type NormalizedError =
       type: "forbidden";
       status: 403;
       message: string;
+      errorCode?: string;
       errors: Record<string, string>;
     }
   | {
       type: "server";
       status: number;
       message: string;
+      errorCode?: string;
       errors: Record<string, string>;
     }
   | {
@@ -51,7 +53,8 @@ export function normalizeError(error: unknown): NormalizedError {
 
     const status = error.response.status;
     const data = error.response.data;
-    const backendMessage = data?.message;
+    const backendMessage = data?.message ?? data?.error?.message;
+    const errorCode = typeof data?.error?.code === "string" ? data.error.code : undefined;
 
     if (status === 422) {
       // Flatten: { field: string[] } → { field: string }
@@ -84,6 +87,7 @@ export function normalizeError(error: unknown): NormalizedError {
         type: "forbidden",
         status: 403,
         message: backendMessage ?? "Akses ditolak.",
+        errorCode,
         errors: {},
       };
     }
@@ -92,6 +96,7 @@ export function normalizeError(error: unknown): NormalizedError {
       type: "server",
       status,
       message: backendMessage ?? "Terjadi kesalahan pada server.",
+      errorCode,
       errors: {},
     };
   }

@@ -4,7 +4,7 @@ import type { WarehouseInfo, WarehouseOption, WarehousePayload } from '@/core/ty
 
 export const warehouseService = {
   async getData() {
-    const { data } = await api.get<ServerTableResponse<WarehouseInfo>>('/warehousees')
+    const { data } = await api.get<ServerTableResponse<WarehouseInfo>>('/warehouses')
     return data
   },
 

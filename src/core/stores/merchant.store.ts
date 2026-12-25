@@ -27,6 +27,15 @@ export const useMerchantStore = defineStore("merchant", {
     hasModule: (state) => (moduleKey: string): boolean => {
       return state.activeModules.includes(moduleKey);
     },
+    accessMode: (state): 'full' | 'grace_period' | 'read_only' => {
+      return state.subscription?.access_mode ?? 'full';
+    },
+    isInGracePeriod: (state): boolean => {
+      return Boolean(state.subscription?.is_in_grace_period);
+    },
+    isReadOnly: (state): boolean => {
+      return Boolean(state.subscription?.is_read_only);
+    },
   },
 
   actions: {
@@ -55,6 +64,9 @@ export const useMerchantStore = defineStore("merchant", {
         }
         if (Array.isArray(data?.entitled_modules)) {
           this.activeModules = data.entitled_modules;
+        }
+        if (data?.subscription !== undefined) {
+          this.subscription = data.subscription;
         }
         return data;
       } catch (err) {

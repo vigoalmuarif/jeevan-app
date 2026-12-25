@@ -183,7 +183,7 @@ function remove(value: string | number) {
 </script>
 
 <template>
-  <div class="space-y-2">
+  <div class="flex flex-col gap-2">
     <Popover :open="open" @update:open="handleOpenChange">
       <PopoverTrigger as-child>
         <Button
@@ -195,13 +195,12 @@ function remove(value: string | number) {
           :aria-invalid="ariaInvalid || undefined"
           :class="
             cn(
-              'w-full justify-between font-normal',
-              !modelValue.length && 'text-muted-foreground',
+              'w-full justify-between text-sm font-normal',
               props.class,
             )
           "
         >
-          <span class="truncate">
+          <span :class="cn('truncate text-sm font-normal', modelValue.length ? 'text-foreground' : 'text-muted-foreground')">
             {{
               modelValue.length
                 ? `${modelValue.length} ${selectedLabel}`
@@ -257,7 +256,7 @@ function remove(value: string | number) {
                 v-for="option in options"
                 :key="String(option[valueKey])"
                 :value="String(option[valueKey])"
-                class="hover:bg-muted/80"
+                :class="cn('text-sm font-normal', isSelected(option[valueKey] as string | number) && 'font-medium text-foreground')"
                 @select="toggle(option as TOption)"
               >
                 <div class="min-w-0 flex-1">
@@ -285,7 +284,7 @@ function remove(value: string | number) {
         v-for="item in visibleItems"
         :key="String(item.value)"
         variant="secondary"
-        class="gap-1 pr-1"
+        class="gap-1 pr-1 font-normal"
       >
         <span class="max-w-44 truncate">{{ item.label }}</span>
         <button

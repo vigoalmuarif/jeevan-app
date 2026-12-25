@@ -17,6 +17,8 @@ export interface PriceListItem {
   name: string;
   code?: string | null;
   default_markup_percent?: number | null;
+  rounding_unit?: number | null;
+  rounding_mode?: "nearest" | "up" | "down" | null;
   description?: string | null;
   is_default: boolean;
   is_active: boolean;

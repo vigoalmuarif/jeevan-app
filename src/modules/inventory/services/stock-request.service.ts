@@ -2,20 +2,57 @@ import api from '@/core/api/axios'
 import type { ServerTableResponse } from '@/core/types/data-table.types'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
 import type {
+  ConvertToPurchaseRequestPayload,
+  ConvertToTransferPayload,
+  LowStockSuggestion,
   StockRequest,
   StockRequestListItem,
   StockRequestOptions,
   StockRequestPayload,
   StockRequestProductOption,
-  LowStockSuggestion,
-  ConvertToTransferPayload,
+  StockRequestSummary,
 } from '../types/stock-request.types'
 import type { StockTransfer } from '../types/stock-transfer.types'
+
+function triggerCsvDownload(blob: Blob, fallbackName: string, contentDisposition?: string) {
+  let filename = fallbackName
+  if (contentDisposition) {
+    const match = /filename="?([^";]+)"?/i.exec(contentDisposition)
+    if (match?.[1]) {
+      filename = match[1]
+    }
+  }
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
 
 export const stockRequestService = {
   async getOptions() {
     const { data } = await api.get<StockRequestOptions>('/stock-requests/options')
     return data
+  },
+
+  async getSummary(params?: Record<string, unknown>) {
+    const { data } = await api.get<{ data: StockRequestSummary }>('/stock-requests/summary', { params })
+    return data.data
+  },
+
+  async exportCsv(params?: Record<string, unknown>) {
+    const response = await api.get<Blob>('/stock-requests/export', {
+      params,
+      responseType: 'blob',
+    })
+    triggerCsvDownload(
+      response.data,
+      `permintaan-stok-${new Date().toISOString().slice(0, 10)}.csv`,
+      response.headers['content-disposition'],
+    )
   },
 
   searchProductOptions: (async (search, params, options) => {
@@ -60,7 +97,14 @@ export const stockRequestService = {
     return data.data
   },
 
-  async approve(id: number, approvedItems?: Array<{ item_id: number; approved_base_quantity: number }>) {
+  async approve(
+    id: number,
+    approvedItems?: Array<{
+      item_id: number
+      approved_unit_quantity?: number
+      approved_base_quantity?: number
+    }>,
+  ) {
     const { data } = await api.post<{ data: StockRequest }>(`/stock-requests/${id}/approve`, {
       approved_items: approvedItems,
     })
@@ -85,6 +129,21 @@ export const stockRequestService = {
     return data
   },
 
+  async convertToPurchaseRequest(id: number, payload: ConvertToPurchaseRequestPayload) {
+    const { data } = await api.post<{
+      message: string
+      data: {
+        id: number
+        document_number: string
+        status: string
+        request_date: string | null
+        required_date: string | null
+        warehouse_id: number
+      }
+    }>(`/stock-requests/${id}/convert-to-purchase-request`, payload)
+    return data
+  },
+
   async getData(params?: Record<string, unknown>) {
     const { data } = await api.get<ServerTableResponse<StockRequestListItem>>('/stock-requests', {
       params,
@@ -92,4 +151,3 @@ export const stockRequestService = {
     return data
   },
 }
-

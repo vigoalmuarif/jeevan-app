@@ -98,6 +98,16 @@ export interface ProductUnitConversion {
 
 export type ProductType = 'product' | 'raw_material' | 'semi_finished' | 'service'
 
+export interface SelectedSupplierItem {
+    id: number
+    code?: string
+    name: string
+    contact_person?: string | null
+    phone?: string | null
+    email?: string | null
+    address?: string | null
+}
+
 export interface Product {
     id: number
     type: ProductType
@@ -119,6 +129,16 @@ export interface Product {
     can_be_sold: boolean
     can_be_purchased?: boolean
     is_taxable: boolean
+    tax_id?: number | null
+    tax?: {
+        id: number
+        code: string
+        name: string
+        rate: number
+        type: 'exclusive' | 'inclusive'
+        scope: 'sales' | 'purchase' | 'both'
+        is_active: boolean
+    } | null
     tax_rate?: number | string | null
     min_stock?: number | string | null
     weight?: number | string | null

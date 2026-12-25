@@ -10,11 +10,13 @@ const props = withDefaults(defineProps<{
   inputClass?: string
   allowDecimal?: boolean
   maxFractionDigits?: number
+  ariaInvalid?: boolean
 }>(), {
   disabled: false,
   placeholder: "0",
   allowDecimal: false,
   maxFractionDigits: 2,
+  ariaInvalid: false,
 })
 
 const emit = defineEmits<{
@@ -166,6 +168,7 @@ watch(
       ]"
       :placeholder="placeholder"
       :disabled="disabled"
+      :aria-invalid="ariaInvalid || undefined"
       @input="onInput"
       @focus="onFocus"
       @blur="onBlur"

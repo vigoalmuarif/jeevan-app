@@ -12,11 +12,28 @@ export interface PurchaseInvoiceListItem {
   due_date: string | null
   status: PurchaseInvoiceStatus
   payment_status: PurchaseInvoicePaymentStatus
+  matching_status?: 'matched' | 'variance_within_tolerance' | 'variance_exceeded'
+  price_variance_total?: number | string
   grand_total: number | string
   paid_amount: number | string
   balance_amount: number | string
   is_overdue: boolean
   created_at: string
+}
+
+export interface PurchaseInvoiceReceiptItemOption {
+  id: number
+  product_name: string | null
+  variant_name: string | null
+  unit_name: string | null
+  unit_quantity: number | string
+  unit_price: number | string
+  tax_rate: number | string
+  tax_amount: number | string
+  discount_amount: number | string
+  allocated_discount_amount: number | string
+  subtotal: number | string
+  line_total: number | string
 }
 
 export interface PurchaseInvoiceReceiptOption {
@@ -25,10 +42,12 @@ export interface PurchaseInvoiceReceiptOption {
   receipt_date: string
   delivery_note_number: string | null
   warehouse_name: string | null
+  is_tax_inclusive?: boolean
   items_subtotal: number | string
   discount_amount: number | string
   tax_amount: number | string
   grand_total: number | string
+  items?: PurchaseInvoiceReceiptItemOption[]
 }
 
 export interface PurchaseInvoiceReceipt {

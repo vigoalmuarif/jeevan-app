@@ -81,6 +81,45 @@ export const salesRoutes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/sales/discounts',
+    name: 'sales.discounts',
+    meta: { requiresAuth: true, module: 'sales', breadcrumb: 'Master Diskon' },
+    children: [
+      {
+        path: '',
+        name: 'sales.discounts.index',
+        meta: { requiresAuth: true, module: 'sales', permission: 'sales.discount.manage' },
+        component: () => import('@/modules/sales/pages/discount/SalesDiscountPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/promotions',
+    name: 'sales.promotions',
+    meta: { requiresAuth: true, module: 'sales', breadcrumb: 'Promo Otomatis' },
+    children: [
+      {
+        path: '',
+        name: 'sales.promotions.index',
+        meta: { requiresAuth: true, module: 'sales', permission: 'sales.promotion.view' },
+        component: () => import('@/modules/sales/pages/promotion/PromotionPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/vouchers',
+    name: 'sales.vouchers',
+    meta: { requiresAuth: true, module: 'sales', breadcrumb: 'Voucher' },
+    children: [
+      {
+        path: '',
+        name: 'sales.vouchers.index',
+        meta: { requiresAuth: true, module: 'sales', permission: 'sales.voucher.view' },
+        component: () => import('@/modules/sales/pages/voucher/VoucherPage.vue'),
+      },
+    ],
+  },
+  {
     path: '/sales/settings',
     name: 'sales.settings',
     redirect: { name: 'settings.index', query: { tab: 'pos' } },

@@ -1,26 +1,40 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
 import {
-  Boxes,
-  CircleDollarSign,
-  Images,
-  Package,
-  Plus,
-  Ruler,
-  Sparkles,
-  Tag,
-  Trash2,
-  Truck,
-  Upload,
-  X,
-} from "@lucide/vue";
+  Add01Icon,
+  Cancel01Icon,
+  CubeIcon,
+  Delete02Icon,
+  DeliveryTruck01Icon,
+  DollarCircleIcon,
+  Image01Icon,
+  PackageIcon,
+  RulerIcon,
+  SparklesIcon,
+  Tag01Icon,
+  Upload01Icon,
+} from "@hugeicons/core-free-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "@/components/ui/number-field";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import MoneyInput from "@/components/ui/input-group/MoneyInput.vue";
 import ComboboxSelect from "@/components/ui/combobox/ComboboxSelect.vue";
 import ServerComboBox from "@/components/server-combobox/ServerComboBox.vue";
@@ -31,17 +45,15 @@ import type {
   Product,
   ProductImage,
   ProductVariant,
+  SelectedSupplierItem,
   Unit,
 } from "@/core/types/product.types";
 import { brandService } from "../../services/brand.service";
 import { categoryService } from "../../services/category.service";
 import { supplierService } from "@/modules/partner/services/supplier.service";
-import type { SelectedSupplierItem } from "./ProductSuppliersTab.vue";
-import type { VariantDraft } from "./ProductVariantsTab.vue";
-
-const AsyncProductVariantsTab = defineAsyncComponent(
-  () => import("./ProductVariantsTab.vue"),
-);
+import { taxService } from "@/modules/settings/services/tax.service";
+import type { TaxItem } from "@/modules/settings/types/tax.types";
+import ProductVariantsTab, { type VariantDraft } from "./ProductVariantsTab.vue";
 
 export interface ProductDetailFormState {
   type: "product" | "raw_material" | "semi_finished" | "service";
@@ -54,6 +66,7 @@ export interface ProductDetailFormState {
   can_be_sold: boolean;
   can_be_purchased: boolean;
   is_taxable: boolean;
+  tax_id: number | null;
   tax_rate: number | "";
   min_stock: number | "";
   weight: number | "";
@@ -88,6 +101,7 @@ const emit = defineEmits<{
   "update:mode": [value: "simple" | "variants"];
   "update:errors": [value: Record<string, string>];
   refreshProduct: [];
+  productUpdated: [product: Product];
   addSupplier: [supplier: SelectedSupplierItem];
   removeSupplier: [supplierId: number];
   selectImages: [event: Event];
@@ -95,7 +109,6 @@ const emit = defineEmits<{
   removeSelectedImage: [index: number];
 }>();
 
-const showAdditionalUnits = ref(false);
 const supplierPickerValue = ref<number | null>(null);
 const isDraggingImages = ref(false);
 
@@ -109,6 +122,11 @@ const productTypes = [
     value: "raw_material" as const,
     label: "Bahan Baku",
     desc: "Bahan produksi & resep",
+  },
+  {
+    value: "semi_finished" as const,
+    label: "Barang Setengah Jadi",
+    desc: "Olahan dapur / sub-resep",
   },
   {
     value: "service" as const,
@@ -183,20 +201,74 @@ function messageFor(key: string) {
   return props.errors[key] ?? "";
 }
 
+const skuError = computed(
+  () => messageFor("sku") || messageFor("variants.0.sku"),
+);
+
+const baseUnitError = computed(
+  () => messageFor("base_unit_id") || messageFor("variants.0.base_unit_id"),
+);
+
 function selectProductType(
-  type: "product" | "raw_material" | "service",
+  type: "product" | "raw_material" | "semi_finished" | "service",
 ) {
   if (props.isEdit) return;
   props.form.type = type;
   if (type === "service") {
     props.form.track_stock = false;
+    props.form.can_be_sold = true;
+    props.form.can_be_purchased = false;
     emit("update:mode", "simple");
   } else if (type === "raw_material") {
     props.form.can_be_sold = false;
+    props.form.can_be_purchased = true;
+    props.form.track_stock = true;
+  } else if (type === "semi_finished") {
+    props.form.can_be_sold = false;
+    props.form.can_be_purchased = false;
     props.form.track_stock = true;
   } else {
     props.form.can_be_sold = true;
+    props.form.can_be_purchased = true;
     props.form.track_stock = true;
+  }
+}
+
+const salesTaxes = ref<TaxItem[]>([]);
+
+onMounted(async () => {
+  try {
+    salesTaxes.value = await taxService.options("sales");
+  } catch {
+    salesTaxes.value = [];
+  }
+});
+
+const taxSelectOptions = computed(() => [
+  { value: "manual", label: "Tarif Manual" },
+  ...salesTaxes.value.map((tax) => ({
+    value: String(tax.id),
+    label: `${tax.name} (${tax.rate}% · ${tax.type === "inclusive" ? "Inklusif" : "Eksklusif"})`,
+  })),
+]);
+
+const selectedTaxOptionValue = computed(() =>
+  props.form.tax_id !== null && props.form.tax_id !== undefined
+    ? String(props.form.tax_id)
+    : "manual",
+);
+
+function handleSelectTaxMaster(val: string | number) {
+  const key = String(val);
+  if (key === "manual") {
+    props.form.tax_id = null;
+    return;
+  }
+  const taxId = Number(key);
+  const picked = salesTaxes.value.find((t) => t.id === taxId);
+  props.form.tax_id = Number.isFinite(taxId) ? taxId : null;
+  if (picked) {
+    props.form.tax_rate = Number(picked.rate);
   }
 }
 
@@ -222,7 +294,6 @@ function generateAutoSku() {
 function addSimpleAdditionalUnit() {
   const master = props.form.variants[0];
   if (!master) return;
-  showAdditionalUnits.value = true;
   master.additional_units.push({
     unit_id: "",
     conversion_value: "",
@@ -266,16 +337,16 @@ function onDropImages(event: DragEvent) {
 <template>
   <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
     <!-- PRIMARY LEFT COLUMN (65%) -->
-    <div class="space-y-6 lg:col-span-8">
+    <div class="min-w-0 space-y-6 lg:col-span-8">
       <!-- 1. IDENTITAS PRODUK -->
       <section class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6">
         <div class="mb-5 flex items-center justify-between gap-3">
           <div>
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
-              <Package class="size-4 text-primary" />
+            <h2 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="PackageIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
               Identitas Produk
             </h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
               Nama, jenis, dan deskripsi yang tampil di katalog & kasir POS.
             </p>
           </div>
@@ -289,7 +360,9 @@ function onDropImages(event: DragEvent) {
                 ? "Jasa"
                 : form.type === "raw_material"
                   ? "Bahan Baku"
-                  : "Produk Jadi"
+                  : form.type === "semi_finished"
+                    ? "Barang Setengah Jadi"
+                    : "Produk Jadi"
             }}
           </Badge>
         </div>
@@ -297,14 +370,13 @@ function onDropImages(event: DragEvent) {
         <div class="space-y-5">
           <!-- Jenis Produk Segmented Cards (Create mode) -->
           <div v-if="!isEdit" class="space-y-2">
-            <FieldLabel class="text-xs font-medium text-muted-foreground">
-              Jenis Produk
-            </FieldLabel>
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <FieldLabel>Jenis Produk</FieldLabel>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
               <button
                 v-for="item in productTypes"
                 :key="item.value"
                 type="button"
+                :aria-pressed="form.type === item.value"
                 class="flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition-all"
                 :class="
                   form.type === item.value
@@ -324,9 +396,7 @@ function onDropImages(event: DragEvent) {
           </div>
 
           <Field :data-invalid="!!messageFor('name')">
-            <FieldLabel for="product-name" class="text-xs font-medium">
-              Nama Produk <span class="text-destructive">*</span>
-            </FieldLabel>
+            <FieldLabel for="product-name" required>Nama Produk</FieldLabel>
             <Input
               id="product-name"
               v-model="form.name"
@@ -334,21 +404,20 @@ function onDropImages(event: DragEvent) {
               maxlength="255"
               autofocus
               placeholder="Contoh: Kopi Susu Aren 250ml"
-              class="h-10 text-sm"
             />
-            <FieldError>{{ messageFor("name") }}</FieldError>
+            <FieldError v-if="messageFor('name')">
+              {{ messageFor("name") }}
+            </FieldError>
           </Field>
 
           <Field>
-            <FieldLabel for="product-description" class="text-xs font-medium">
-              Deskripsi <span class="font-normal text-muted-foreground">(opsional)</span>
-            </FieldLabel>
+            <FieldLabel for="product-description" optional>Deskripsi</FieldLabel>
             <Textarea
               id="product-description"
               v-model="form.description"
               rows="2"
               placeholder="Catatan singkat, komposisi, atau informasi tambahan produk..."
-              class="resize-none text-sm"
+              class="resize-none"
             />
           </Field>
         </div>
@@ -359,23 +428,24 @@ function onDropImages(event: DragEvent) {
         v-if="!isEdit && (mode === 'simple' || form.type === 'service')"
         class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6"
       >
-        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
-              <CircleDollarSign class="size-4 text-primary" />
+        <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <h2 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="DollarCircleIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
               Harga, SKU &amp; Satuan
             </h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
               Atur kode SKU, satuan dasar, biaya modal, dan harga jual standar.
             </p>
           </div>
 
           <div
             v-if="form.type !== 'service'"
-            class="inline-flex items-center rounded-lg border border-border/70 bg-muted/50 p-0.5"
+            class="inline-flex shrink-0 items-center rounded-lg border border-border/70 bg-muted/50 p-0.5"
           >
             <button
               type="button"
+              :aria-pressed="mode === 'simple'"
               class="rounded-md px-2.5 py-1 text-xs font-medium transition-all"
               :class="
                 mode === 'simple'
@@ -388,6 +458,7 @@ function onDropImages(event: DragEvent) {
             </button>
             <button
               type="button"
+              :aria-pressed="mode === 'variants'"
               class="rounded-md px-2.5 py-1 text-xs font-medium transition-all"
               :class="
                 mode === 'variants'
@@ -402,17 +473,15 @@ function onDropImages(event: DragEvent) {
         </div>
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field :data-invalid="!!messageFor('sku')">
-            <div class="flex items-center justify-between">
-              <FieldLabel for="sku" class="text-xs font-medium">
-                Kode Produk (SKU) <span class="text-destructive">*</span>
-              </FieldLabel>
+          <Field :data-invalid="!!skuError">
+            <div class="flex items-center justify-between gap-2">
+              <FieldLabel for="sku" required>Kode Produk (SKU)</FieldLabel>
               <button
                 type="button"
-                class="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 @click="generateAutoSku"
               >
-                <Sparkles class="size-3" />
+                <HugeiconsIcon :icon="SparklesIcon" class="size-3" aria-hidden="true" />
                 Buat Otomatis
               </button>
             </div>
@@ -422,16 +491,14 @@ function onDropImages(event: DragEvent) {
               required
               maxlength="255"
               placeholder="Contoh: KOP-ARN-250"
-              class="h-10 text-sm"
+              :aria-invalid="!!skuError"
             />
-            <FieldError>{{ messageFor("sku") }}</FieldError>
+            <FieldError v-if="skuError">{{ skuError }}</FieldError>
           </Field>
 
-          <Field :data-invalid="!!messageFor('base_unit_id')">
-            <FieldLabel for="base-unit" class="text-xs font-medium">
-              Satuan Dasar <span class="text-destructive">*</span>
-            </FieldLabel>
-            <div v-if="loadingUnits" class="flex h-10 items-center gap-2 rounded-md border px-3 text-xs text-muted-foreground">
+          <Field :data-invalid="!!baseUnitError">
+            <FieldLabel for="base-unit" required>Satuan Dasar</FieldLabel>
+            <div v-if="loadingUnits" class="flex h-8 items-center gap-2 rounded-lg border px-3 text-xs text-muted-foreground">
               <Spinner class="size-3.5" /> Memuat satuan…
             </div>
             <ComboboxSelect
@@ -441,21 +508,18 @@ function onDropImages(event: DragEvent) {
               :options="baseUnitOptions"
               placeholder="Pilih satuan (Pcs, Cup, Kg...)"
               search-placeholder="Cari satuan..."
+              :aria-invalid="!!baseUnitError"
             />
-            <FieldError>{{ messageFor("base_unit_id") }}</FieldError>
+            <FieldError v-if="baseUnitError">{{ baseUnitError }}</FieldError>
           </Field>
 
           <Field>
-            <FieldLabel for="cost" class="text-xs font-medium">
-              Harga Modal (HPP)
-            </FieldLabel>
+            <FieldLabel for="cost">Harga Modal (HPP)</FieldLabel>
             <MoneyInput id="cost" v-model="form.cost" />
           </Field>
 
           <Field>
-            <FieldLabel for="default-price" class="text-xs font-medium">
-              Harga Jual Dasar
-            </FieldLabel>
+            <FieldLabel for="default-price">Harga Jual Dasar</FieldLabel>
             <MoneyInput id="default-price" v-model="form.default_price" />
           </Field>
         </div>
@@ -489,16 +553,14 @@ function onDropImages(event: DragEvent) {
 
         <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field :data-invalid="!!(messageFor('variants.0.barcode') || messageFor('barcode'))">
-            <FieldLabel for="barcode" class="text-xs font-medium">
-              Barcode <span class="font-normal text-muted-foreground">(opsional)</span>
-            </FieldLabel>
+            <FieldLabel for="barcode" optional>Barcode</FieldLabel>
             <Input
               id="barcode"
               v-model="form.barcode"
               placeholder="Scan atau ketik kode barcode..."
-              class="h-10 text-sm"
+              :aria-invalid="!!(messageFor('variants.0.barcode') || messageFor('barcode'))"
             />
-            <FieldError>
+            <FieldError v-if="messageFor('variants.0.barcode') || messageFor('barcode')">
               {{ messageFor("variants.0.barcode") || messageFor("barcode") }}
             </FieldError>
           </Field>
@@ -510,10 +572,10 @@ function onDropImages(event: DragEvent) {
           class="mt-5 rounded-xl border border-border/70 bg-muted/20 p-3.5"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <Ruler class="size-4 text-primary" />
+            <div class="flex items-center gap-2.5">
+              <HugeiconsIcon :icon="RulerIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
               <div>
-                <p class="text-xs font-semibold text-foreground">
+                <p class="text-sm font-semibold leading-snug text-foreground">
                   Satuan Tambahan / Konversi
                   <span
                     v-if="(form.variants[0]?.additional_units.length ?? 0) > 0"
@@ -522,7 +584,7 @@ function onDropImages(event: DragEvent) {
                     ({{ form.variants[0]?.additional_units.length }})
                   </span>
                 </p>
-                <p class="text-[11px] text-muted-foreground">
+                <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                   Opsional — misal jual per Dus (1 Dus = 12 Pcs) atau Lusin.
                 </p>
               </div>
@@ -531,105 +593,148 @@ function onDropImages(event: DragEvent) {
               type="button"
               variant="outline"
               size="sm"
-              class="h-8 text-xs"
               @click="addSimpleAdditionalUnit"
             >
-              <Plus class="mr-1 size-3.5" />
+              <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" aria-hidden="true" />
               Tambah Satuan
             </Button>
           </div>
 
           <div
-            v-if="showAdditionalUnits && (form.variants[0]?.additional_units.length ?? 0) > 0"
-            class="mt-3 space-y-2.5"
+            v-if="(form.variants[0]?.additional_units.length ?? 0) > 0"
+            class="mt-3 flex flex-col gap-3"
           >
             <div
               v-for="(extra, idx) in form.variants[0]?.additional_units ?? []"
               :key="idx"
-              class="grid grid-cols-1 gap-2.5 rounded-lg border border-border/75 bg-card p-3 sm:grid-cols-12 sm:items-end"
+              class="flex flex-col gap-3 rounded-lg border border-border/75 bg-card p-3.5"
             >
-              <Field class="sm:col-span-3">
-                <FieldLabel class="text-[11px]">Satuan</FieldLabel>
-                <ComboboxSelect
-                  v-model="extra.unit_id"
-                  :options="
-                    units
-                      .filter((u) => u.id !== Number(form.base_unit_id))
-                      .map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))
-                  "
-                  placeholder="Pilih"
-                  search-placeholder="Cari..."
-                />
-              </Field>
-              <Field class="sm:col-span-2">
-                <FieldLabel class="text-[11px]">Isi (Konversi)</FieldLabel>
-                <Input
-                  v-model.number="extra.conversion_value"
-                  type="number"
-                  min="0.0001"
-                  step="any"
-                  placeholder="12"
-                  class="h-9 text-xs tabular-nums"
-                />
-              </Field>
-              <Field class="sm:col-span-3">
-                <FieldLabel class="text-[11px]">HPP Satuan</FieldLabel>
-                <MoneyInput v-model="extra.cost" />
-              </Field>
-              <Field class="sm:col-span-3">
-                <FieldLabel class="text-[11px]">Harga Jual</FieldLabel>
-                <MoneyInput v-model="extra.default_price" />
-              </Field>
-              <div class="flex justify-end sm:col-span-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-muted-foreground">
+                  Satuan Tambahan #{{ idx + 1 }}
+                </span>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
-                  class="size-9 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  size="icon-sm"
+                  class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  aria-label="Hapus satuan tambahan"
                   @click="removeSimpleAdditionalUnit(idx)"
                 >
-                  <Trash2 class="size-4" />
+                  <HugeiconsIcon :icon="Delete02Icon" aria-hidden="true" />
                 </Button>
               </div>
+              <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                <Field :data-invalid="!!messageFor(`variants.0.additional_units.${idx}.unit_id`)">
+                  <FieldLabel required>Satuan</FieldLabel>
+                  <ComboboxSelect
+                    v-model="extra.unit_id"
+                    :options="
+                      units
+                        .filter(
+                          (u) =>
+                            u.id !== Number(form.base_unit_id) &&
+                            !(form.variants[0]?.additional_units ?? []).some(
+                              (other, otherIdx) =>
+                                otherIdx !== idx && Number(other.unit_id) === u.id,
+                            ),
+                        )
+                        .map((u) => ({ value: u.id, label: `${u.name} (${u.code})` }))
+                    "
+                    placeholder="Pilih satuan"
+                    search-placeholder="Cari satuan..."
+                  />
+                  <FieldError v-if="messageFor(`variants.0.additional_units.${idx}.unit_id`)">
+                    {{ messageFor(`variants.0.additional_units.${idx}.unit_id`) }}
+                  </FieldError>
+                </Field>
+                <Field :data-invalid="!!messageFor(`variants.0.additional_units.${idx}.conversion_value`)">
+                  <FieldLabel required>Isi Konversi</FieldLabel>
+                  <NumberField
+                    :model-value="extra.conversion_value === '' ? undefined : Number(extra.conversion_value)"
+                    :min="0"
+                    :step="1"
+                    :format-options="{ maximumFractionDigits: 4 }"
+                    locale="id-ID"
+                    @update:model-value="
+                      (val) => {
+                        extra.conversion_value =
+                          val === undefined || Number.isNaN(val) ? '' : val;
+                      }
+                    "
+                  >
+                    <NumberFieldContent>
+                      <NumberFieldDecrement />
+                      <NumberFieldInput placeholder="12" class="tabular-nums" />
+                      <NumberFieldIncrement />
+                    </NumberFieldContent>
+                  </NumberField>
+                  <FieldDescription class="text-xs">
+                    1
+                    {{ units.find((u) => u.id === Number(extra.unit_id))?.code || "Satuan" }}
+                    = ?
+                    {{ units.find((u) => u.id === Number(form.base_unit_id))?.code || "Dasar" }}
+                  </FieldDescription>
+                  <FieldError v-if="messageFor(`variants.0.additional_units.${idx}.conversion_value`)">
+                    {{ messageFor(`variants.0.additional_units.${idx}.conversion_value`) }}
+                  </FieldError>
+                </Field>
+                <Field>
+                  <FieldLabel>Harga Modal (HPP)</FieldLabel>
+                  <MoneyInput v-model="extra.cost" />
+                </Field>
+                <Field>
+                  <FieldLabel>Harga Jual</FieldLabel>
+                  <MoneyInput v-model="extra.default_price" />
+                </Field>
+                <Field :data-invalid="!!messageFor(`variants.0.additional_units.${idx}.barcode`)">
+                  <FieldLabel optional>Barcode</FieldLabel>
+                  <Input
+                    v-model="extra.barcode"
+                    placeholder="Scan atau ketik barcode..."
+                    :aria-invalid="!!messageFor(`variants.0.additional_units.${idx}.barcode`)"
+                  />
+                  <FieldError v-if="messageFor(`variants.0.additional_units.${idx}.barcode`)">
+                    {{ messageFor(`variants.0.additional_units.${idx}.barcode`) }}
+                  </FieldError>
+                </Field>
+              </div>
             </div>
+            <FieldError v-if="messageFor('variants.0.additional_units')">
+              {{ messageFor("variants.0.additional_units") }}
+            </FieldError>
           </div>
         </div>
       </section>
 
-      <!-- MULTI-VARIANT OR EDIT VARIANTS (Lazy Async Component) -->
-      <div v-else class="space-y-3">
-        <Suspense>
-          <AsyncProductVariantsTab
-            :form="form as any"
-            :mode="mode"
-            :is-edit="isEdit"
-            :managed-product="managedProduct"
-            :active-variants="activeVariants"
-            :inactive-variants="inactiveVariants"
-            :units="units"
-            :loading-units="loadingUnits"
-            :errors="errors"
-            @update:mode="emit('update:mode', $event)"
-            @update:errors="emit('update:errors', $event)"
-            @refresh-product="emit('refreshProduct')"
-          />
-          <template #fallback>
-            <div class="flex h-40 items-center justify-center gap-2 rounded-2xl border bg-card text-xs text-muted-foreground">
-              <Spinner class="size-4" /> Memuat editor varian &amp; satuan…
-            </div>
-          </template>
-        </Suspense>
+      <!-- MULTI-VARIANT OR EDIT VARIANTS -->
+      <div v-else class="min-w-0 space-y-3">
+        <ProductVariantsTab
+          :form="form"
+          :mode="mode"
+          :is-edit="isEdit"
+          :managed-product="managedProduct"
+          :active-variants="activeVariants"
+          :inactive-variants="inactiveVariants"
+          :units="units"
+          :loading-units="loadingUnits"
+          :errors="errors"
+          @update:mode="emit('update:mode', $event)"
+          @update:errors="emit('update:errors', $event)"
+          @refresh-product="emit('refreshProduct')"
+          @product-updated="emit('productUpdated', $event)"
+        />
       </div>
 
       <!-- 3. MEDIA / FOTO PRODUK -->
       <section class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6">
         <div class="mb-4 flex items-center justify-between gap-2">
           <div>
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
-              <Images class="size-4 text-primary" />
+            <h2 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="Image01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
               Foto Produk
             </h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
               Format JPG, PNG, atau WEBP (maks. 5 MB per gambar). Gambar pertama menjadi sampul utama.
             </p>
           </div>
@@ -663,7 +768,7 @@ function onDropImages(event: DragEvent) {
               :aria-label="`Hapus ${image.original_name || 'gambar produk'}`"
               @click="emit('removeExistingImage', image)"
             >
-              <X class="size-3.5" />
+              <HugeiconsIcon :icon="Cancel01Icon" class="size-3.5" aria-hidden="true" />
             </button>
           </div>
 
@@ -690,7 +795,7 @@ function onDropImages(event: DragEvent) {
               :aria-label="`Hapus ${image.file.name}`"
               @click="emit('removeSelectedImage', index)"
             >
-              <X class="size-3.5" />
+              <HugeiconsIcon :icon="Cancel01Icon" class="size-3.5" aria-hidden="true" />
             </button>
           </div>
 
@@ -698,7 +803,7 @@ function onDropImages(event: DragEvent) {
           <label
             v-if="imageCount < 5"
             for="product-images-input"
-            class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed text-center transition-all"
+            class="relative flex aspect-square cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-dashed text-center transition-all"
             :class="
               isDraggingImages
                 ? 'border-primary bg-primary/10 text-primary'
@@ -709,10 +814,10 @@ function onDropImages(event: DragEvent) {
             @drop.prevent="onDropImages"
           >
             <div class="flex size-8 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Upload class="size-4" />
+              <HugeiconsIcon :icon="Upload01Icon" class="size-4" aria-hidden="true" />
             </div>
             <span class="px-2 text-[11px] font-medium">Unggah Foto</span>
-            <Input
+            <input
               id="product-images-input"
               class="sr-only"
               type="file"
@@ -729,74 +834,75 @@ function onDropImages(event: DragEvent) {
       </section>
     </div>
 
-    <!-- SECONDARY RIGHT SIDEBAR (35% STICKY) -->
-    <aside class="space-y-5 lg:sticky lg:top-20 lg:col-span-4">
+    <!-- SECONDARY RIGHT SIDEBAR (35%) -->
+    <aside class="min-w-0 space-y-6 lg:col-span-4">
       <!-- A. STATUS & VISIBILITAS -->
       <section class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs">
-        <h3 class="mb-3.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Status &amp; Visibilitas
-        </h3>
+        <div class="mb-4 space-y-1">
+          <h3 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+            Status &amp; Visibilitas
+          </h3>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            Atur kanal penjualan, pembelian, dan status aktif.
+          </p>
+        </div>
         <div class="space-y-4">
-          <div class="flex items-start justify-between gap-3">
-            <div class="space-y-0.5">
-              <FieldLabel
-                for="product-can-be-sold"
-                class="cursor-pointer text-sm font-medium text-foreground"
-              >
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel for="product-can-be-sold" class="cursor-pointer">
                 Tampilkan di Kasir
               </FieldLabel>
-              <p class="text-[11px] leading-relaxed text-muted-foreground">
+              <FieldDescription class="text-xs">
                 Matikan jika barang ini hanya untuk pemakaian internal atau bahan baku dapur.
-              </p>
-            </div>
+              </FieldDescription>
+            </FieldContent>
             <Switch id="product-can-be-sold" v-model="form.can_be_sold" />
-          </div>
+          </Field>
 
           <Separator />
-          <div class="flex items-start justify-between gap-3">
-            <div class="space-y-0.5">
-              <FieldLabel
-                for="product-can-be-purchased"
-                class="cursor-pointer text-sm font-medium text-foreground"
-              >
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel for="product-can-be-purchased" class="cursor-pointer">
                 Dapat Dibeli (PR &amp; PO)
               </FieldLabel>
-              <p class="text-[11px] leading-relaxed text-muted-foreground">
+              <FieldDescription class="text-xs">
                 Matikan jika produk ini hasil racikan/resep sendiri dan tidak dibeli langsung dari supplier.
-              </p>
-            </div>
+              </FieldDescription>
+            </FieldContent>
             <Switch id="product-can-be-purchased" v-model="form.can_be_purchased" />
-          </div>
+          </Field>
 
           <template v-if="isEdit">
             <Separator />
-            <div class="flex items-start justify-between gap-3">
-              <div class="space-y-0.5">
-                <FieldLabel
-                  for="product-active"
-                  class="cursor-pointer text-sm font-medium text-foreground"
-                >
+            <Field orientation="horizontal">
+              <FieldContent>
+                <FieldLabel for="product-active" class="cursor-pointer">
                   Status Produk Aktif
                 </FieldLabel>
-                <p class="text-[11px] text-muted-foreground">
+                <FieldDescription class="text-xs">
                   Nonaktifkan untuk menyembunyikan dari transaksi baru.
-                </p>
-              </div>
+                </FieldDescription>
+              </FieldContent>
               <Switch id="product-active" v-model="form.is_active" />
-            </div>
+            </Field>
           </template>
         </div>
       </section>
 
       <!-- B. ORGANISASI KATALOG -->
       <section class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs">
-        <h3 class="mb-3.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          <Tag class="size-3.5 text-primary" />
-          Organisasi Katalog
-        </h3>
+        <div class="mb-4 space-y-1">
+          <h3 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+            <HugeiconsIcon :icon="Tag01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+            Organisasi Katalog
+          </h3>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            Kelompokkan produk berdasarkan kategori dan merek.
+          </p>
+        </div>
         <div class="space-y-4">
           <Field :data-invalid="!!messageFor('category_ids')">
-            <FieldLabel class="text-xs font-medium">Kategori</FieldLabel>
+            <FieldLabel>Kategori</FieldLabel>
             <ServerMultiComboBox
               v-model="form.category_ids"
               :fetcher="categoryFetcher"
@@ -808,13 +914,13 @@ function onDropImages(event: DragEvent) {
               selected-label="kategori dipilih"
               :aria-invalid="!!messageFor('category_ids')"
             />
-            <FieldError>{{ messageFor("category_ids") }}</FieldError>
+            <FieldError v-if="messageFor('category_ids')">
+              {{ messageFor("category_ids") }}
+            </FieldError>
           </Field>
 
           <Field :data-invalid="!!messageFor('brand_id')">
-            <FieldLabel for="product-brand" class="text-xs font-medium">
-              Merek <span class="font-normal text-muted-foreground">(opsional)</span>
-            </FieldLabel>
+            <FieldLabel for="product-brand" optional>Merek</FieldLabel>
             <ServerComboBox
               v-model="brandModel"
               :fetcher="brandFetcher"
@@ -825,102 +931,151 @@ function onDropImages(event: DragEvent) {
               empty-text="Merek tidak ditemukan."
               :aria-invalid="!!messageFor('brand_id')"
             />
-            <FieldError>{{ messageFor("brand_id") }}</FieldError>
+            <FieldError v-if="messageFor('brand_id')">
+              {{ messageFor("brand_id") }}
+            </FieldError>
           </Field>
         </div>
       </section>
 
       <!-- C. STOK & PAJAK -->
       <section class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs">
-        <h3 class="mb-3.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          <Boxes class="size-3.5 text-primary" />
-          Persediaan &amp; Pajak
-        </h3>
+        <div class="mb-4 space-y-1">
+          <h3 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+            <HugeiconsIcon :icon="CubeIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+            Persediaan &amp; Pajak
+          </h3>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            Pengaturan pelacakan stok, berat, dan tarif PPN.
+          </p>
+        </div>
         <div class="space-y-4">
-          <div class="flex items-start justify-between gap-3">
-            <div class="space-y-0.5">
-              <FieldLabel
-                for="track-stock"
-                class="cursor-pointer text-sm font-medium text-foreground"
-              >
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel for="track-stock" class="cursor-pointer">
                 Pantau Stok Barang
               </FieldLabel>
-              <p class="text-[11px] text-muted-foreground">
+              <FieldDescription class="text-xs">
                 {{
                   form.type === "service"
                     ? "Jasa tidak menyimpan stok fisik."
                     : "Catat jumlah stok dan pengingat saat hampir habis."
                 }}
-              </p>
-            </div>
+              </FieldDescription>
+            </FieldContent>
             <Switch
               id="track-stock"
               v-model="form.track_stock"
               :disabled="form.type === 'service'"
             />
-          </div>
+          </Field>
 
-          <div v-if="form.track_stock || form.type !== 'service'" class="grid grid-cols-2 gap-3">
+          <div v-if="form.track_stock || form.type !== 'service'" class="flex flex-col gap-4">
             <Field v-if="form.track_stock" :data-invalid="!!messageFor('min_stock')">
-              <FieldLabel for="min-stock" class="text-[11px] font-medium">
-                Batas Stok Minimum
-              </FieldLabel>
-              <Input
+              <FieldLabel for="min-stock">Batas Stok Minimum</FieldLabel>
+              <NumberField
                 id="min-stock"
-                v-model.number="form.min_stock"
-                type="number"
-                min="0"
-                step="any"
-                placeholder="0"
-                class="h-9 text-xs tabular-nums"
-              />
-              <FieldError>{{ messageFor("min_stock") }}</FieldError>
+                :model-value="form.min_stock === '' ? undefined : Number(form.min_stock)"
+                :min="0"
+                :step="1"
+                :format-options="{ maximumFractionDigits: 4 }"
+                locale="id-ID"
+                @update:model-value="
+                  (val) => {
+                    form.min_stock =
+                      val === undefined || Number.isNaN(val) ? '' : val;
+                  }
+                "
+              >
+                <NumberFieldContent>
+                  <NumberFieldDecrement />
+                  <NumberFieldInput placeholder="0" class="tabular-nums" />
+                  <NumberFieldIncrement />
+                </NumberFieldContent>
+              </NumberField>
+              <FieldError v-if="messageFor('min_stock')">
+                {{ messageFor("min_stock") }}
+              </FieldError>
             </Field>
             <Field :data-invalid="!!messageFor('weight')">
-              <FieldLabel for="weight" class="text-[11px] font-medium">
-                Berat (kg)
-              </FieldLabel>
-              <Input
+              <FieldLabel for="weight">Berat (kg)</FieldLabel>
+              <NumberField
                 id="weight"
-                v-model.number="form.weight"
-                type="number"
-                min="0"
-                step="any"
-                placeholder="0"
-                class="h-9 text-xs tabular-nums"
-              />
-              <FieldError>{{ messageFor("weight") }}</FieldError>
+                :model-value="form.weight === '' ? undefined : Number(form.weight)"
+                :min="0"
+                :step="0.1"
+                :format-options="{ maximumFractionDigits: 3 }"
+                locale="id-ID"
+                @update:model-value="
+                  (val) => {
+                    form.weight =
+                      val === undefined || Number.isNaN(val) ? '' : val;
+                  }
+                "
+              >
+                <NumberFieldContent>
+                  <NumberFieldDecrement />
+                  <NumberFieldInput placeholder="0" class="tabular-nums" />
+                  <NumberFieldIncrement />
+                </NumberFieldContent>
+              </NumberField>
+              <FieldError v-if="messageFor('weight')">
+                {{ messageFor("weight") }}
+              </FieldError>
             </Field>
           </div>
 
           <Separator />
 
           <div class="space-y-3">
-            <div class="flex items-center justify-between gap-3">
-              <FieldLabel
-                for="taxable"
-                class="cursor-pointer text-sm font-medium text-foreground"
-              >
-                Kena Pajak (PPN)
+            <Field orientation="horizontal">
+              <FieldLabel for="taxable" class="cursor-pointer">
+                Kena Pajak (PPN / PB1)
               </FieldLabel>
               <Switch id="taxable" v-model="form.is_taxable" />
-            </div>
-            <Field v-if="form.is_taxable" :data-invalid="!!messageFor('tax_rate')">
-              <FieldLabel for="tax-rate" class="text-[11px] font-medium">
-                Persentase PPN (%)
-              </FieldLabel>
-              <Input
-                id="tax-rate"
-                v-model.number="form.tax_rate"
-                type="number"
-                min="0"
-                max="100"
-                step="0.01"
-                required
-                placeholder="11"
-                class="h-9 text-xs tabular-nums"
+            </Field>
+            <Field v-if="form.is_taxable && salesTaxes.length > 0" :data-invalid="!!messageFor('tax_id')">
+              <FieldLabel>Master Pajak</FieldLabel>
+              <ComboboxSelect
+                :model-value="selectedTaxOptionValue"
+                :options="taxSelectOptions"
+                placeholder="Pilih master pajak..."
+                @update:model-value="handleSelectTaxMaster"
               />
-              <FieldError>{{ messageFor("tax_rate") }}</FieldError>
+              <FieldDescription>
+                Pilih dari Master Pajak atau gunakan Tarif Manual di bawah.
+              </FieldDescription>
+              <FieldError v-if="messageFor('tax_id')">
+                {{ messageFor("tax_id") }}
+              </FieldError>
+            </Field>
+            <Field v-if="form.is_taxable" :data-invalid="!!messageFor('tax_rate')">
+              <FieldLabel for="tax-rate">Persentase Pajak (%)</FieldLabel>
+              <NumberField
+                id="tax-rate"
+                :model-value="form.tax_rate === '' ? undefined : Number(form.tax_rate)"
+                :min="0"
+                :max="100"
+                :step="0.5"
+                :disabled="form.tax_id !== null"
+                :format-options="{ maximumFractionDigits: 2 }"
+                locale="id-ID"
+                @update:model-value="
+                  (val) => {
+                    form.tax_rate =
+                      val === undefined || Number.isNaN(val) ? '' : val;
+                  }
+                "
+              >
+                <NumberFieldContent>
+                  <NumberFieldDecrement />
+                  <NumberFieldInput placeholder="11" class="tabular-nums" />
+                  <NumberFieldIncrement />
+                </NumberFieldContent>
+              </NumberField>
+              <FieldError v-if="messageFor('tax_rate')">
+                {{ messageFor("tax_rate") }}
+              </FieldError>
             </Field>
           </div>
         </div>
@@ -931,18 +1086,23 @@ function onDropImages(event: DragEvent) {
         v-if="form.type !== 'service'"
         class="rounded-2xl border border-border/75 bg-card p-5 shadow-2xs"
       >
-        <div class="mb-3.5 flex items-center justify-between gap-2">
-          <h3 class="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            <Truck class="size-3.5 text-primary" />
-            Pemasok
-          </h3>
-          <Badge
-            v-if="selectedSuppliers.length > 0"
-            variant="secondary"
-            class="h-5 px-1.5 text-[10px]"
-          >
-            {{ selectedSuppliers.length }}
-          </Badge>
+        <div class="mb-4 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="DeliveryTruck01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Pemasok
+            </h3>
+            <Badge
+              v-if="selectedSuppliers.length > 0"
+              variant="secondary"
+              class="h-5 px-1.5 text-[10px]"
+            >
+              {{ selectedSuppliers.length }}
+            </Badge>
+          </div>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            Hubungkan pemasok utama untuk kebutuhan pembelian.
+          </p>
         </div>
 
         <Field :data-invalid="!!messageFor('supplier_ids')">
@@ -956,7 +1116,9 @@ function onDropImages(event: DragEvent) {
             empty-text="Pemasok tidak ditemukan."
             @select="handleSupplierSelect"
           />
-          <FieldError>{{ messageFor("supplier_ids") }}</FieldError>
+          <FieldError v-if="messageFor('supplier_ids')">
+            {{ messageFor("supplier_ids") }}
+          </FieldError>
         </Field>
 
         <div v-if="selectedSuppliers.length > 0" class="mt-3 flex flex-wrap gap-1.5">
@@ -972,7 +1134,7 @@ function onDropImages(event: DragEvent) {
               :aria-label="`Hapus pemasok ${supplier.name}`"
               @click="emit('removeSupplier', supplier.id)"
             >
-              <X class="size-3" />
+              <HugeiconsIcon :icon="Cancel01Icon" class="size-3" aria-hidden="true" />
             </button>
           </span>
         </div>

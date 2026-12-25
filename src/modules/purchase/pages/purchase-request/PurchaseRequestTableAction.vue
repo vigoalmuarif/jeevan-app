@@ -6,6 +6,7 @@ import {
   Edit01Icon,
   Info,
   MoreHorizontalIcon,
+  PackageCheck,
   SentIcon,
   UnavailableIcon,
 } from '@hugeicons/core-free-icons'
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   reject: [row: PurchaseRequestListItem]
   cancel: [row: PurchaseRequestListItem]
   close: [row: PurchaseRequestListItem]
+  convert: [row: PurchaseRequestListItem]
 }>()
 
 const { can } = useCan()
@@ -68,7 +70,7 @@ const { can } = useCan()
         </template>
 
         <!-- Submitted actions -->
-        <template v-if="row.status === 'submitted'">
+        <template v-if="row.status === 'submitted' && row.can_current_user_approve !== false">
           <DropdownMenuItem v-if="can('purchase.request.approve')" @click="emit('approve', row)">
             <HugeiconsIcon :icon="CheckmarkCircleIcon" aria-hidden="true" /> Setujui (Approve)
           </DropdownMenuItem>
@@ -82,6 +84,9 @@ const { can } = useCan()
 
         <!-- Approved or Partially Ordered actions -->
         <template v-if="row.status === 'approved' || row.status === 'partially_ordered'">
+          <DropdownMenuItem v-if="can('purchase.request.convert') || can('purchase.order.create')" @click="emit('convert', row)">
+            <HugeiconsIcon :icon="PackageCheck" aria-hidden="true" /> Konversi ke PO
+          </DropdownMenuItem>
           <DropdownMenuItem v-if="can('purchase.request.close')" @click="emit('close', row)">
             <HugeiconsIcon :icon="UnavailableIcon" aria-hidden="true" /> Tutup PR
           </DropdownMenuItem>

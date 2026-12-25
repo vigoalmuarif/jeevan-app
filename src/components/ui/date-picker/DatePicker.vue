@@ -95,13 +95,12 @@ function onClear(event: MouseEvent) {
         :disabled="disabled"
         :aria-invalid="ariaInvalid || undefined"
         :class="cn(
-          'w-full justify-start text-left font-normal tabular-nums',
-          !selectedDate && 'text-muted-foreground',
+          'w-full justify-start text-left text-sm font-normal tabular-nums',
           props.class,
         )"
       >
-        <HugeiconsIcon :icon="Calendar02Icon" data-icon="inline-start" />
-        <span class="flex-1 truncate">
+        <HugeiconsIcon :icon="Calendar02Icon" data-icon="inline-start" class="size-4 shrink-0 text-muted-foreground" />
+        <span :class="cn('flex-1 truncate text-sm font-normal', selectedDate ? 'text-foreground' : 'text-muted-foreground')">
           {{ formattedLabel || placeholder }}
         </span>
         <span

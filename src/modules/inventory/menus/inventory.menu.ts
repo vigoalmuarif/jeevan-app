@@ -1,8 +1,10 @@
 import {
   ArrowRightLeft,
+  BookOpen,
   Boxes,
   CalendarClock,
   ClipboardCheck,
+  ClipboardList,
   GitPullRequest,
   History,
   Warehouse,
@@ -35,6 +37,20 @@ export const inventoryMenu: MenuNode = {
       icon: History,
       routeName: 'inventory.stock-mutations.index',
       permission: 'inventory.movement.view',
+    },
+    {
+      key: 'inventory.stock-card',
+      label: 'Kartu Stok',
+      icon: BookOpen,
+      routeName: 'inventory.stock-card.index',
+      permission: 'inventory.movement.view',
+    },
+    {
+      key: 'inventory.stock-opnames',
+      label: 'Stock Opname',
+      icon: ClipboardList,
+      routeName: 'inventory.stock-opnames.index',
+      permission: 'inventory.opname.view',
     },
     {
       key: 'inventory.stock-adjustments',

@@ -2,12 +2,23 @@
 import { computed, reactive, ref, watch } from "vue";
 import {
   Add01Icon,
+  Alert02Icon,
   Delete03Icon,
   File01Icon,
   ShoppingBag01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
@@ -42,11 +54,17 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
+import { useStockLocationOptions } from "@/core/composables/useStockLocationOptions";
+import { useMerchantStore } from "@/core/stores/merchant.store";
 import { normalizeError } from "@/lib/errors";
 import { toast } from "vue-sonner";
 import type { ComboboxFetcher } from "@/core/composables/useComboBox";
 import { goodsReceiptService } from "../../services/goods-receipt.service";
 import { purchaseOrderService } from "../../services/purchase-order.service";
+import {
+  calculatePurchaseDocument,
+  multiplyQtyByConversion,
+} from "../../utils/purchase-format";
 import type {
   PurchaseOrder,
   PurchaseOrderItemPayload,
@@ -132,11 +150,83 @@ const selectedProductOptions = reactive<
 const loading = ref(false);
 const loadingFetch = ref(false);
 const loadingFetchError = ref(false);
+const showDiscardConfirm = ref(false);
+const initialSnapshot = ref("");
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
 const sourcePurchaseRequests = ref<
   NonNullable<PurchaseOrder["purchase_requests"]>
 >([]);
+
+type SupplierComboOption = {
+  id: number;
+  name: string;
+  code: string | null;
+  payment_term_days: number;
+  value: string;
+  label: string;
+};
+const selectedSupplierOption = ref<SupplierComboOption | null>(null);
+
+function serializeDraftSnapshot(): string {
+  return JSON.stringify({
+    supplier_id: form.supplier_id,
+    warehouse_id: form.warehouse_id,
+    branch_id: form.branch_id,
+    order_date: form.order_date,
+    expected_date: form.expected_date,
+    is_tax_inclusive: form.is_tax_inclusive,
+    discount_type: form.discount_type,
+    discount_value: String(form.discount_value ?? ""),
+    notes: form.notes,
+    items: form.items.map((item) => ({
+      id: item.id ?? null,
+      product_variant_id: item.product_variant_id,
+      unit_id: item.unit_id,
+      unit_quantity: String(item.unit_quantity ?? ""),
+      unit_price: String(item.unit_price ?? ""),
+      discount_type: item.discount_type,
+      discount_value: String(item.discount_value ?? ""),
+      tax_rate: String(item.tax_rate ?? ""),
+      notes: item.notes,
+    })),
+  });
+}
+
+function captureSnapshot() {
+  initialSnapshot.value = serializeDraftSnapshot();
+}
+
+const isDirty = computed(
+  () =>
+    !loadingFetch.value &&
+    !loadingFetchError.value &&
+    initialSnapshot.value !== "" &&
+    serializeDraftSnapshot() !== initialSnapshot.value,
+);
+
+function requestClose() {
+  if (loading.value) return;
+  if (isDirty.value) {
+    showDiscardConfirm.value = true;
+    return;
+  }
+  open.value = false;
+}
+
+function handleDialogOpenChange(nextOpen: boolean) {
+  if (nextOpen) {
+    open.value = true;
+    return;
+  }
+  requestClose();
+}
+
+function confirmDiscardChanges() {
+  showDiscardConfirm.value = false;
+  initialSnapshot.value = "";
+  open.value = false;
+}
 
 const isEdit = computed(() => !!props.selectedOrder);
 const isPrLinkedEdit = computed(
@@ -153,16 +243,28 @@ const currencyFormat = new Intl.NumberFormat("id-ID", {
 const numberFormat = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 4,
 });
-const supplierOptions = computed(() =>
-  props.options.suppliers.map((supplier) => ({
-    value: String(supplier.id),
-    label: `${supplier.name}${supplier.code ? ` (${supplier.code})` : ""}`,
-  })),
+const merchantStore = useMerchantStore();
+const {
+  hasPhysicalWarehouses,
+  locationLabel,
+  resolveDefaultLocationId,
+} = useStockLocationOptions(
+  () => props.options.warehouses,
+  () => props.options.has_physical_warehouses,
 );
+
+function onSupplierSelect(option: SupplierComboOption | null) {
+  selectedSupplierOption.value = option;
+  form.supplier_id = option ? String(option.id) : "";
+}
+
 const warehouseOptions = computed(() =>
   props.options.warehouses.map((warehouse) => ({
     value: String(warehouse.id),
     label: warehouse.name,
+    group: hasPhysicalWarehouses.value
+      ? (warehouse.is_system_outlet ? "Outlet" : "Gudang")
+      : undefined,
   })),
 );
 const branchOptions = computed(() => [
@@ -291,6 +393,22 @@ watch(
   },
 );
 
+watch(
+  () => form.warehouse_id,
+  (warehouseId) => {
+    if (loadingFetch.value || isPrLinkedEdit.value || !warehouseId) return;
+    const matchedWarehouse = props.options.warehouses.find(
+      (wh) => String(wh.id) === warehouseId,
+    );
+    if (
+      matchedWarehouse?.branch_id &&
+      props.options.branches.some((b) => b.id === matchedWarehouse.branch_id)
+    ) {
+      form.branch_id = String(matchedWarehouse.branch_id);
+    }
+  },
+);
+
 function setSelectedUnit(item: DraftItem, value: unknown) {
   const unitId = Number(value);
   item.unit_id = Number.isFinite(unitId) && unitId > 0 ? unitId : null;
@@ -311,15 +429,18 @@ function baseQuantity(item: DraftItem) {
   const conversionRate = findOption(item.selection)?.units.find(
     (unit) => unit.unit_id === item.unit_id,
   )?.conversion_rate;
-  return (Number(item.unit_quantity) || 0) * (Number(conversionRate) || 1);
+  return multiplyQtyByConversion(item.unit_quantity, conversionRate);
 }
 
 function resetForm() {
   Object.assign(form, initialDraft());
+  selectedSupplierOption.value = null;
   Object.keys(selectedProductOptions).forEach(
     (key) => delete selectedProductOptions[key],
   );
   sourcePurchaseRequests.value = [];
+  showDiscardConfirm.value = false;
+  initialSnapshot.value = "";
   errors.value = {};
   generalError.value = "";
   loadingFetchError.value = false;
@@ -333,76 +454,26 @@ function removeItem(index: number) {
   if (form.items.length > 1) form.items.splice(index, 1);
 }
 
-function discount(amount: number, type: string, value: number) {
-  if (type === "percent") return Math.min(amount, (amount * value) / 100);
-  if (type === "amount") return Math.min(amount, value);
-  return 0;
-}
-
-function lineSubtotal(item: DraftItem) {
-  const gross =
-    Math.max(0, Number(item.unit_quantity) || 0) *
-    Math.max(0, Number(item.unit_price) || 0);
-  return (
-    gross -
-    discount(gross, item.discount_type, Number(item.discount_value) || 0)
-  );
-}
-
-const summary = computed(() => {
-  const rowValues = form.items.map((item) => {
-    const gross =
-      Math.max(0, Number(item.unit_quantity) || 0) *
-      Math.max(0, Number(item.unit_price) || 0);
-    const itemDiscount = discount(
-      gross,
-      item.discount_type,
-      Number(item.discount_value) || 0,
-    );
-    return {
-      gross,
-      itemDiscount,
-      afterDiscount: gross - itemDiscount,
-      taxRate: Math.max(0, Number(item.tax_rate) || 0),
-    };
-  });
-  const grossTotal = rowValues.reduce((sum, row) => sum + row.gross, 0);
-  const itemDiscountTotal = rowValues.reduce(
-    (sum, row) => sum + row.itemDiscount,
-    0,
-  );
-  const basis = rowValues.reduce((sum, row) => sum + row.afterDiscount, 0);
-  const totalDiscount = discount(
-    basis,
-    form.discount_type,
-    Number(form.discount_value) || 0,
-  );
-  const totals = rowValues.reduce(
-    (sum, row) => {
-      const share = basis > 0 ? (totalDiscount * row.afterDiscount) / basis : 0;
-      const net = Math.max(0, row.afterDiscount - share);
-      const subtotal = form.is_tax_inclusive
-        ? net / (1 + row.taxRate / 100)
-        : net;
-      const tax = form.is_tax_inclusive
-        ? net - subtotal
-        : (subtotal * row.taxRate) / 100;
-      return {
-        subtotal: sum.subtotal + subtotal,
-        tax: sum.tax + tax,
-        total: sum.total + subtotal + tax,
-      };
+const summary = computed(() =>
+  calculatePurchaseDocument(
+    {
+      discount_type: form.discount_type,
+      discount_value: form.discount_value,
+      is_tax_inclusive: form.is_tax_inclusive,
     },
-    { subtotal: 0, tax: 0, total: 0 },
-  );
-  return {
-    ...totals,
-    gross: grossTotal,
-    itemDiscount: itemDiscountTotal,
-    basis,
-    discount: totalDiscount,
-  };
-});
+    form.items.map((item) => ({
+      unit_quantity: item.unit_quantity,
+      unit_price: item.unit_price,
+      discount_type: item.discount_type,
+      discount_value: item.discount_value,
+      tax_rate: item.tax_rate,
+    })),
+  ),
+);
+
+function lineSubtotal(index: number) {
+  return summary.value.lines[index]?.afterItem ?? 0;
+}
 
 function validateForm(): boolean {
   const validationErrors: Record<string, string> = {};
@@ -421,6 +492,8 @@ function validateForm(): boolean {
     validationErrors.expected_date =
       "Estimasi kedatangan tidak boleh sebelum tanggal order.";
   }
+  const calc = summary.value;
+
   if (form.discount_type) {
     const headerDiscount = Number(form.discount_value);
     if (!Number.isFinite(headerDiscount) || headerDiscount < 0) {
@@ -429,6 +502,12 @@ function validateForm(): boolean {
     } else if (form.discount_type === "percent" && headerDiscount > 100) {
       validationErrors.discount_value =
         "Diskon persentase tidak boleh melebihi 100%.";
+    } else if (
+      form.discount_type === "amount" &&
+      calc.headerDiscountExceedsBasis
+    ) {
+      validationErrors.discount_value =
+        "Diskon dokumen tidak boleh melebihi subtotal setelah diskon item.";
     }
   }
   if (form.items.length === 0)
@@ -467,6 +546,12 @@ function validateForm(): boolean {
       } else if (item.discount_type === "percent" && itemDiscount > 100) {
         validationErrors[`${prefix}.discount_value`] =
           "Diskon persentase tidak boleh melebihi 100%.";
+      } else if (
+        item.discount_type === "amount" &&
+        calc.lines[index]?.discountExceedsGross
+      ) {
+        validationErrors[`${prefix}.discount_value`] =
+          "Diskon nominal tidak boleh melebihi subtotal barang.";
       }
     }
     if (item.tax_rate !== "") {
@@ -522,7 +607,7 @@ async function fetchOrder() {
       const option: GoodsReceiptProductOption = {
         selection,
         label: `${item.product_name ?? "Produk tidak tersedia"}${item.variant_name ? ` / ${item.variant_name}` : ""} · SKU ${item.sku ?? "-"}`,
-        product_id: 0,
+        product_id: item.product_id ?? 0,
         product_name: item.product_name ?? "Produk tidak tersedia",
         product_variant_id: item.product_variant_id,
         variant_name: item.variant_name ?? null,
@@ -547,6 +632,19 @@ async function fetchOrder() {
       };
     });
 
+    selectedSupplierOption.value = order.supplier_id
+      ? {
+          id: order.supplier_id,
+          name: order.supplier_name ?? `Supplier #${order.supplier_id}`,
+          code: order.supplier_code ?? null,
+          payment_term_days: order.payment_term_days ?? 0,
+          value: String(order.supplier_id),
+          label: order.supplier_code
+            ? `${order.supplier_name ?? `Supplier #${order.supplier_id}`} (${order.supplier_code})`
+            : (order.supplier_name ?? `Supplier #${order.supplier_id}`),
+        }
+      : null;
+
     Object.assign(form, {
       supplier_id: String(order.supplier_id),
       warehouse_id: String(order.warehouse_id),
@@ -560,6 +658,7 @@ async function fetchOrder() {
       items: items.length > 0 ? items : [emptyItem()],
     });
     sourcePurchaseRequests.value = order.purchase_requests ?? [];
+    captureSnapshot();
   } catch (error) {
     if (seq !== fetchRequestSeq || !open.value) return;
     loadingFetchError.value = true;
@@ -579,6 +678,20 @@ watch(open, (isOpen) => {
       fetchRequestSeq += 1;
       loadingFetch.value = false;
       resetForm();
+      const defaultLocationId = resolveDefaultLocationId(merchantStore.activeBranch?.id);
+      if (defaultLocationId) {
+        form.warehouse_id = defaultLocationId;
+        const matchedWarehouse = props.options.warehouses.find(
+          (wh) => String(wh.id) === defaultLocationId,
+        );
+        if (
+          matchedWarehouse?.branch_id &&
+          props.options.branches.some((b) => b.id === matchedWarehouse.branch_id)
+        ) {
+          form.branch_id = String(matchedWarehouse.branch_id);
+        }
+      }
+      captureSnapshot();
     }
   } else {
     fetchRequestSeq += 1;
@@ -588,6 +701,7 @@ watch(open, (isOpen) => {
 });
 
 async function submit() {
+  if (loading.value) return;
   errors.value = {};
   generalError.value = "";
   if (!validateForm()) return;
@@ -638,9 +752,9 @@ async function submit() {
 </script>
 
 <template>
-  <Dialog v-model:open="open">
+  <Dialog :open="open" @update:open="handleDialogOpenChange">
     <DialogContent
-      class="flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-7xl"
+      class="flex h-[94dvh] max-h-[97dvh] w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-8xl"
       @interact-outside.prevent
     >
       <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
@@ -711,7 +825,7 @@ async function submit() {
         @submit.prevent="submit"
       >
         <div
-          class="min-h-0 flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
+          class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
         >
         <Alert
           v-if="isPrLinkedEdit"
@@ -767,23 +881,27 @@ async function submit() {
             >
               <Field :data-invalid="!!errors.supplier_id">
                 <FieldLabel required>Supplier</FieldLabel>
-                <ComboboxSelect
-                  v-model="form.supplier_id"
-                  :options="supplierOptions"
+                <ServerComboBox
+                  :model-value="form.supplier_id"
+                  :fetcher="purchaseOrderService.searchSuppliers"
+                  value-key="value"
+                  label-key="label"
+                  :initial-option="selectedSupplierOption"
                   placeholder="Pilih supplier"
                   search-placeholder="Cari supplier..."
                   :aria-invalid="!!errors.supplier_id"
+                  @select="opt => onSupplierSelect(opt as SupplierComboOption | null)"
                 />
                 <FieldError :errors="[errors.supplier_id]" />
               </Field>
 
               <Field :data-invalid="!!errors.warehouse_id">
-                <FieldLabel required>Gudang Tujuan</FieldLabel>
+                <FieldLabel required>{{ hasPhysicalWarehouses ? 'Lokasi / Gudang Tujuan' : 'Outlet Tujuan' }}</FieldLabel>
                 <ComboboxSelect
                   v-model="form.warehouse_id"
                   :options="warehouseOptions"
-                  placeholder="Pilih gudang"
-                  search-placeholder="Cari gudang..."
+                  :placeholder="`Pilih ${locationLabel.toLowerCase()}`"
+                  :search-placeholder="`Cari ${locationLabel.toLowerCase()}...`"
                   :disabled="isPrLinkedEdit"
                   :aria-invalid="!!errors.warehouse_id"
                 />
@@ -901,7 +1019,6 @@ async function submit() {
                   </td>
                   <td class="p-2">
                     <ServerComboBox
-                      :key="`combobox-${item.uid}-${form.supplier_id || 'all'}`"
                       v-model="item.selection"
                       :fetcher="fetchProductUnits"
                       value-key="selection"
@@ -924,11 +1041,24 @@ async function submit() {
                     <FieldError
                       :errors="[errors[`items.${index}.product_variant_id`]]"
                     />
+                    <Input
+                      v-model="item.notes"
+                      type="text"
+                      maxlength="255"
+                      placeholder="Catatan item (opsional)..."
+                      class="mt-1.5 h-7 text-xs"
+                      :aria-label="`Catatan item baris ${index + 1}`"
+                      :aria-invalid="!!errors[`items.${index}.notes`]"
+                    />
+                    <FieldError
+                      :errors="[errors[`items.${index}.notes`]]"
+                    />
                     <p
                       v-if="isOutsideSupplierCatalog(item)"
-                      class="mt-1 text-[11px] text-amber-600 dark:text-amber-400"
+                      class="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground"
                     >
-                      Belum terdaftar di katalog supplier ini
+                      <HugeiconsIcon :icon="Alert02Icon" class="size-3 shrink-0" aria-hidden="true" />
+                      <span>Belum terdaftar di katalog supplier ini</span>
                     </p>
                   </td>
 
@@ -1016,6 +1146,7 @@ async function submit() {
                         v-model="item.discount_value"
                         class="w-32 text-right"
                         placeholder="0"
+                        :aria-invalid="!!errors[`items.${index}.discount_value`]"
                       />
                       <NumberField
                         v-else-if="item.discount_type === 'percent'"
@@ -1087,7 +1218,7 @@ async function submit() {
                     <InputGroup class="bg-muted/30">
                       <InputGroupAddon><span>Rp</span></InputGroupAddon>
                       <InputGroupInput
-                        :model-value="subtotalNumberFormat.format(Math.round(lineSubtotal(item)))"
+                        :model-value="subtotalNumberFormat.format(lineSubtotal(index))"
                         readonly
                         tabindex="-1"
                         class="text-right font-medium tabular-nums"
@@ -1146,6 +1277,7 @@ async function submit() {
                     v-model="form.discount_value"
                     class="w-44 text-right"
                     placeholder="0"
+                    :aria-invalid="!!errors.discount_value"
                   />
                   <NumberField
                     v-else-if="form.discount_type === 'percent'"
@@ -1244,7 +1376,7 @@ async function submit() {
             type="button"
             variant="outline"
             :disabled="loading"
-            @click="open = false"
+            @click="requestClose"
           >
             Batal
           </Button>
@@ -1256,4 +1388,21 @@ async function submit() {
       </form>
     </DialogContent>
   </Dialog>
+
+  <AlertDialog v-model:open="showDiscardConfirm">
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Buang perubahan yang belum disimpan?</AlertDialogTitle>
+        <AlertDialogDescription>
+          Anda memiliki perubahan pada form Purchase Order yang belum disimpan. Jika ditutup sekarang, perubahan tersebut akan hilang.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Lanjut Mengedit</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" @click="confirmDiscardChanges">
+          Buang Perubahan
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
 </template>

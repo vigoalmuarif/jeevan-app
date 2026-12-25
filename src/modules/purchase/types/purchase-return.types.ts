@@ -110,6 +110,7 @@ export interface ReturnableReceiptItem {
   already_returned_unit_quantity: number
   available_unit_quantity: number
   unit_price: number
+  net_unit_total?: number
   unit_cost: number
   tax_rate: number
 }

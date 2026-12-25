@@ -162,7 +162,7 @@ onMounted(() => {
         </div>
         <div class="flex flex-col gap-1">
           <h1 class="text-2xl font-semibold tracking-tight">Gudang</h1>
-          <p class="text-sm text-muted-foreground">Kelola lokasi penyimpanan stok fisik, pusat distribusi, dan gudang cabang.</p>
+          <p class="text-sm text-muted-foreground">Kelola gudang fisik opsional (Gudang Cabang dan Gudang Pusat/DC). Stok masing-masing outlet sudah dikelola otomatis lewat menu Cabang.</p>
         </div>
       </div>
       <div class="flex items-center justify-between gap-3 sm:justify-end">
@@ -207,8 +207,37 @@ onMounted(() => {
       </template>
     </DataTableToolbar>
 
-    <DataTable :table="table" :loading="loading" />
-    <DataTablePagination :table="table" :total="total" />
+    <!-- <div
+      v-if="loading"
+      class="rounded-xl border border-dashed bg-muted/20 px-6 py-12 text-center"
+    >
+      <div class="mx-auto flex max-w-md flex-col items-center gap-3">
+        <div class="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <HugeiconsIcon :icon="WarehouseIcon" class="size-6" aria-hidden="true" />
+        </div>
+        <div class="space-y-1.5">
+          <h2 class="text-base font-semibold text-foreground">Belum ada gudang fisik</h2>
+          <p class="text-xs leading-relaxed text-muted-foreground">
+            Setiap cabang/outlet Anda sudah otomatis memiliki <strong>Stok Outlet</strong> sendiri untuk transaksi kasir POS &amp; pembelian. Buat gudang hanya jika Anda memiliki ruang penyimpanan terpisah atau gudang pusat (DC).
+          </p>
+        </div>
+        <RouterLink
+          v-if="can('core.warehouse.create')"
+          :to="{ name: 'operational.warehouses.create' }"
+          as-child
+          class="mt-1"
+        >
+          <Button size="sm">
+            <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" /> Tambah Gudang
+          </Button>
+        </RouterLink>
+      </div>
+    </div> -->
+
+    <div>
+      <DataTable :table="table" :loading="loading" />
+      <DataTablePagination :table="table" :total="total" />
+    </div>
 
     <!-- Dialog Detail Gudang -->
     <Dialog v-model:open="showDetailDialog">
@@ -224,7 +253,7 @@ onMounted(() => {
             </Badge>
           </div>
           <DialogDescription>
-            Rincian kepemilikan cabang, status gudang utama, dan cakupan regional.
+            Rincian kepemilikan cabang, peran lokasi (Stok Outlet / Gudang Cabang / Pusat), dan cakupan regional.
           </DialogDescription>
         </DialogHeader>
 
@@ -248,10 +277,10 @@ onMounted(() => {
                   'bg-slate-100 text-slate-700 border-slate-200': !selectedWarehouse.category || selectedWarehouse.category === 'independent_regional'
                 }"
               >
-                {{ selectedWarehouse.category_label || (selectedWarehouse.is_main ? 'Gudang Utama' : 'Gudang') }}
+                {{ selectedWarehouse.category_label || (selectedWarehouse.is_main ? 'Stok Outlet (POS)' : 'Gudang Cabang') }}
               </Badge>
               <span v-if="selectedWarehouse.is_main" class="text-xs text-muted-foreground">
-                (Sumber stok transaksi kasir POS)
+                (Titik potong stok transaksi kasir POS)
               </span>
             </div>
           </div>
@@ -266,9 +295,9 @@ onMounted(() => {
             </div>
 
             <div class="rounded-lg border p-3 space-y-1">
-              <span class="text-xs text-muted-foreground font-medium">Status Gudang Utama</span>
+              <span class="text-xs text-muted-foreground font-medium">Peran Lokasi</span>
               <p class="font-medium" :class="selectedWarehouse.is_main ? 'text-emerald-600 font-semibold' : 'text-muted-foreground'">
-                {{ selectedWarehouse.is_main ? 'Ya (Gudang Utama)' : 'Bukan (Gudang Tambahan/Mandiri)' }}
+                {{ selectedWarehouse.is_main ? 'Stok Outlet (POS)' : (selectedWarehouse.branch_name ? 'Gudang Cabang' : 'Gudang Pusat (DC)') }}
               </p>
             </div>
           </div>

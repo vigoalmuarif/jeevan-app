@@ -10,6 +10,7 @@ import {
   MoreHorizontalIcon,
   PackageCheck,
   PrinterIcon,
+  RotateClockwiseIcon,
   UnavailableIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
@@ -36,6 +37,8 @@ const emit = defineEmits<{
   delete: [row: PurchaseOrderListItem]
   submit: [row: PurchaseOrderListItem]
   approve: [row: PurchaseOrderListItem]
+  requestRevision: [row: PurchaseOrderListItem]
+  reject: [row: PurchaseOrderListItem]
   cancel: [row: PurchaseOrderListItem]
   close: [row: PurchaseOrderListItem]
   receive: [row: PurchaseOrderListItem]
@@ -109,10 +112,17 @@ async function handleDownloadPdf() {
           </DropdownMenuItem>
         </template>
 
-        <!-- Pending Approval quick action -->
-        <template v-if="row.status === 'pending_approval'">
-          <DropdownMenuItem v-if="can('purchase.order.approve')" @click="emit('approve', row)">
-            <HugeiconsIcon :icon="CheckmarkCircleIcon" aria-hidden="true" /> Setujui Tahap Ini
+        <!-- Pending Approval actions -->
+        <template v-if="row.status === 'pending_approval' && can('purchase.order.approve') && row.can_current_user_approve !== false">
+          <DropdownMenuItem @click="emit('approve', row)">
+            <HugeiconsIcon :icon="CheckmarkCircleIcon" aria-hidden="true" />
+            Setujui{{ row.current_approval_step ? ` (Lv.${row.current_approval_step.level})` : ' Tahap Ini' }}
+          </DropdownMenuItem>
+          <DropdownMenuItem @click="emit('requestRevision', row)">
+            <HugeiconsIcon :icon="RotateClockwiseIcon" aria-hidden="true" /> Minta Revisi
+          </DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" @click="emit('reject', row)">
+            <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" /> Tolak PO
           </DropdownMenuItem>
         </template>
 

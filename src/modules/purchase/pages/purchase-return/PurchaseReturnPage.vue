@@ -130,8 +130,8 @@ async function handleConfirm() {
       await purchaseReturnService.post(selectedReturnItem.value.id)
       toast.success('Retur berhasil diposting. Stok telah dikurangkan.')
     } else {
-      if (!voidReason.value.trim()) {
-        toast.error('Alasan pembatalan wajib diisi.')
+      if (voidReason.value.trim().length < 3) {
+        toast.error('Alasan pembatalan wajib diisi minimal 3 karakter.')
         confirmLoading.value = false
         return
       }

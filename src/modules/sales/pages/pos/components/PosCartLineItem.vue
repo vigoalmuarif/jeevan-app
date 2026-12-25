@@ -30,7 +30,11 @@ import {
   SlidersHorizontal,
   Trash2,
 } from '@lucide/vue'
-import type { SalesDiscountType } from '../../../types/sales.types'
+import type {
+  SalesDiscount,
+  SalesDiscountType,
+  SalesTransactionAppliedDiscount,
+} from '../../../types/sales.types'
 import { formatRupiah } from '../../../utils/format'
 import type { CartLine } from '../types'
 
@@ -44,6 +48,9 @@ const props = defineProps<{
   isOverStock: boolean
   cartBaseQtyForVariant: number
   discountAmount: number
+  promoDiscountAmount?: number
+  linePromos?: SalesTransactionAppliedDiscount[]
+  itemDiscountPresets?: SalesDiscount[]
   netTotal: number
 }>()
 
@@ -52,8 +59,10 @@ const emit = defineEmits<{
   (e: 'update-line-qty', key: string, quantity: number): void
   (e: 'update-line-discount-type', key: string, type: SalesDiscountType): void
   (e: 'update-line-discount-value', key: string, value: number): void
+  (e: 'select-line-discount-preset', key: string, preset: SalesDiscount | null): void
   (e: 'update-line-notes', key: string, notes: string): void
   (e: 'edit-line-modifiers', line: CartLine): void
+  (e: 'edit-line-bundle', line: CartLine): void
   (e: 'change-unit', line: CartLine, unitId: number): void
   (e: 'remove-line', key: string): void
   (e: 'cycle-line-course', key: string): void
@@ -65,6 +74,28 @@ const editPopoverOpen = ref(false)
 const hasModifiersAvailable = computed(
   () => Boolean(props.line.available_modifier_groups && props.line.available_modifier_groups.length > 0),
 )
+
+const isConfigurableBundle = computed(
+  () => props.line.bundle_type === 'configurable' || props.line.available_bundle?.bundle_type === 'configurable',
+)
+
+const bundleSummary = computed(() => {
+  const sels = props.line.bundle_selections ?? []
+  if (sels.length === 0) return ''
+  const counts = new Map<string, { label: string; qty: number }>()
+  for (const s of sels) {
+    const key = `${s.product_bundle_item_id}-${s.product_name}`
+    const prev = counts.get(key)
+    if (prev) {
+      prev.qty = Number((prev.qty + s.quantity).toFixed(4))
+    } else {
+      counts.set(key, { label: s.product_name, qty: s.quantity })
+    }
+  }
+  return Array.from(counts.values())
+    .map((c) => `${c.qty}× ${c.label}`)
+    .join(', ')
+})
 
 const isUnsentDineIn = computed(
   () => props.isDineInTableContext && Number(props.line.sent_to_kitchen_qty ?? 0) === 0,
@@ -106,13 +137,101 @@ const hasCustomPricing = computed(
   () => Boolean(
     props.line.pricing_source
     && props.line.pricing_source !== 'default'
+    && props.line.pricing_source !== 'default_price'
     && props.line.pricing_source !== 'held',
   ),
 )
 
+const originalSubtotal = computed(() => {
+  const effective = Number(props.line.unit_price || 0) + Number(props.line.modifiers_total || 0)
+  return Math.round(((Number(props.line.quantity || 0) * effective) + Number.EPSILON) * 100) / 100
+})
+
+const totalLineSaving = computed(() =>
+  Math.round(((Number(props.discountAmount || 0) + Number(props.promoDiscountAmount || 0)) + Number.EPSILON) * 100) / 100,
+)
+
+function formatPercent(val: number): string {
+  return `${Number(Number(val || 0).toFixed(2))}%`
+}
+
+const savingBadgeText = computed(() => {
+  const promo = Number(props.promoDiscountAmount || 0)
+  const manual = Number(props.discountAmount || 0)
+  const promos = props.linePromos ?? []
+
+  let promoPrefix = ''
+  if (promo > 0) {
+    if (promos.length > 1) {
+      promoPrefix = `${promos.length} Promo`
+    } else if (promos.length === 1) {
+      const p = promos[0]!
+      const labelKind = p.source_type === 'voucher' ? 'Voucher' : 'Promo'
+      const pType = typeof p.metadata?.promo_type === 'string' ? p.metadata.promo_type : ''
+      if (pType === 'mix_match') {
+        promoPrefix = 'Paket'
+      } else if (pType === 'bxgy') {
+        const buyQty = Number(p.metadata?.buy_qty ?? 0)
+        const getQty = Number(p.metadata?.get_qty ?? 0)
+        if (Number(p.discount_value || 0) >= 100 && buyQty > 0 && getQty > 0) {
+          promoPrefix = `Beli ${buyQty}+${getQty}`
+        } else {
+          promoPrefix = `${labelKind} ${formatPercent(Number(p.discount_value || 0))}`
+        }
+      } else if (p.discount_type === 'percentage' && Number(p.discount_value || 0) > 0) {
+        promoPrefix = `${labelKind} ${formatPercent(Number(p.discount_value))}`
+      } else {
+        promoPrefix = labelKind
+      }
+    } else {
+      promoPrefix = 'Promo'
+    }
+  }
+
+  let manualPrefix = ''
+  if (manual > 0) {
+    if (props.line.discount_type === 'percentage' && Number(props.line.discount_value || 0) > 0) {
+      manualPrefix = `Diskon ${formatPercent(Number(props.line.discount_value))}`
+    } else {
+      manualPrefix = 'Diskon'
+    }
+  }
+
+  if (promoPrefix && manualPrefix) {
+    const manualShort =
+      props.line.discount_type === 'percentage' && Number(props.line.discount_value || 0) > 0
+        ? formatPercent(Number(props.line.discount_value))
+        : 'Diskon'
+    return `${promoPrefix} + ${manualShort} -${formatRupiah(totalLineSaving.value)}`
+  }
+  if (promoPrefix) return `${promoPrefix} -${formatRupiah(promo)}`
+  if (manualPrefix) return `${manualPrefix} -${formatRupiah(manual)}`
+  return ''
+})
+
+const savingBadgeTitle = computed(() => {
+  const parts: string[] = []
+  const promos = props.linePromos ?? []
+  if (promos.length > 0) {
+    for (const p of promos) {
+      parts.push(`${p.name}: -${formatRupiah(Number(p.discount_amount || 0))}`)
+    }
+  } else if (Number(props.promoDiscountAmount || 0) > 0) {
+    parts.push(`Promo otomatis: -${formatRupiah(Number(props.promoDiscountAmount || 0))}`)
+  }
+  const manual = Number(props.discountAmount || 0)
+  if (manual > 0) parts.push(`Diskon item: -${formatRupiah(manual)}`)
+  return parts.join(' · ')
+})
+
 function handleOpenModifiers() {
   editPopoverOpen.value = false
   emit('edit-line-modifiers', props.line)
+}
+
+function handleOpenBundleEditor() {
+  editPopoverOpen.value = false
+  emit('edit-line-bundle', props.line)
 }
 
 function handleRemoveLine() {
@@ -142,27 +261,33 @@ function handleQtyBlur(event: FocusEvent) {
   <div
     :class="
       cn(
-        'flex flex-col gap-1 px-3 py-2 border-b border-border/50 last:border-b-0 transition-colors',
+        'flex flex-col gap-1 px-3 py-1.5 border-b border-border/50 last:border-b-0 transition-colors',
         isOverStock ? 'bg-warning/10' : 'hover:bg-muted/35',
       )
     "
   >
-    <!-- Row 1: Name + Status Badges & Net Line Total -->
-    <div class="flex items-start justify-between gap-2">
+    <!-- Row 1: Name + Variant + Status Badges & Strikethrough/Net Line Total -->
+    <div class="flex items-baseline justify-between gap-2">
       <button
         type="button"
-        class="flex items-center gap-1.5 min-w-0 flex-1 text-left group"
+        class="flex items-baseline gap-1 min-w-0 flex-1 text-left group"
         title="Klik untuk ubah detail item"
         @click="editPopoverOpen = true"
       >
         <span class="font-medium text-[13px] leading-snug truncate text-foreground group-hover:text-primary transition-colors">
           {{ line.product_name }}
         </span>
+        <span
+          v-if="line.variant_name"
+          class="text-[11px] font-normal text-muted-foreground truncate shrink min-w-0"
+        >
+          · {{ line.variant_name }}
+        </span>
 
         <Badge
           v-if="(line.sent_to_kitchen_qty ?? 0) > 0"
           variant="outline"
-          class="h-4 px-1 text-[9px] font-semibold shrink-0 gap-0.5 border-success/40 bg-success/10 text-success"
+          class="h-4 px-1 text-[9px] font-semibold shrink-0 gap-0.5 self-center border-success/40 bg-success/10 text-success"
           title="Sudah dikirim ke dapur (KDS)"
         >
           <ChefHat class="size-2.5" />
@@ -175,7 +300,7 @@ function handleQtyBlur(event: FocusEvent) {
         <Badge
           v-if="isDineInTableContext && (line.course_number ?? 1) > 1"
           variant="secondary"
-          class="h-4 px-1 text-[9px] font-semibold shrink-0"
+          class="h-4 px-1 text-[9px] font-semibold shrink-0 self-center"
         >
           C{{ line.course_number }}
         </Badge>
@@ -183,7 +308,7 @@ function handleQtyBlur(event: FocusEvent) {
         <Badge
           v-if="isDineInTableContext && line.is_held_for_kitchen"
           variant="outline"
-          class="h-4 px-1 text-[9px] font-semibold shrink-0 border-warning/40 bg-warning/10 text-warning"
+          class="h-4 px-1 text-[9px] font-semibold shrink-0 self-center border-warning/40 bg-warning/10 text-warning"
         >
           Hold
         </Badge>
@@ -191,16 +316,36 @@ function handleQtyBlur(event: FocusEvent) {
 
       <div class="flex items-baseline gap-1.5 shrink-0 tabular-nums">
         <span
-          v-if="discountAmount > 0"
-          class="text-[10px] font-medium text-success leading-none"
+          v-if="totalLineSaving > 0 && !repricingPrices"
+          class="text-[10px] text-muted-foreground/70 line-through leading-none"
         >
-          -{{ formatRupiah(discountAmount) }}
+          {{ formatRupiah(originalSubtotal) }}
         </span>
         <Skeleton v-if="repricingPrices" class="h-4 w-16" />
         <span v-else class="text-[13px] font-semibold text-foreground leading-snug">
           {{ formatRupiah(netTotal) }}
         </span>
       </div>
+    </div>
+
+    <!-- Bundle Contents Summary (Fixed & Configurable) -->
+    <div v-if="bundleSummary" class="flex items-center justify-between gap-1.5 text-[11px] leading-tight text-muted-foreground">
+      <button
+        type="button"
+        class="text-left truncate flex-1 hover:text-foreground transition-colors"
+        :title="`Isi paket: ${bundleSummary}`"
+        @click="isConfigurableBundle ? handleOpenBundleEditor() : (editPopoverOpen = true)"
+      >
+        Isi: {{ bundleSummary }}
+      </button>
+      <button
+        v-if="isConfigurableBundle"
+        type="button"
+        class="text-[10px] font-medium text-primary hover:underline shrink-0"
+        @click="handleOpenBundleEditor"
+      >
+        Ubah
+      </button>
     </div>
 
     <!-- Optional Compact Metadata Sub-Line (Modifiers + Notes) -->
@@ -214,16 +359,16 @@ function handleQtyBlur(event: FocusEvent) {
       {{ metadataSummary }}
     </button>
 
-    <!-- Row 2: Compact Inline Stepper, Unit, Unit Price & Quick-Edit Popover -->
-    <div class="flex items-center justify-between gap-2 pt-0.5">
+    <!-- Row 2: Compact Controls (Left) + Saving Pill & Quick-Edit (Right) -->
+    <div class="flex items-center justify-between gap-1.5">
       <div class="flex items-center gap-1.5 min-w-0 flex-1">
         <!-- Unified Pill Stepper -->
-        <div class="inline-flex items-center rounded-lg border border-border/80 bg-background h-7 shrink-0 overflow-hidden">
+        <div class="inline-flex items-center rounded-lg border border-border/80 bg-background h-6.5 shrink-0 overflow-hidden">
           <button
             type="button"
             :class="
               cn(
-                'flex items-center justify-center w-6.5 h-full text-muted-foreground transition-colors',
+                'flex items-center justify-center w-6 h-full text-muted-foreground transition-colors',
                 line.quantity <= 1
                   ? 'hover:bg-destructive/10 hover:text-destructive'
                   : 'hover:bg-muted hover:text-foreground',
@@ -242,13 +387,13 @@ function handleQtyBlur(event: FocusEvent) {
             :min="allowDecimalQty ? '0.01' : '1'"
             :step="allowDecimalQty ? 'any' : '1'"
             aria-label="Jumlah item"
-            class="w-9 h-full bg-transparent text-center text-xs font-semibold text-foreground tabular-nums focus:outline-none focus:bg-muted/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            class="w-8 h-full bg-transparent text-center text-xs font-semibold text-foreground tabular-nums focus:outline-none focus:bg-muted/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             @input="handleQtyInput"
             @blur="handleQtyBlur"
           />
           <button
             type="button"
-            class="flex items-center justify-center w-6.5 h-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            class="flex items-center justify-center w-6 h-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             title="Tambah jumlah"
             @click="emit('adjust-qty', line, 1)"
           >
@@ -262,7 +407,7 @@ function handleQtyBlur(event: FocusEvent) {
           :model-value="String(line.product_variant_unit_id)"
           @update:model-value="(val) => emit('change-unit', line, Number(val))"
         >
-          <SelectTrigger class="h-7 w-auto min-w-[64px] max-w-[88px] text-[11px] px-2 bg-background">
+          <SelectTrigger class="data-[size=default]:h-6.5 h-6.5 w-auto min-w-[60px] max-w-[84px] text-[11px] px-1.5 bg-background">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -278,31 +423,42 @@ function handleQtyBlur(event: FocusEvent) {
           </SelectContent>
         </Select>
 
-        <!-- Variant & Unit Price -->
+        <!-- Clean Unit Price (no redundant unit label when selector is shown) -->
         <div class="flex items-center gap-1 min-w-0 flex-1 text-[11px] text-muted-foreground">
           <span class="truncate tabular-nums">
-            <template v-if="line.variant_name">{{ line.variant_name }} · </template>{{ formatRupiah(line.unit_price) }}/{{ line.unit_name }}
+            <template v-if="line.available_units.length > 1">@{{ formatRupiah(line.unit_price) }}</template>
+            <template v-else>{{ formatRupiah(line.unit_price) }}/{{ line.unit_name }}</template>
           </span>
-          <Badge
+          <span
             v-if="hasCustomPricing"
-            variant="secondary"
-            class="h-4 px-1 text-[9px] font-medium shrink-0"
+            class="text-[10px] font-medium text-primary/80 shrink-0"
+            title="Menggunakan harga khusus (grosir / cabang / daftar harga)"
           >
-            Khusus
-          </Badge>
+            · Khusus
+          </span>
         </div>
       </div>
 
-      <!-- Quick-Edit Popover Trigger -->
-      <Popover v-model:open="editPopoverOpen">
-        <PopoverTrigger as-child>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            class="relative shrink-0 text-muted-foreground hover:text-foreground"
-            title="Opsi item (modifier, catatan, diskon, hapus)"
-          >
+      <!-- Saving Badge + Quick-Edit Popover Trigger -->
+      <div class="flex items-center gap-1 shrink-0">
+        <Badge
+          v-if="savingBadgeText"
+          variant="outline"
+          class="h-5 px-1.5 text-[10px] font-medium shrink-0 border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+          :title="savingBadgeTitle"
+        >
+          {{ savingBadgeText }}
+        </Badge>
+
+        <Popover v-model:open="editPopoverOpen">
+          <PopoverTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              class="relative size-6 shrink-0 text-muted-foreground hover:text-foreground"
+              title="Opsi item (modifier, catatan, diskon, hapus)"
+            >
             <SlidersHorizontal />
             <span
               v-if="hasActiveExtras"
@@ -317,6 +473,21 @@ function handleQtyBlur(event: FocusEvent) {
               <template v-if="line.variant_name">{{ line.variant_name }} · </template>{{ formatRupiah(line.unit_price) }}/{{ line.unit_name }}
             </p>
           </div>
+
+          <Button
+            v-if="isConfigurableBundle"
+            type="button"
+            variant="outline"
+            size="sm"
+            class="w-full justify-between"
+            @click="handleOpenBundleEditor"
+          >
+            <span class="flex items-center gap-1.5 truncate">
+              <SlidersHorizontal class="size-3.5 text-muted-foreground" />
+              <span>Ubah Isi Paket Combo</span>
+            </span>
+            <ChevronRight class="size-3.5 text-muted-foreground shrink-0" />
+          </Button>
 
           <Button
             v-if="hasModifiersAvailable"
@@ -352,11 +523,42 @@ function handleQtyBlur(event: FocusEvent) {
               />
             </Field>
 
-            <Field class="gap-1">
-              <FieldLabel class="text-[11px]">Diskon Item</FieldLabel>
+            <Field class="gap-1.5">
+              <div class="flex items-center justify-between">
+                <FieldLabel class="text-[11px]">Diskon Item</FieldLabel>
+                <button
+                  v-if="line.sales_discount_id || line.discount_type !== 'none'"
+                  type="button"
+                  class="text-[10px] text-muted-foreground hover:text-destructive"
+                  @click="emit('select-line-discount-preset', line.key, null)"
+                >
+                  Reset
+                </button>
+              </div>
+              <div v-if="itemDiscountPresets && itemDiscountPresets.length > 0" class="flex flex-wrap gap-1">
+                <button
+                  v-for="preset in itemDiscountPresets"
+                  :key="preset.id"
+                  type="button"
+                  :class="
+                    cn(
+                      'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] transition-colors',
+                      line.sales_discount_id === preset.id
+                        ? 'border-primary bg-primary/10 text-primary font-semibold'
+                        : 'border-border bg-background hover:bg-muted/60 text-foreground',
+                    )
+                  "
+                  @click="emit('select-line-discount-preset', line.key, preset)"
+                >
+                  <span class="truncate max-w-[100px]">{{ preset.name }}</span>
+                  <span class="tabular-nums opacity-80">
+                    ({{ preset.discount_type === 'percentage' ? `${preset.discount_value}%` : formatRupiah(preset.discount_value) }})
+                  </span>
+                </button>
+              </div>
               <div class="flex items-center gap-1.5">
                 <Select
-                  :model-value="line.discount_type"
+                  :model-value="line.sales_discount_id ? 'none' : line.discount_type"
                   @update:model-value="(val) => emit('update-line-discount-type', line.key, String(val) as SalesDiscountType)"
                 >
                   <SelectTrigger class="h-8 w-[116px] text-xs">
@@ -424,7 +626,8 @@ function handleQtyBlur(event: FocusEvent) {
             <span>Hapus dari Keranjang</span>
           </Button>
         </PopoverContent>
-      </Popover>
+        </Popover>
+      </div>
     </div>
 
     <!-- Over-Stock Warning -->

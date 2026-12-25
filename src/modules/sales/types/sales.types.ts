@@ -1,3 +1,5 @@
+import type { VoucherFeedback } from './voucher.types'
+
 export type CashierShiftStatus = 'open' | 'closed'
 export type CashMovementType = 'cash_in' | 'cash_out'
 export type SalesTransactionStatus = 'held' | 'completed' | 'voided'
@@ -34,9 +36,18 @@ export interface PosCustomerOption {
 }
 
 export interface PosPaymentMethodOption {
+  id?: number
+  code?: string
   value: SalesPaymentMethod
   label: string
   is_cash: boolean
+  category?: string
+  cash_bank_account_id?: number | null
+  cash_bank_account_name?: string | null
+  mdr_rate?: number
+  fixed_fee?: number
+  requires_reference?: boolean
+  is_default_sales?: boolean
 }
 
 export type PosUiMode = 'grid' | 'list'
@@ -60,6 +71,157 @@ export interface PosDeliveryChannel {
   code: string
   name: string
   price_list_id: number | null
+}
+
+export interface PosDiscountPolicy {
+  allow_manual_ad_hoc_discount: boolean
+  max_cashier_discount_percent: number | null
+  max_cashier_discount_amount: number | null
+  require_reason_for_manual_discount: boolean
+}
+
+export type DiscountScope = 'item' | 'order' | 'both'
+export type TransactionDiscountSource =
+  | 'manual_ad_hoc'
+  | 'manual_preset'
+  | 'promotion'
+  | 'voucher'
+  | 'bundle'
+
+export interface SalesDiscount {
+  id: number
+  code: string
+  name: string
+  description: string | null
+  scope: DiscountScope
+  scope_label: string
+  discount_type: 'percentage' | 'fixed'
+  discount_type_label: string
+  discount_value: number
+  max_discount_amount: number | null
+  min_order_amount: number | null
+  requires_pin: boolean
+  requires_reason: boolean
+  branch_ids: number[] | null
+  order_types: SalesOrderType[] | null
+  is_active: boolean
+  sort_order: number
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface SalesDiscountPayload {
+  code: string
+  name: string
+  description?: string | null
+  scope: DiscountScope
+  discount_type: 'percentage' | 'fixed'
+  discount_value: number
+  max_discount_amount?: number | null
+  min_order_amount?: number | null
+  requires_pin?: boolean
+  requires_reason?: boolean
+  branch_ids?: number[] | null
+  order_types?: SalesOrderType[] | null
+  is_active?: boolean
+  sort_order?: number
+}
+
+export interface PosDiscountReasonOption {
+  id: number
+  code: string
+  name: string
+  requires_note: boolean
+  requires_approval: boolean
+}
+
+export interface PosDiscountOptionsResponse {
+  discounts: SalesDiscount[]
+  reasons: PosDiscountReasonOption[]
+}
+
+export interface SalesTransactionAppliedDiscount {
+  id?: number
+  sales_transaction_item_id?: number | null
+  line_index?: number | null
+  source_type: TransactionDiscountSource
+  source_label?: string
+  source_id: number | null
+  source_code: string | null
+  name: string
+  scope: 'item' | 'order'
+  discount_type: SalesDiscountType
+  discount_value: number
+  discount_amount: number
+  reason_code_id?: number | null
+  reason_code?: { id: number; code: string; name: string } | null
+  reason_note?: string | null
+  authorized_by?: number | null
+  authorizer?: { id: number; name: string } | null
+  metadata?: Record<string, unknown> | null
+}
+
+export interface PricingEvaluatePayload {
+  branch_id: number
+  customer_id?: number | null
+  price_list_id?: number | null
+  order_type?: SalesOrderType
+  order_discount_id?: number | null
+  voucher_code?: string | null
+  discount_type?: SalesDiscountType
+  discount_value?: number
+  discount_reason_code_id?: number | null
+  discount_reason_note?: string | null
+  items: Array<{
+    product_variant_unit_id: number
+    quantity: number
+    sales_discount_id?: number | null
+    discount_type?: SalesDiscountType
+    discount_value?: number
+    modifiers?: SalesTransactionItemModifierPayload[]
+    bundle_selections?: SalesTransactionItemBundleSelectionPayload[]
+  }>
+}
+
+export interface PricingEvaluateResponse {
+  subtotal: number
+  item_discount_amount: number
+  order_discount_id: number | null
+  order_discount_type: SalesDiscountType
+  order_discount_value: number
+  order_discount_amount: number
+  promo_discount_amount?: number
+  voucher_discount_amount?: number
+  voucher_feedback?: VoucherFeedback | null
+  total_discount_amount: number
+  service_charge_rate: number
+  service_charge_amount: number
+  tax_amount: number
+  grand_total: number
+  requires_supervisor_pin: boolean
+  requires_discount_reason: boolean
+  policy_warnings: string[]
+  promo_hints?: string[]
+  lines: Array<{
+    line_index: number
+    product_variant_unit_id: number
+    quantity: number
+    unit_price: number
+    modifiers_total: number
+    sales_discount_id: number | null
+    discount_type: SalesDiscountType
+    discount_value: number
+    promo_discount_amount?: number
+    discount_amount: number
+    order_discount_allocated: number
+    tax_rate: number
+    tax_amount: number
+    subtotal: number
+    total: number
+    bundle_id?: number | null
+    bundle_components?: SalesTransactionItemComponent[]
+  }>
+  applied_discounts: SalesTransactionAppliedDiscount[]
 }
 
 export interface PosCapabilities {
@@ -90,6 +252,7 @@ export interface PosConfig {
   auto_cleaning_after_payment?: boolean
   channel_price_lists?: PosChannelPriceLists
   delivery_channels?: PosDeliveryChannel[]
+  discount_policy?: PosDiscountPolicy
   has_branch_override: boolean
   capabilities: PosCapabilities
 }
@@ -107,6 +270,7 @@ export interface UpdateBranchPosSettingPayload {
   auto_cleaning_after_payment?: boolean | null
   channel_price_lists?: PosChannelPriceLists | null
   delivery_channels?: PosDeliveryChannel[] | null
+  discount_policy?: PosDiscountPolicy | null
   extra_config?: Record<string, unknown> | null
 }
 
@@ -157,6 +321,48 @@ export interface PosCatalogUnit {
   pricing_source: string
 }
 
+export interface PosBundleComponentItem {
+  id: number
+  product_bundle_group_id: number | null
+  product_id: number
+  product_variant_id: number
+  product_variant_unit_id: number
+  product_name: string
+  variant_name: string | null
+  sku: string | null
+  unit_name: string
+  unit_code: string | null
+  conversion_value: number
+  quantity: number
+  upcharge_amount: number
+  is_default: boolean
+  track_stock: boolean
+  on_hand_stock: number
+  is_sold_out: boolean
+  resolved_price: number
+}
+
+export interface PosBundleGroup {
+  id: number
+  name: string
+  min_select: number
+  max_select: number
+  sort_order: number
+  options: PosBundleComponentItem[]
+}
+
+export interface PosCatalogBundle {
+  id: number
+  bundle_type: 'fixed' | 'configurable'
+  pricing_mode: 'fixed_price' | 'sum_minus_discount'
+  discount_type: 'percentage' | 'fixed' | null
+  discount_value: number
+  available_stock: number | null
+  estimated_price: number | null
+  fixed_items: PosBundleComponentItem[]
+  groups: PosBundleGroup[]
+}
+
 export interface PosCatalogItem {
   product_id: number
   product_variant_id: number
@@ -166,12 +372,17 @@ export interface PosCatalogItem {
   track_stock: boolean
   is_sold_out?: boolean
   is_taxable: boolean
+  tax_id?: number | null
+  tax_name?: string | null
+  tax_type?: 'exclusive' | 'inclusive'
   tax_rate: number
   on_hand_stock: number
+  available_stock?: number | null
   image_url: string | null
   categories: PosCategoryOption[]
   units: PosCatalogUnit[]
   modifier_groups?: PosModifierGroup[]
+  bundle?: PosCatalogBundle | null
 }
 
 export interface PosSoldOutMenuItem {
@@ -283,6 +494,25 @@ export interface SalesTransactionItemModifier {
   subtotal: number
 }
 
+export interface SalesTransactionItemComponent {
+  id?: number
+  product_bundle_group_id: number | null
+  product_bundle_item_id: number | null
+  group_name: string | null
+  product_id: number
+  product_variant_id: number
+  product_variant_unit_id: number
+  product_name: string
+  variant_name: string | null
+  unit_name: string
+  conversion_value: number
+  quantity: number
+  base_quantity: number
+  upcharge_amount: number
+  unit_cost?: number
+  total_cogs?: number
+}
+
 export interface SalesTransactionItem {
   id: number
   product_id: number
@@ -303,6 +533,7 @@ export interface SalesTransactionItem {
   discount_type: SalesDiscountType
   discount_value: number
   discount_amount: number
+  order_discount_allocated?: number
   tax_rate: number
   tax_amount: number
   subtotal: number
@@ -312,6 +543,7 @@ export interface SalesTransactionItem {
   is_held_for_kitchen?: boolean
   sent_to_kitchen_qty?: number
   modifiers?: SalesTransactionItemModifier[]
+  components?: SalesTransactionItemComponent[]
 }
 
 export interface SalesPayment {
@@ -368,6 +600,7 @@ export interface SalesTransaction {
   items_count?: number
   items?: SalesTransactionItem[]
   payments?: SalesPayment[]
+  applied_discounts?: SalesTransactionAppliedDiscount[]
   created_at: string | null
 }
 
@@ -376,19 +609,27 @@ export interface SalesTransactionItemModifierPayload {
   quantity?: number
 }
 
+export interface SalesTransactionItemBundleSelectionPayload {
+  product_bundle_group_id: number
+  product_bundle_item_id: number
+}
+
 export interface SalesTransactionItemPayload {
   product_variant_unit_id: number
   quantity: number
   unit_price?: number
+  sales_discount_id?: number | null
   discount_type?: SalesDiscountType
   discount_value?: number
   notes?: string | null
   course_number?: number
   is_held_for_kitchen?: boolean
   modifiers?: SalesTransactionItemModifierPayload[]
+  bundle_selections?: SalesTransactionItemBundleSelectionPayload[]
 }
 
 export interface SalesPaymentPayload {
+  payment_method_id?: number | null
   payment_method: SalesPaymentMethod
   amount: number
   reference_number?: string | null
@@ -405,8 +646,13 @@ export interface StoreSalesTransactionPayload {
   channel_order_ref?: string | null
   dining_table_id?: number | null
   guest_count?: number | null
+  order_discount_id?: number | null
+  voucher_code?: string | null
   discount_type?: SalesDiscountType
   discount_value?: number
+  discount_reason_code_id?: number | null
+  discount_reason_note?: string | null
+  supervisor_pin?: string | null
   hold_label?: string | null
   notes?: string | null
   items: SalesTransactionItemPayload[]
@@ -422,8 +668,13 @@ export interface CompleteHeldTransactionPayload {
   channel_order_ref?: string | null
   dining_table_id?: number | null
   guest_count?: number | null
+  order_discount_id?: number | null
+  voucher_code?: string | null
   discount_type?: SalesDiscountType
   discount_value?: number
+  discount_reason_code_id?: number | null
+  discount_reason_note?: string | null
+  supervisor_pin?: string | null
   notes?: string | null
   items?: SalesTransactionItemPayload[]
   payments: SalesPaymentPayload[]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch } from 'vue'
 import {
   Alert02Icon,
   Calendar02Icon,
@@ -7,135 +7,178 @@ import {
   CheckmarkCircleIcon,
   CreditCardIcon,
   DeliveryTruck01Icon,
+  Edit01Icon,
   File01Icon,
   PackageCheck,
-  RotateCcw,
+  RefreshIcon,
+  RotateClockwiseIcon,
   ShoppingBag01Icon,
   UnavailableIcon,
   WarehouseIcon,
-} from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/vue";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { useCan } from "@/core/composables/useCan";
+} from '@/components/ui/dialog'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@/components/ui/tabs";
-import PurchaseApprovalTimeline from "../../components/PurchaseApprovalTimeline.vue";
-import PurchasePdfActions from "../../components/PurchasePdfActions.vue";
-import type { PurchaseOrder } from "../../types/purchase-order.types";
+} from '@/components/ui/tabs'
+import { useCan } from '@/core/composables/useCan'
+import { normalizeError } from '@/lib/errors'
+import PurchaseAttachmentsPanel from '../../components/PurchaseAttachmentsPanel.vue'
+import PurchaseOrderAuditStepper from '../../components/PurchaseOrderAuditStepper.vue'
+import PurchasePdfActions from '../../components/PurchasePdfActions.vue'
+import { purchaseOrderService } from '../../services/purchase-order.service'
+import type { PurchaseOrder, PurchaseOrderListItem } from '../../types/purchase-order.types'
+import { formatIndonesianDate, sumScaledMoney } from '../../utils/purchase-format'
 
-const open = defineModel<boolean>("open", { default: false });
-const props = defineProps<{ order?: PurchaseOrder }>();
+const open = defineModel<boolean>('open', { default: false })
+const props = withDefaults(defineProps<{
+  orderId?: number
+  initialRow?: PurchaseOrderListItem
+  locationLabel?: string
+}>(), {
+  locationLabel: 'Gudang',
+})
+
 const emit = defineEmits<{
-  submit: [order: PurchaseOrder];
-  approve: [order: PurchaseOrder];
-  reject: [order: PurchaseOrder];
-  requestRevision: [order: PurchaseOrder];
-  cancel: [order: PurchaseOrder];
-  closeOrder: [order: PurchaseOrder];
-  receive: [order: PurchaseOrder];
-}>();
+  edit: [order: PurchaseOrder]
+  submit: [order: PurchaseOrder]
+  approve: [order: PurchaseOrder]
+  reject: [order: PurchaseOrder]
+  requestRevision: [order: PurchaseOrder]
+  cancel: [order: PurchaseOrder]
+  closeOrder: [order: PurchaseOrder]
+  receive: [order: PurchaseOrder]
+}>()
 
-const { can } = useCan();
-const activeTab = ref("items");
+const { can } = useCan()
+const detail = ref<PurchaseOrder | null>(null)
+const loading = ref(false)
+const fetchError = ref<string | null>(null)
+const activeTab = ref<'items' | 'receipts' | 'attachments'>('items')
+let fetchSeq = 0
+
+async function fetchDetail() {
+  if (!props.orderId) return
+  const seq = ++fetchSeq
+  loading.value = true
+  fetchError.value = null
+  try {
+    const loaded = await purchaseOrderService.show(props.orderId)
+    if (seq !== fetchSeq) return
+    detail.value = loaded
+  } catch (err) {
+    if (seq !== fetchSeq) return
+    fetchError.value = normalizeError(err).message || 'Gagal memuat rincian Purchase Order.'
+  } finally {
+    if (seq === fetchSeq) {
+      loading.value = false
+    }
+  }
+}
+
+watch(
+  [open, () => props.orderId],
+  ([isOpen, nextId]) => {
+    if (isOpen && nextId) {
+      activeTab.value = 'items'
+      if (detail.value?.id !== nextId) {
+        detail.value = null
+      }
+      void fetchDetail()
+    } else if (!isOpen) {
+      ++fetchSeq
+      detail.value = null
+      fetchError.value = null
+      loading.value = false
+      activeTab.value = 'items'
+    }
+  },
+  { immediate: true },
+)
+
 const grStatusLabels: Record<string, string> = {
-  draft: "Draft",
-  posted: "Diposting",
-  voided: "Dibatalkan",
-};
+  draft: 'Draft',
+  posted: 'Diposting',
+  voided: 'Dibatalkan',
+}
 
-watch([open, () => props.order?.id], ([isOpen]) => {
-  if (isOpen) activeTab.value = "items";
-});
-const currencyFormat = new Intl.NumberFormat("id-ID", {
-  style: "currency",
-  currency: "IDR",
+const currencyFormat = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
   maximumFractionDigits: 0,
-});
-const quantityFormat = new Intl.NumberFormat("id-ID", {
+})
+const quantityFormat = new Intl.NumberFormat('id-ID', {
   maximumFractionDigits: 4,
-});
-const dateFormat = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
-const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function formatDateOnly(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(`${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? value : dateFormat.format(parsed);
-}
-
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : dateTimeFormat.format(parsed);
-}
+})
 
 const statusLabels: Record<string, string> = {
-  draft: "Draft",
-  pending_approval: "Menunggu Persetujuan",
-  revision_requested: "Perlu Revisi",
-  approved: "Disetujui",
-  rejected: "Ditolak",
-  partially_received: "Diterima Sebagian",
-  received: "Diterima Penuh",
-  closed: "Ditutup",
-  cancelled: "Dibatalkan",
-};
+  draft: 'Draft',
+  pending_approval: 'Menunggu Persetujuan',
+  revision_requested: 'Perlu Revisi',
+  approved: 'Disetujui',
+  rejected: 'Ditolak',
+  partially_received: 'Diterima Sebagian',
+  received: 'Diterima Penuh',
+  closed: 'Ditutup',
+  cancelled: 'Dibatalkan',
+}
 
-const statusVariants: Record<
-  string,
-  "secondary" | "default" | "destructive" | "outline"
-> = {
-  draft: "secondary",
-  pending_approval: "outline",
-  revision_requested: "outline",
-  approved: "default",
-  rejected: "destructive",
-  partially_received: "outline",
-  received: "default",
-  closed: "secondary",
-  cancelled: "destructive",
-};
+const statusVariants: Record<string, 'secondary' | 'default' | 'destructive' | 'outline'> = {
+  draft: 'secondary',
+  pending_approval: 'outline',
+  revision_requested: 'outline',
+  approved: 'default',
+  rejected: 'destructive',
+  partially_received: 'outline',
+  received: 'default',
+  closed: 'secondary',
+  cancelled: 'destructive',
+}
 
-const statusLabel = computed(() =>
-  props.order ? (statusLabels[props.order.status] ?? props.order.status) : "",
-);
+const headerDocNumber = computed(() => detail.value?.document_number || props.initialRow?.document_number || '')
+const statusLabel = computed(() => (detail.value ? (statusLabels[detail.value.status] ?? detail.value.status) : ''))
+
 const itemDiscountTotal = computed(() =>
-  (props.order?.items ?? []).reduce(
-    (sum, item) => sum + (Number(item.discount_amount) || 0),
-    0,
-  ),
-);
-const grossSubtotal = computed(
-  () => (Number(props.order?.items_subtotal) || 0) + itemDiscountTotal.value,
-);
+  sumScaledMoney((detail.value?.items ?? []).map(item => item.discount_amount)),
+)
+const grossSubtotal = computed(() =>
+  sumScaledMoney([detail.value?.items_subtotal, itemDiscountTotal.value]),
+)
+
+const canManageAttachments = computed(() => {
+  if (!detail.value || !can('purchase.order.update')) return false
+  return !['cancelled', 'rejected', 'closed'].includes(detail.value.status)
+})
+
 const statusIcon = computed(() => {
-  switch (props.order?.status) {
-    case "approved":
-    case "received":
-      return CheckmarkCircleIcon;
-    case "cancelled":
-      return CancelCircleIcon;
-    case "closed":
-      return UnavailableIcon;
+  switch (detail.value?.status) {
+    case 'approved':
+    case 'received':
+      return CheckmarkCircleIcon
+    case 'rejected':
+    case 'cancelled':
+      return CancelCircleIcon
+    case 'closed':
+      return UnavailableIcon
+    case 'partially_received':
+      return PackageCheck
     default:
-      return Alert02Icon;
+      return Alert02Icon
   }
-});
+})
 </script>
 
 <template>
@@ -145,14 +188,15 @@ const statusIcon = computed(() => {
     >
       <DialogHeader class="shrink-0 border-b bg-muted/20 px-4 py-4 pr-12 sm:px-6 sm:py-5">
         <div class="flex items-center gap-3">
-          <div
-            class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-          >
+          <div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <HugeiconsIcon :icon="ShoppingBag01Icon" aria-hidden="true" />
           </div>
-          <div class="min-w-0 space-y-1">
-            <DialogTitle class="truncate">
-              Purchase Order {{ order?.document_number }}
+          <div class="flex min-w-0 flex-col gap-1">
+            <DialogTitle v-if="headerDocNumber" class="truncate tabular-nums">
+              Purchase Order {{ headerDocNumber }}
+            </DialogTitle>
+            <DialogTitle v-else class="flex items-center">
+              <Skeleton class="h-5 w-52" />
             </DialogTitle>
             <DialogDescription>
               Detail komitmen pesanan ke supplier dan status pemenuhan barang.
@@ -161,199 +205,256 @@ const statusIcon = computed(() => {
         </div>
       </DialogHeader>
 
-      <template v-if="order">
+      <div class="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <!-- State: Loading (Semantic Skeleton) -->
         <div
-          class="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
+          v-if="loading && !detail"
+          class="flex flex-col gap-5"
+          aria-busy="true"
+          aria-label="Memuat rincian Purchase Order"
         >
-          <!-- Banner Pembatalan / Penolakan -->
-          <div
-            v-if="order.status === 'cancelled' || order.status === 'rejected'"
-            class="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
-          >
-            <HugeiconsIcon
-              :icon="CancelCircleIcon"
-              class="mt-0.5 size-5 shrink-0"
-              aria-hidden="true"
-            />
-            <div>
-              <p class="font-medium">
-                {{ order.status === 'rejected' ? 'Purchase Order Ditolak' : 'Purchase Order Dibatalkan' }}
-              </p>
-              <p v-if="order.reject_reason || order.cancel_reason" class="mt-0.5 text-xs">
-                Alasan: {{ order.reject_reason || order.cancel_reason }}
-              </p>
+          <!-- Skeleton Stepper Audit & Persetujuan -->
+          <section class="overflow-hidden rounded-xl border bg-card">
+            <header class="flex items-center gap-2 border-b bg-muted/20 px-4 py-2.5">
+              <Skeleton class="size-4 rounded-sm" />
+              <Skeleton class="h-4 w-44" />
+            </header>
+            <div class="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+              <div v-for="idx in 4" :key="idx" class="flex flex-col items-center gap-2">
+                <Skeleton class="size-8 rounded-full" />
+                <Skeleton class="h-3.5 w-20" />
+                <Skeleton class="h-3 w-28" />
+                <Skeleton class="h-3 w-24" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Skeleton Informasi Purchase Order -->
+          <section class="overflow-hidden rounded-xl border">
+            <header class="flex flex-col gap-1.5 border-b bg-muted/20 px-4 py-3">
+              <Skeleton class="h-4 w-44" />
+              <Skeleton class="h-3 w-72 max-w-full" />
+            </header>
+            <div class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+              <div v-for="idx in 7" :key="idx" class="flex items-center gap-3">
+                <Skeleton class="size-6 shrink-0 rounded-md" />
+                <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <Skeleton class="h-3 w-24" />
+                  <Skeleton class="h-4 w-36" />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Skeleton Tabs & Tabel Item -->
+          <div class="flex flex-col gap-3">
+            <div class="flex items-center gap-2">
+              <Skeleton class="h-8 w-28 rounded-md" />
+              <Skeleton class="h-8 w-36 rounded-md" />
+              <Skeleton class="h-8 w-24 rounded-md" />
+            </div>
+            <div class="overflow-hidden rounded-xl border">
+              <div class="border-b bg-muted/20 px-4 py-3 flex flex-col gap-1.5">
+                <Skeleton class="h-4 w-56" />
+                <Skeleton class="h-3 w-80 max-w-full" />
+              </div>
+              <div class="grid grid-cols-8 gap-3 border-b bg-muted/40 p-3">
+                <Skeleton class="col-span-2 h-3.5 w-32" />
+                <Skeleton class="h-3.5 w-14 justify-self-end" />
+                <Skeleton class="h-3.5 w-16 justify-self-end" />
+                <Skeleton class="h-3.5 w-16 justify-self-end" />
+                <Skeleton class="h-3.5 w-20 justify-self-end" />
+                <Skeleton class="h-3.5 w-12 justify-self-end" />
+                <Skeleton class="h-3.5 w-20 justify-self-end" />
+              </div>
+              <div class="divide-y">
+                <div v-for="rowIdx in 3" :key="rowIdx" class="grid grid-cols-8 items-center gap-3 p-3">
+                  <div class="col-span-2 flex flex-col gap-1.5">
+                    <Skeleton class="h-4 w-44" />
+                    <Skeleton class="h-3 w-28" />
+                  </div>
+                  <Skeleton class="h-4 w-14 justify-self-end" />
+                  <Skeleton class="h-4 w-14 justify-self-end" />
+                  <Skeleton class="h-4 w-14 justify-self-end" />
+                  <Skeleton class="h-4 w-20 justify-self-end" />
+                  <Skeleton class="h-4 w-12 justify-self-end" />
+                  <Skeleton class="h-4 w-24 justify-self-end" />
+                </div>
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <div class="flex w-full max-w-xs flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+                <div class="flex justify-between">
+                  <Skeleton class="h-3.5 w-24" />
+                  <Skeleton class="h-3.5 w-24" />
+                </div>
+                <div class="flex justify-between">
+                  <Skeleton class="h-3.5 w-16" />
+                  <Skeleton class="h-3.5 w-20" />
+                </div>
+                <div class="flex justify-between border-t pt-2">
+                  <Skeleton class="h-4 w-32" />
+                  <Skeleton class="h-4 w-28" />
+                </div>
+              </div>
             </div>
           </div>
+        </div>
 
-          <!-- Timeline Multi-Level Approval & Catatan Revisi -->
-          <PurchaseApprovalTimeline
-            :steps="order.approval_steps"
-            :revision-notes="order.revision_notes"
-          />
+        <!-- State: Error -->
+        <Alert v-else-if="fetchError && !detail" variant="destructive">
+          <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+          <AlertTitle>Gagal Memuat Detail Purchase Order</AlertTitle>
+          <AlertDescription class="flex flex-wrap items-center gap-3">
+            <span>{{ fetchError }}</span>
+            <Button variant="outline" size="sm" @click="fetchDetail">
+              <HugeiconsIcon :icon="RefreshIcon" data-icon="inline-start" aria-hidden="true" />
+              Coba lagi
+            </Button>
+          </AlertDescription>
+        </Alert>
+
+        <!-- State: Loaded -->
+        <div v-else-if="detail" class="flex flex-col gap-5">
+          <!-- Banner Pembatalan / Penolakan -->
+          <Alert
+            v-if="detail.status === 'cancelled' || detail.status === 'rejected'"
+            variant="destructive"
+          >
+            <HugeiconsIcon :icon="CancelCircleIcon" aria-hidden="true" />
+            <AlertTitle>
+              {{ detail.status === 'rejected' ? 'Purchase Order Ditolak' : 'Purchase Order Dibatalkan' }}
+            </AlertTitle>
+            <AlertDescription v-if="detail.reject_reason || detail.cancel_reason">
+              Alasan: {{ detail.reject_reason || detail.cancel_reason }}
+            </AlertDescription>
+          </Alert>
+
+          <!-- Stepper Jejak Audit & Persetujuan -->
+          <PurchaseOrderAuditStepper :order="detail" />
 
           <!-- Banner Retur Pembelian jika ada barang yang diretur dari penerimaan PO ini -->
-          <div
-            v-if="order.has_returns"
-            class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-sm text-amber-900 dark:text-amber-200"
-          >
-            <div class="flex items-center gap-2.5">
-              <HugeiconsIcon
-                :icon="RotateCcw"
-                class="size-5 shrink-0 text-amber-600 dark:text-amber-400"
-                aria-hidden="true"
-              />
-              <span>
-                Terdapat <strong>{{ quantityFormat.format(Number(order.total_returned_items)) }}</strong> barang yang telah diretur ke supplier dari penerimaan PO ini.
-              </span>
-            </div>
-            <Badge variant="outline" class="border-amber-500/40 text-amber-700 dark:text-amber-300 text-xs">
-              Fulfillment Terpengaruh Retur
-            </Badge>
-          </div>
+          <Alert v-if="detail.has_returns" variant="default">
+            <HugeiconsIcon :icon="RotateClockwiseIcon" class="text-primary" aria-hidden="true" />
+            <AlertTitle>Fulfillment Terpengaruh Retur</AlertTitle>
+            <AlertDescription>
+              Terdapat <strong>{{ quantityFormat.format(Number(detail.total_returned_items)) }}</strong> barang yang telah diretur ke supplier dari penerimaan PO ini.
+            </AlertDescription>
+          </Alert>
 
           <!-- Header Dokumen -->
           <section class="overflow-hidden rounded-xl border">
             <header class="bg-primary/5 px-4 py-3">
               <h3 class="text-sm font-semibold">Informasi Purchase Order</h3>
               <p class="text-xs text-muted-foreground">
-                Ringkasan status, supplier, gudang, jadwal pengiriman, dan ketentuan pembayaran.
+                Ringkasan status, supplier, lokasi tujuan, jadwal pengiriman, dan ketentuan pembayaran.
               </p>
             </header>
-            <div
-              class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3"
-            >
+            <div class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="statusIcon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="statusIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Status Dokumen</p>
-                  <Badge
-                    :variant="statusVariants[order.status] ?? 'outline'"
-                    class="mt-1"
-                  >
+                  <Badge :variant="statusVariants[detail.status] ?? 'outline'" class="mt-1">
                     {{ statusLabel }}
                   </Badge>
                 </div>
               </div>
 
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="Calendar02Icon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="Calendar02Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Tanggal Pesanan</p>
                   <p class="truncate text-sm font-medium tabular-nums">
-                    {{ formatDateOnly(order.order_date) }}
+                    {{ formatIndonesianDate(detail.order_date) }}
                   </p>
                 </div>
               </div>
 
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="Calendar02Icon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="Calendar02Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
-                  <p class="text-xs text-muted-foreground">
-                    Ekspektasi Pengiriman
-                  </p>
+                  <p class="text-xs text-muted-foreground">Ekspektasi Pengiriman</p>
                   <p class="truncate text-sm font-medium tabular-nums">
-                    {{ formatDateOnly(order.expected_date) }}
+                    {{ formatIndonesianDate(detail.expected_date) }}
                   </p>
                 </div>
               </div>
 
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="DeliveryTruck01Icon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="DeliveryTruck01Icon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Supplier</p>
-                  <p
-                    class="truncate text-sm font-medium"
-                    :title="order.supplier_name"
-                  >
-                    {{ order.supplier_name }}
+                  <p class="truncate text-sm font-medium" :title="detail.supplier_name">
+                    {{ detail.supplier_name || '—' }}
                   </p>
                 </div>
               </div>
 
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="WarehouseIcon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="WarehouseIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
-                  <p class="text-xs text-muted-foreground">Gudang Tujuan</p>
-                  <p
-                    class="truncate text-sm font-medium"
-                    :title="order.warehouse_name"
-                  >
-                    {{ order.warehouse_name }}
+                  <p class="text-xs text-muted-foreground">{{ locationLabel }} Tujuan</p>
+                  <p class="truncate text-sm font-medium" :title="detail.warehouse_name">
+                    {{ detail.warehouse_name || '—' }}
                   </p>
                 </div>
               </div>
 
               <div class="flex min-w-0 items-center gap-3">
-                <HugeiconsIcon
-                  :icon="CreditCardIcon"
-                  class="size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="WarehouseIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
+                <div class="min-w-0">
+                  <p class="text-xs text-muted-foreground">Cabang</p>
+                  <p class="truncate text-sm font-medium">
+                    {{ detail.branch_name || '—' }}
+                  </p>
+                </div>
+              </div>
+
+              <div class="flex min-w-0 items-center gap-3">
+                <HugeiconsIcon :icon="CreditCardIcon" class="size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Syarat Pembayaran</p>
                   <p class="text-sm font-medium">
-                    {{
-                      order.payment_term_days > 0
-                        ? `Tempo ${order.payment_term_days} hari`
-                        : "Tunai / Cash"
-                    }}
+                    {{ detail.payment_term_days > 0 ? `Tempo ${detail.payment_term_days} hari` : 'Tunai / Cash' }}
                   </p>
                 </div>
               </div>
 
               <div
-                v-if="order.notes"
+                v-if="detail.close_reason"
                 class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3"
               >
-                <HugeiconsIcon
-                  :icon="File01Icon"
-                  class="mt-0.5 size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="UnavailableIcon" class="mt-0.5 size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div class="min-w-0">
+                  <p class="text-xs text-muted-foreground">Alasan Penutupan PO</p>
+                  <p class="text-sm text-foreground">{{ detail.close_reason }}</p>
+                </div>
+              </div>
+
+              <div
+                v-if="detail.notes"
+                class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3"
+              >
+                <HugeiconsIcon :icon="File01Icon" class="mt-0.5 size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
                   <p class="text-xs text-muted-foreground">Catatan</p>
                   <p class="whitespace-pre-wrap text-sm text-foreground">
-                    {{ order.notes }}
+                    {{ detail.notes }}
                   </p>
                 </div>
               </div>
 
               <div
-                v-if="order.purchase_requests?.length"
+                v-if="detail.purchase_requests?.length"
                 class="col-span-full flex min-w-0 items-start gap-3 border-t pt-3"
               >
-                <HugeiconsIcon
-                  :icon="File01Icon"
-                  class="mt-0.5 size-6 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon :icon="File01Icon" class="mt-0.5 size-6 shrink-0 text-primary" aria-hidden="true" />
                 <div class="min-w-0">
-                  <p class="text-xs text-muted-foreground">
-                    Sumber Purchase Request
-                  </p>
+                  <p class="text-xs text-muted-foreground">Sumber Purchase Request</p>
                   <div class="mt-1 flex flex-wrap items-center gap-1.5">
                     <Badge
-                      v-for="request in order.purchase_requests"
+                      v-for="request in detail.purchase_requests"
                       :key="request.id"
                       variant="outline"
                     >
@@ -362,108 +463,41 @@ const statusIcon = computed(() => {
                   </div>
                 </div>
               </div>
-
-              <!-- Jejak Audit Dokumen -->
-              <div
-                class="col-span-full grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-2 lg:grid-cols-4"
-              >
-                <div class="min-w-0">
-                  <p class="text-muted-foreground">Dibuat Oleh</p>
-                  <p class="mt-0.5 truncate font-medium text-foreground">
-                    {{ order.created_by_name || "—" }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.created_at) }}
-                  </p>
-                </div>
-
-                <div v-if="order.submitted_at" class="min-w-0">
-                  <p class="text-muted-foreground">Diajukan Oleh</p>
-                  <p class="mt-0.5 truncate font-medium text-foreground">
-                    {{ order.submitted_by_name || "—" }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.submitted_at) }}
-                  </p>
-                </div>
-
-                <div v-if="order.approved_at" class="min-w-0">
-                  <p class="text-muted-foreground">Disetujui Oleh</p>
-                  <p class="mt-0.5 truncate font-medium text-emerald-600 dark:text-emerald-400">
-                    {{ order.approved_by_name || "—" }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.approved_at) }}
-                  </p>
-                </div>
-
-                <div v-if="order.rejected_at" class="min-w-0">
-                  <p class="text-muted-foreground">Ditolak Oleh</p>
-                  <p class="mt-0.5 truncate font-medium text-destructive">
-                    {{ order.rejected_by_name || "—" }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.rejected_at) }}
-                  </p>
-                </div>
-
-                <div v-if="order.cancelled_at" class="min-w-0">
-                  <p class="text-muted-foreground">Dibatalkan Oleh</p>
-                  <p class="mt-0.5 truncate font-medium text-destructive">
-                    {{ order.cancelled_by_name || "—" }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.cancelled_at) }}
-                  </p>
-                </div>
-
-                <div
-                  v-if="order.updated_by_name && order.updated_at !== order.created_at"
-                  class="min-w-0"
-                >
-                  <p class="text-muted-foreground">Diubah Terakhir</p>
-                  <p class="mt-0.5 truncate font-medium text-foreground">
-                    {{ order.updated_by_name }}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground tabular-nums">
-                    {{ formatDateTime(order.updated_at) }}
-                  </p>
-                </div>
-              </div>
             </div>
           </section>
 
-          <Tabs v-model="activeTab" class="min-w-0">
+          <Tabs v-model="activeTab" class="flex min-w-0 flex-col gap-3">
             <TabsList class="w-full justify-start sm:w-fit">
-              <TabsTrigger value="items">Item Produk</TabsTrigger>
+              <TabsTrigger value="items">Item Produk ({{ detail.items.length }})</TabsTrigger>
               <TabsTrigger value="receipts">
                 Riwayat Penerimaan
                 <Badge
-                  v-if="order.goods_receipts?.length"
+                  v-if="detail.goods_receipts?.length"
                   variant="secondary"
                   class="ml-1.5 px-1.5 py-0 text-[10px]"
                 >
-                  {{ order.goods_receipts.length }}
+                  {{ detail.goods_receipts.length }}
                 </Badge>
               </TabsTrigger>
+              <TabsTrigger value="attachments">Lampiran</TabsTrigger>
             </TabsList>
 
             <!-- Tabel Item -->
-            <TabsContent value="items" class="mt-2 min-w-0">
+            <TabsContent value="items" class="mt-0 flex min-w-0 flex-col gap-4">
               <section class="overflow-hidden rounded-xl border">
                 <header class="bg-primary/5 px-4 py-3">
-                  <h3 class="text-sm font-semibold">Daftar Barang Pesanan & Status Pemenuhan</h3>
+                  <h3 class="text-sm font-semibold">Daftar Barang Pesanan &amp; Status Pemenuhan</h3>
                   <p class="text-xs text-muted-foreground">
                     Rincian kuantitas dipesan, riwayat penerimaan, mutasi retur, dan sisa yang belum dipenuhi.
                   </p>
                 </header>
                 <div class="overflow-x-auto">
-                  <table class="w-full text-left text-sm min-w-[950px]">
+                  <table class="w-full min-w-[950px] text-left text-sm">
                     <thead class="border-b bg-muted/40 text-xs text-muted-foreground">
                       <tr>
                         <th class="p-3">Produk / Varian</th>
                         <th class="p-3 text-right">Dipesan</th>
-                        <th class="p-3 text-right">Diterima & Retur</th>
+                        <th class="p-3 text-right">Diterima &amp; Retur</th>
                         <th class="p-3 text-right">Sisa Pesanan</th>
                         <th class="p-3 text-right">Harga Satuan</th>
                         <th class="p-3 text-right">Diskon</th>
@@ -472,24 +506,13 @@ const statusIcon = computed(() => {
                       </tr>
                     </thead>
                     <tbody class="divide-y">
-                      <tr
-                        v-for="item in order.items"
-                        :key="item.id"
-                        class="hover:bg-muted/20"
-                      >
+                      <tr v-for="item in detail.items" :key="item.id" class="hover:bg-muted/20">
                         <td class="p-3">
-                          <p class="font-medium text-foreground">
-                            {{ item.product_name }}
-                          </p>
+                          <p class="font-medium text-foreground">{{ item.product_name }}</p>
                           <p class="text-xs text-muted-foreground">
-                            {{
-                              item.variant_name ? `${item.variant_name} · ` : ""
-                            }}SKU: {{ item.sku }}
+                            {{ item.variant_name ? `${item.variant_name} · ` : '' }}SKU: {{ item.sku }}
                           </p>
-                          <p
-                            v-if="item.notes"
-                            class="mt-0.5 text-xs italic text-muted-foreground"
-                          >
+                          <p v-if="item.notes" class="mt-0.5 text-xs italic text-muted-foreground">
                             {{ item.notes }}
                           </p>
                         </td>
@@ -497,9 +520,7 @@ const statusIcon = computed(() => {
                           <span class="font-medium text-foreground">
                             {{ quantityFormat.format(Number(item.unit_quantity)) }}
                           </span>
-                          <span class="text-xs text-muted-foreground ml-1">
-                            {{ item.unit_code }}
-                          </span>
+                          <span class="ml-1 text-xs text-muted-foreground">{{ item.unit_code }}</span>
                         </td>
 
                         <!-- Kolom Diterima & Retur -->
@@ -509,38 +530,29 @@ const statusIcon = computed(() => {
                               {{
                                 quantityFormat.format(
                                   Number(
-                                    item.received_unit_quantity ??
-                                      Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
+                                    item.received_unit_quantity
+                                      ?? Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
                                   ),
                                 )
                               }}
                               {{ item.unit_code }} (masuk)
                             </div>
                             <div class="mt-0.5 flex items-center justify-end gap-1.5 text-xs">
-                              <Badge
-                                variant="outline"
-                                class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-1 py-0 text-[10px]"
-                              >
+                              <Badge variant="outline" class="px-1 py-0 text-[10px] text-destructive">
                                 -{{ quantityFormat.format(Number(item.returned_unit_quantity)) }} {{ item.unit_code }} retur
                               </Badge>
-                              <span class="font-semibold text-emerald-600 dark:text-emerald-400">
+                              <span class="font-semibold text-primary">
                                 = {{ quantityFormat.format(Number(item.net_received_unit_quantity)) }} {{ item.unit_code }} bersih
                               </span>
                             </div>
                           </template>
                           <template v-else>
-                            <span
-                              :class="
-                                Number(item.received_base_quantity) > 0
-                                  ? 'text-primary font-medium'
-                                  : 'text-muted-foreground'
-                              "
-                            >
+                            <span :class="Number(item.received_base_quantity) > 0 ? 'font-medium text-primary' : 'text-muted-foreground'">
                               {{
                                 quantityFormat.format(
                                   Number(
-                                    item.received_unit_quantity ??
-                                      Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
+                                    item.received_unit_quantity
+                                      ?? Number(item.received_base_quantity) / (Number(item.conversion_rate) || 1),
                                   ),
                                 )
                               }}
@@ -551,37 +563,18 @@ const statusIcon = computed(() => {
 
                         <!-- Kolom Sisa Pesanan -->
                         <td class="p-3 text-right whitespace-nowrap tabular-nums">
-                          <span
-                            :class="
-                              Number(item.remaining_base_quantity) > 0
-                                ? 'text-amber-600 dark:text-amber-400 font-medium'
-                                : 'text-muted-foreground'
-                            "
-                          >
-                            {{
-                              quantityFormat.format(
-                                Number(item.remaining_unit_quantity),
-                              )
-                            }}
-                            {{ item.unit_code }}
+                          <span :class="Number(item.remaining_base_quantity) > 0 ? 'font-medium text-foreground' : 'text-muted-foreground'">
+                            {{ quantityFormat.format(Number(item.remaining_unit_quantity)) }} {{ item.unit_code }}
                           </span>
                         </td>
                         <td class="p-3 text-right whitespace-nowrap tabular-nums">
                           {{ currencyFormat.format(Number(item.unit_price)) }}
                         </td>
-                        <td
-                          class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums"
-                        >
-                          {{
-                            Number(item.discount_amount) > 0
-                              ? currencyFormat.format(Number(item.discount_amount))
-                              : "—"
-                          }}
+                        <td class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                          {{ Number(item.discount_amount) > 0 ? currencyFormat.format(Number(item.discount_amount)) : '—' }}
                         </td>
-                        <td
-                          class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums"
-                        >
-                          {{ Number(item.tax_rate) > 0 ? `${item.tax_rate}%` : "—" }}
+                        <td class="p-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                          {{ Number(item.tax_rate) > 0 ? `${item.tax_rate}%` : '—' }}
                         </td>
                         <td class="p-3 text-right whitespace-nowrap font-medium tabular-nums">
                           {{ currencyFormat.format(Number(item.line_total)) }}
@@ -593,87 +586,54 @@ const statusIcon = computed(() => {
               </section>
 
               <!-- Ringkasan Biaya -->
-              <div class="mt-4 flex justify-end">
-                <div
-                  class="flex flex-col gap-1.5 w-full max-w-xs rounded-lg border bg-muted/20 p-3 text-sm tabular-nums"
-                >
+              <div class="flex justify-end">
+                <div class="flex w-full max-w-xs flex-col gap-1.5 rounded-lg border bg-muted/20 p-3 text-sm tabular-nums">
                   <div class="flex justify-between text-muted-foreground">
                     <span>{{ itemDiscountTotal > 0 ? 'Subtotal Bruto:' : 'Subtotal Item:' }}</span>
-                    <span>{{
-                      currencyFormat.format(grossSubtotal)
-                    }}</span>
+                    <span>{{ currencyFormat.format(grossSubtotal) }}</span>
                   </div>
-                  <div
-                    v-if="itemDiscountTotal > 0"
-                    class="flex justify-between text-destructive"
-                  >
+                  <div v-if="itemDiscountTotal > 0" class="flex justify-between text-destructive">
                     <span>Diskon Per Item:</span>
-                    <span>-{{
-                      currencyFormat.format(itemDiscountTotal)
-                    }}</span>
+                    <span>-{{ currencyFormat.format(itemDiscountTotal) }}</span>
                   </div>
-                  <div
-                    v-if="Number(order.discount_amount) > 0"
-                    class="flex justify-between text-destructive"
-                  >
+                  <div v-if="Number(detail.discount_amount) > 0" class="flex justify-between text-destructive">
                     <span>Diskon Dokumen:</span>
-                    <span>-{{
-                      currencyFormat.format(Number(order.discount_amount))
-                    }}</span>
+                    <span>-{{ currencyFormat.format(Number(detail.discount_amount)) }}</span>
                   </div>
-                  <div
-                    v-if="Number(order.tax_amount) > 0"
-                    class="flex justify-between text-muted-foreground"
-                  >
+                  <div v-if="Number(detail.tax_amount) > 0" class="flex justify-between text-muted-foreground">
                     <span>Pajak:</span>
-                    <span>{{
-                      currencyFormat.format(Number(order.tax_amount))
-                    }}</span>
+                    <span>{{ currencyFormat.format(Number(detail.tax_amount)) }}</span>
                   </div>
-                  <div
-                    class="flex justify-between border-t pt-1.5 font-semibold text-foreground"
-                  >
+                  <div class="flex justify-between border-t pt-1.5 font-semibold text-foreground">
                     <span>Total Tagihan Pesanan:</span>
-                    <span class="text-primary">{{
-                      currencyFormat.format(Number(order.grand_total))
-                    }}</span>
+                    <span class="text-primary">{{ currencyFormat.format(Number(detail.grand_total)) }}</span>
                   </div>
                 </div>
               </div>
             </TabsContent>
 
             <!-- Riwayat Penerimaan -->
-            <TabsContent value="receipts" class="mt-2 min-w-0">
-              <div v-if="order.goods_receipts?.length" class="space-y-3">
-                <h4 class="text-sm font-semibold flex items-center gap-2">
-                  <HugeiconsIcon
-                    :icon="PackageCheck"
-                    class="size-4 text-primary"
-                    aria-hidden="true"
-                  />
-                  Riwayat Penerimaan Barang ({{ order.goods_receipts.length }})
+            <TabsContent value="receipts" class="mt-0 flex min-w-0 flex-col gap-3">
+              <div v-if="detail.goods_receipts?.length" class="flex flex-col gap-3">
+                <h4 class="flex items-center gap-2 text-sm font-semibold">
+                  <HugeiconsIcon :icon="PackageCheck" class="size-4 text-primary" aria-hidden="true" />
+                  Riwayat Penerimaan Barang ({{ detail.goods_receipts.length }})
                 </h4>
                 <div class="divide-y rounded-lg border text-sm">
                   <div
-                    v-for="gr in order.goods_receipts"
+                    v-for="gr in detail.goods_receipts"
                     :key="gr.id"
                     class="flex items-center justify-between p-3 hover:bg-muted/10"
                   >
                     <div>
-                      <span class="font-medium text-foreground">{{
-                        gr.document_number
-                      }}</span>
+                      <span class="font-medium text-foreground">{{ gr.document_number }}</span>
                       <span class="ml-2 text-xs text-muted-foreground tabular-nums">
-                        Tanggal: {{ formatDateOnly(gr.receipt_date) }}
+                        Tanggal: {{ formatIndonesianDate(gr.receipt_date) }}
                       </span>
                     </div>
                     <div class="flex items-center gap-2">
-                      <Badge
-                        v-if="gr.has_returns"
-                        variant="outline"
-                        class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs"
-                      >
-                        <HugeiconsIcon :icon="RotateCcw" class="mr-1 size-3" aria-hidden="true" />
+                      <Badge v-if="gr.has_returns" variant="outline" class="text-xs text-destructive">
+                        <HugeiconsIcon :icon="RotateClockwiseIcon" class="mr-1 size-3" aria-hidden="true" />
                         Terdapat Retur
                       </Badge>
                       <Badge variant="outline">{{ grStatusLabels[gr.status] ?? gr.status }}</Badge>
@@ -681,122 +641,118 @@ const statusIcon = computed(() => {
                   </div>
                 </div>
               </div>
-              <div v-else class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                Belum ada riwayat penerimaan barang.
+              <div
+                v-else
+                class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-8 text-center text-muted-foreground"
+              >
+                <div class="flex size-10 items-center justify-center rounded-full bg-muted/60">
+                  <HugeiconsIcon :icon="PackageCheck" class="size-5" aria-hidden="true" />
+                </div>
+                <p class="text-sm font-medium text-foreground">Belum ada penerimaan barang</p>
+                <p class="max-w-xs text-xs text-muted-foreground">
+                  Penerimaan barang dari supplier untuk PO ini akan tercatat otomatis di sini.
+                </p>
               </div>
+            </TabsContent>
+
+            <!-- Lampiran Dokumen PO -->
+            <TabsContent value="attachments" class="mt-0 min-w-0">
+              <PurchaseAttachmentsPanel
+                document-type="purchase_order"
+                :document-id="detail.id"
+                :can-upload="canManageAttachments"
+                :can-delete="canManageAttachments"
+                title="Lampiran Purchase Order"
+                placeholder="Contoh: Penawaran harga vendor, proforma invoice..."
+              />
             </TabsContent>
           </Tabs>
         </div>
-      </template>
+      </div>
 
-      <div
-        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6"
-      >
+      <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-4 py-3.5 sm:px-6">
         <Button variant="outline" @click="open = false">Tutup</Button>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="detail" class="flex flex-wrap items-center gap-2">
           <PurchasePdfActions
             type="order"
-            :document-id="order?.id"
-            :document-number="order?.document_number"
+            :document-id="detail.id"
+            :document-number="detail.document_number"
           />
-          <!-- Draft / Perlu Revisi: Ajukan PO -->
-          <Button
-            v-if="
-              (order?.status === 'draft' || order?.status === 'revision_requested') &&
-              (can('purchase.order.create') || can('purchase.order.update') || can('purchase.order.approve'))
-            "
-            @click="emit('submit', order!)"
-          >
-            <HugeiconsIcon
-              :icon="CheckmarkCircleIcon"
-              data-icon="inline-start"
-              aria-hidden="true"
-            />
-            {{ order?.status === 'revision_requested' ? 'Ajukan Ulang' : 'Ajukan PO' }}
-          </Button>
+
+          <!-- Draft / Perlu Revisi: Ubah & Ajukan PO -->
+          <template v-if="detail.status === 'draft' || detail.status === 'revision_requested'">
+            <Button
+              v-if="can('purchase.order.update')"
+              variant="outline"
+              @click="emit('edit', detail)"
+            >
+              <HugeiconsIcon :icon="Edit01Icon" data-icon="inline-start" aria-hidden="true" />
+              {{ detail.status === 'revision_requested' ? 'Revisi PO' : 'Ubah Draft' }}
+            </Button>
+            <Button
+              v-if="can('purchase.order.create') || can('purchase.order.update') || can('purchase.order.approve')"
+              @click="emit('submit', detail)"
+            >
+              <HugeiconsIcon :icon="CheckmarkCircleIcon" data-icon="inline-start" aria-hidden="true" />
+              {{ detail.status === 'revision_requested' ? 'Ajukan Ulang' : 'Ajukan PO' }}
+            </Button>
+          </template>
 
           <!-- Pending Approval: Setujui Level Ini, Minta Revisi, Tolak -->
-          <template v-if="order?.status === 'pending_approval' && can('purchase.order.approve') && order.can_current_user_approve !== false">
-            <Button @click="emit('approve', order!)">
-              <HugeiconsIcon
-                :icon="CheckmarkCircleIcon"
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-              Setujui{{ order.current_approval_step ? ` (Lv.${order.current_approval_step.level})` : '' }}
+          <template v-if="detail.status === 'pending_approval' && can('purchase.order.approve') && detail.can_current_user_approve !== false">
+            <Button @click="emit('approve', detail)">
+              <HugeiconsIcon :icon="CheckmarkCircleIcon" data-icon="inline-start" aria-hidden="true" />
+              Setujui{{ detail.current_approval_step ? ` (Lv.${detail.current_approval_step.level})` : '' }}
             </Button>
-            <Button variant="outline" @click="emit('requestRevision', order!)">
-              <HugeiconsIcon
-                :icon="RotateCcw"
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
+            <Button variant="outline" @click="emit('requestRevision', detail)">
+              <HugeiconsIcon :icon="RotateClockwiseIcon" data-icon="inline-start" aria-hidden="true" />
               Minta Revisi
             </Button>
-            <Button variant="destructive" @click="emit('reject', order!)">
-              <HugeiconsIcon
-                :icon="CancelCircleIcon"
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
+            <Button variant="destructive" @click="emit('reject', detail)">
+              <HugeiconsIcon :icon="CancelCircleIcon" data-icon="inline-start" aria-hidden="true" />
               Tolak
             </Button>
           </template>
 
-          <!-- Approved / Partially Received: Terima Barang shortcut -->
+          <!-- Approved / Partially Received: Terima Barang & Tutup PO -->
           <Button
             v-if="
-              (order?.status === 'approved' ||
-                order?.status === 'partially_received') &&
-              can('purchase.receipt.create') &&
-              can('purchase.receipt.view')
+              (detail.status === 'approved' || detail.status === 'partially_received')
+              && can('purchase.receipt.create')
+              && can('purchase.receipt.view')
             "
-            @click="emit('receive', order!)"
+            @click="emit('receive', detail)"
           >
-            <HugeiconsIcon
-              :icon="PackageCheck"
-              data-icon="inline-start"
-              aria-hidden="true"
-            />
+            <HugeiconsIcon :icon="PackageCheck" data-icon="inline-start" aria-hidden="true" />
             Terima Barang
           </Button>
 
-          <!-- Approved / Partially Received: Tutup PO -->
           <Button
             v-if="
-              (order?.status === 'approved' ||
-                order?.status === 'partially_received') &&
-              can('purchase.order.close')
+              (detail.status === 'approved' || detail.status === 'partially_received')
+              && can('purchase.order.close')
             "
             variant="outline"
-            @click="emit('closeOrder', order!)"
+            @click="emit('closeOrder', detail)"
           >
-            <HugeiconsIcon
-              :icon="UnavailableIcon"
-              data-icon="inline-start"
-              aria-hidden="true"
-            />
+            <HugeiconsIcon :icon="UnavailableIcon" data-icon="inline-start" aria-hidden="true" />
             Tutup PO
           </Button>
 
-          <!-- Draft, Pending Approval, Revision Requested, or Approved without receipt: Batalkan -->
+          <!-- Cancel -->
           <Button
             v-if="
-              (order?.status === 'draft' ||
-                order?.status === 'pending_approval' ||
-                order?.status === 'revision_requested' ||
-                order?.status === 'approved') &&
-              can('purchase.order.cancel')
+              (detail.status === 'draft'
+                || detail.status === 'pending_approval'
+                || detail.status === 'revision_requested'
+                || detail.status === 'approved')
+              && can('purchase.order.cancel')
             "
             variant="destructive"
-            @click="emit('cancel', order!)"
+            @click="emit('cancel', detail)"
           >
-            <HugeiconsIcon
-              :icon="CancelCircleIcon"
-              data-icon="inline-start"
-              aria-hidden="true"
-            />
+            <HugeiconsIcon :icon="CancelCircleIcon" data-icon="inline-start" aria-hidden="true" />
             Batalkan PO
           </Button>
         </div>

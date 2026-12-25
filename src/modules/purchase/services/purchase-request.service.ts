@@ -1,16 +1,37 @@
 import api from '@/core/api/axios'
 import type { ServerTableResponse } from '@/core/types/data-table.types'
 import type {
-  ApprovedPurchaseRequestItem,
+  ApprovedPurchaseRequestItemsResponse,
   ConvertPurchaseRequestPayload,
   PurchaseRequest,
   PurchaseRequestListItem,
+  PurchaseRequestListParams,
   PurchaseRequestOptions,
   PurchaseRequestPayload,
   PurchaseRequestProductOption,
+  PurchaseRequestSummary,
 } from '../types/purchase-request.types'
+import { toLocalIsoDate } from '../utils/purchase-format'
 import type { PurchaseOrderListItem } from '../types/purchase-order.types'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
+
+function triggerCsvDownload(blob: Blob, fallbackName: string, contentDisposition?: string) {
+  let filename = fallbackName
+  if (contentDisposition) {
+    const match = /filename="?([^";]+)"?/i.exec(contentDisposition)
+    if (match?.[1]) {
+      filename = match[1]
+    }
+  }
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
 
 export type ApprovedItemsFilter = {
   purchase_request_id?: number | null
@@ -35,6 +56,23 @@ export const purchaseRequestService = {
     return data
   },
 
+  async getSummary(params?: PurchaseRequestListParams) {
+    const { data } = await api.get<{ data: PurchaseRequestSummary }>('/purchase-requests/summary', { params })
+    return data.data
+  },
+
+  async exportCsv(params?: PurchaseRequestListParams) {
+    const response = await api.get<Blob>('/purchase-requests/export', {
+      params,
+      responseType: 'blob',
+    })
+    triggerCsvDownload(
+      response.data,
+      `purchase-request-${toLocalIsoDate(new Date())}.csv`,
+      response.headers['content-disposition'],
+    )
+  },
+
   async getLowStockSuggestions(warehouseId: number, branchId?: number | null) {
     const { data } = await api.get<{ data: LowStockPurchaseSuggestion[] }>(
       '/purchase-requests/low-stock-suggestions',
@@ -52,10 +90,17 @@ export const purchaseRequestService = {
   }) satisfies ComboboxFetcher,
 
   async getApprovedItems(filters: ApprovedItemsFilter = {}) {
-    const { data } = await api.get<{ data: ApprovedPurchaseRequestItem[] }>('/purchase-requests/approved-items', {
+    const { data } = await api.get<ApprovedPurchaseRequestItemsResponse>('/purchase-requests/approved-items', {
       params: filters,
     })
     return data.data
+  },
+
+  async getApprovedItemsWithMeta(filters: ApprovedItemsFilter = {}) {
+    const { data } = await api.get<ApprovedPurchaseRequestItemsResponse>('/purchase-requests/approved-items', {
+      params: filters,
+    })
+    return data
   },
 
   searchApprovedItemFilterOptions: (async (search, params, requestOptions) => {

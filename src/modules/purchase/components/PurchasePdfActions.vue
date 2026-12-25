@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Download, Loader2, Printer } from '@lucide/vue'
+import { Download01Icon, PrinterIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import Spinner from '@/components/ui/spinner/Spinner.vue'
 import {
   downloadPurchasePdf,
   printPurchasePdf,
@@ -52,8 +54,8 @@ async function handleDownload() {
       :disabled="printing || downloading"
       @click="handlePrint"
     >
-      <Loader2 v-if="printing" class="mr-1.5 size-4 animate-spin" />
-      <Printer v-else class="mr-1.5 size-4" />
+      <Spinner v-if="printing" data-icon="inline-start" />
+      <HugeiconsIcon v-else :icon="PrinterIcon" data-icon="inline-start" aria-hidden="true" />
       Cetak
     </Button>
     <Button
@@ -63,8 +65,8 @@ async function handleDownload() {
       :disabled="printing || downloading"
       @click="handleDownload"
     >
-      <Loader2 v-if="downloading" class="mr-1.5 size-4 animate-spin" />
-      <Download v-else class="mr-1.5 size-4" />
+      <Spinner v-if="downloading" data-icon="inline-start" />
+      <HugeiconsIcon v-else :icon="Download01Icon" data-icon="inline-start" aria-hidden="true" />
       PDF
     </Button>
   </div>

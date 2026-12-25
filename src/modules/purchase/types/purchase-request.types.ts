@@ -14,7 +14,29 @@ export type PurchaseRequestStatus =
   | 'closed'
   | 'cancelled'
 
-export type PurchaseRequestSource = 'manual' | 'low_stock'
+export type PurchaseRequestSource = 'manual' | 'low_stock' | 'stock_request'
+
+export interface PurchaseRequestSummary {
+  total_count: number
+  draft_count: number
+  submitted_count: number
+  revision_requested_count: number
+  approved_open_count: number
+  ordered_count: number
+  closed_cancelled_count: number
+  total_estimated_amount: string
+}
+
+export interface PurchaseRequestListParams {
+  status?: string
+  warehouse_id?: string | number
+  branch_id?: string | number
+  source?: string
+  date_from?: string
+  date_to?: string
+  pending_my_approval?: string | boolean
+  search?: string
+}
 
 export interface PurchaseRequestListItem {
   id: number
@@ -27,9 +49,15 @@ export interface PurchaseRequestListItem {
   warehouse_name: string | null
   branch_id: number | null
   branch_name: string | null
+  stock_request_id?: number | null
+  stock_request_number?: string | null
   items_count: number
+  ordered_percentage?: number
   estimated_total?: string
+  created_by?: number | null
   created_by_name?: string | null
+  current_approval_step?: CurrentApprovalStep | null
+  can_current_user_approve?: boolean | null
   notes: string | null
   created_at: string
 }
@@ -77,6 +105,8 @@ export interface PurchaseRequest {
   warehouse_name: string | null
   branch_id: number | null
   branch_name: string | null
+  stock_request_id?: number | null
+  stock_request_number?: string | null
   estimated_total?: string
   notes: string | null
   created_by?: number | null
@@ -162,6 +192,13 @@ export interface ApprovedPurchaseRequestItem {
   notes: string | null
 }
 
+export interface ApprovedPurchaseRequestItemsResponse {
+  data: ApprovedPurchaseRequestItem[]
+  meta?: {
+    has_more: boolean
+    limit: number
+  }
+}
 export interface ConvertOrderGroupItemPayload {
   purchase_request_item_id: number
   unit_id?: number | null
@@ -210,12 +247,21 @@ export interface PurchaseRequestProductOption extends Record<string, unknown> {
   is_in_branch_catalog?: boolean
   on_hand_stock: number
   suggested_supplier_id: number | null
+  suggested_unit_price?: number | null
   label: string
   units: PurchaseRequestProductUnitOption[]
 }
 
 export interface PurchaseRequestOptions {
-  warehouses: Array<{ id: number; name: string; code: string; type?: 'storage' | 'distribution_center' }>
+  warehouses: Array<{
+    id: number
+    name: string
+    code: string
+    type?: 'storage' | 'distribution_center'
+    is_system_outlet?: boolean
+    branch_id?: number | null
+  }>
+  has_physical_warehouses?: boolean
   branches: Array<{ id: number; name: string; code: string }>
   branch_warehouses?: Array<{
     branch_id: number

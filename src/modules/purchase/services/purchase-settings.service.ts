@@ -14,6 +14,7 @@ export interface PurchasePrintSettings {
 export type PrProductScope = 'all' | 'branch_soft' | 'branch_strict' | 'warehouse_type'
 
 export interface PurchaseSettingsPayload {
+  default_tax_id?: number | null
   default_tax_rate: number
   tax_in_cost: boolean
   prices_include_tax: boolean

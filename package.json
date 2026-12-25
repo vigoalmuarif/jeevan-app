@@ -9,8 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@hugeicons/core-free-icons": "^4.4.0",
-    "@hugeicons/vue": "^1.0.8",
+    "@hugeicons/core-free-icons": "^4.5.0",
+    "@hugeicons/vue": "^1.0.9",
     "@lucide/vue": "^1.18.0",
     "@tabler/icons-vue": "^3.44.0",
     "@tailwindcss/vite": "^4.3.0",

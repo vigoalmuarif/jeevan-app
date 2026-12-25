@@ -23,11 +23,18 @@ import { Textarea } from '@/components/ui/textarea'
 import ServerComboBox from '@/components/server-combobox/ServerComboBox.vue'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import Spinner from '@/components/ui/spinner/Spinner.vue'
+import { useStockLocationOptions } from '@/core/composables/useStockLocationOptions'
+import { useMerchantStore } from '@/core/stores/merchant.store'
 import { normalizeError } from '@/lib/errors'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
 import { toast } from 'vue-sonner'
 import { goodsReceiptService } from '../../services/goods-receipt.service'
 import { purchaseOrderService } from '../../services/purchase-order.service'
+import {
+  calculatePurchaseDocument,
+  multiplyQtyByConversion,
+  toLocalIsoDate,
+} from '../../utils/purchase-format'
 import type {
   GoodsReceipt,
   GoodsReceiptItemPayload,
@@ -36,6 +43,7 @@ import type {
   GoodsReceiptPayload,
   GoodsReceiptProductOption,
 } from '../../types/goods-receipt.types'
+import type { PurchaseOrder } from '../../types/purchase-order.types'
 
 const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{
@@ -55,6 +63,10 @@ type DraftItem = {
   uid: number
   selection: string | null
   purchase_order_item_id: number | null
+  po_ordered_unit_quantity: number | null
+  po_received_unit_quantity: number | null
+  po_remaining_unit_quantity: number | null
+  po_unit_code: string | null
   product_variant_id: number | null
   unit_id: number | null
   unit_quantity: number | string
@@ -63,6 +75,7 @@ type DraftItem = {
   discount_value: number | string
   tax_rate: number | string
   notes: string
+  track_expiry: boolean
   batches: DraftBatch[]
 }
 
@@ -85,18 +98,14 @@ type Draft = {
 let nextRowUid = 1
 let fetchRequestSeq = 0
 
-function localTodayIso(): string {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
-
 const emptyItem = (): DraftItem => ({
   uid: nextRowUid++,
   selection: '',
   purchase_order_item_id: null,
+  po_ordered_unit_quantity: null,
+  po_received_unit_quantity: null,
+  po_remaining_unit_quantity: null,
+  po_unit_code: null,
   product_variant_id: null,
   unit_id: null,
   unit_quantity: '',
@@ -105,6 +114,7 @@ const emptyItem = (): DraftItem => ({
   discount_value: 0,
   tax_rate: '',
   notes: '',
+  track_expiry: false,
   batches: [],
 })
 
@@ -131,9 +141,9 @@ const initialDraft = (): Draft => ({
   purchase_order_id: '',
   supplier_id: '',
   warehouse_id: '',
-  receipt_date: localTodayIso(),
+  receipt_date: toLocalIsoDate(),
   delivery_note_number: '',
-  is_tax_inclusive: false,
+  is_tax_inclusive: Boolean(props.options.settings?.prices_include_tax),
   discount_type: '',
   discount_value: 0,
   landed_cost_amount: 0,
@@ -158,12 +168,31 @@ const isPoLinked = computed(() => receiptMode.value === 'po' && Boolean(form.pur
 const currencyFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
 const numberFormat = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 })
 
-const purchaseOrderOptions = computed(() =>
-  (props.options.orders ?? []).map(order => ({
-    value: String(order.id),
-    label: `PO ${order.document_number} (${order.order_date})`,
-  })),
-)
+type SelectedPurchaseOrderMeta = {
+  id: number
+  value: string
+  document_number: string
+  order_date: string
+  supplier_name?: string
+  label: string
+}
+
+type SupplierComboOption = {
+  id: number
+  name?: string
+  code?: string | null
+  value: string
+  label: string
+}
+
+const selectedPurchaseOrderMeta = ref<SelectedPurchaseOrderMeta | null>(null)
+const selectedPurchaseOrder = computed(() => selectedPurchaseOrderMeta.value)
+const selectedSupplierOption = ref<SupplierComboOption | null>(null)
+
+function onSupplierSelect(option: SupplierComboOption | null) {
+  selectedSupplierOption.value = option
+  form.supplier_id = option ? String(option.id) : ''
+}
 
 function setReceiptMode(mode: 'po' | 'direct') {
   if (isEdit.value || loading.value || receiptMode.value === mode) return
@@ -174,19 +203,22 @@ function setReceiptMode(mode: 'po' | 'direct') {
   resetForm()
 }
 
-const selectedPurchaseOrder = computed(() => {
-  const orderId = Number(form.purchase_order_id)
-  return (props.options.orders ?? []).find(order => order.id === orderId)
-})
-
-const supplierOptions = computed(() => props.options.suppliers.map(supplier => ({
-  value: String(supplier.id),
-  label: `${supplier.name}${supplier.code ? ` (${supplier.code})` : ''}`,
-})))
+const merchantStore = useMerchantStore()
+const {
+  hasPhysicalWarehouses,
+  locationLabel,
+  resolveDefaultLocationId,
+} = useStockLocationOptions(
+  () => props.options.warehouses,
+  () => props.options.has_physical_warehouses,
+)
 
 const warehouseOptions = computed(() => props.options.warehouses.map(warehouse => ({
   value: String(warehouse.id),
   label: `${warehouse.name}${warehouse.code ? ` (${warehouse.code})` : ''}`,
+  group: hasPhysicalWarehouses.value
+    ? (warehouse.is_system_outlet ? 'Outlet' : 'Gudang')
+    : undefined,
 })))
 
 const discountOptions = [
@@ -233,6 +265,12 @@ function findOption(selection: string | null) {
   return selection ? selectedProductOptions[selection] : undefined
 }
 
+function isOutsideSupplierCatalog(item: DraftItem): boolean {
+  if (isPoLinked.value || !form.supplier_id || !item.selection) return false
+  const ids = findOption(item.selection)?.catalog_supplier_ids ?? []
+  return ids.length > 0 && !ids.includes(Number(form.supplier_id))
+}
+
 function unitOptions(item: DraftItem) {
   return (findOption(item.selection)?.units ?? []).map(unit => ({
     value: String(unit.unit_id),
@@ -253,6 +291,7 @@ function setSelectedOption(item: DraftItem, option: GoodsReceiptProductOption | 
   item.unit_id = baseUnit?.unit_id ?? null
   item.unit_price = Number(baseUnit?.suggested_unit_price ?? baseUnit?.unit_cost) || 0
   item.tax_rate = option.tax_rate === null || option.tax_rate === undefined ? '' : Number(option.tax_rate)
+  item.track_expiry = Boolean(option.track_expiry)
 }
 
 watch(() => form.supplier_id, (supplierId, previousSupplierId) => {
@@ -278,12 +317,14 @@ function setSelectedUnit(item: DraftItem, value: unknown) {
 function baseQuantity(item: DraftItem) {
   const conversionRate = findOption(item.selection)?.units
     .find(unit => unit.unit_id === item.unit_id)?.conversion_rate
-  return (Number(item.unit_quantity) || 0) * (Number(conversionRate) || 1)
+  return multiplyQtyByConversion(item.unit_quantity, conversionRate)
 }
 
 function resetForm() {
   Object.assign(form, initialDraft())
   Object.keys(selectedProductOptions).forEach(key => delete selectedProductOptions[key])
+  selectedPurchaseOrderMeta.value = null
+  selectedSupplierOption.value = null
   errors.value = {}
   generalError.value = ''
   loadingFetchError.value = false
@@ -297,32 +338,27 @@ function removeItem(index: number) {
   if (form.items.length > 1) form.items.splice(index, 1)
 }
 
-function discount(amount: number, type: string, value: number) {
-  if (type === 'percent') return Math.min(amount, Math.round((amount * value) / 100))
-  if (type === 'amount') return Math.min(amount, value)
-  return 0
-}
-
-const summary = computed(() => {
-  const rowValues = form.items.map(item => {
-    const gross = Math.max(0, Number(item.unit_quantity) || 0) * Math.max(0, Number(item.unit_price) || 0)
-    const itemDiscount = discount(gross, item.discount_type, Number(item.discount_value) || 0)
-    const afterDiscount = gross - itemDiscount
-    return { gross, itemDiscount, afterDiscount, taxRate: Math.max(0, Number(item.tax_rate) || 0) }
-  })
-  const grossTotal = rowValues.reduce((sum, row) => sum + row.gross, 0)
-  const itemDiscountTotal = rowValues.reduce((sum, row) => sum + row.itemDiscount, 0)
-  const basis = rowValues.reduce((sum, row) => sum + row.afterDiscount, 0)
-  const totalDiscount = discount(basis, form.discount_type, Number(form.discount_value) || 0)
-  const totals = rowValues.reduce((sum, row) => {
-    const share = basis > 0 ? (totalDiscount * row.afterDiscount) / basis : 0
-    const net = Math.max(0, row.afterDiscount - share)
-    const subtotal = form.is_tax_inclusive ? net / (1 + row.taxRate / 100) : net
-    const tax = form.is_tax_inclusive ? net - subtotal : (subtotal * row.taxRate) / 100
-    return { subtotal: sum.subtotal + subtotal, tax: sum.tax + tax, total: sum.total + subtotal + tax }
-  }, { subtotal: 0, tax: 0, total: 0 })
-  return { ...totals, gross: grossTotal, itemDiscount: itemDiscountTotal, basis, discount: totalDiscount }
+const defaultTaxRate = computed(() => {
+  const parsed = Number(props.options.settings?.default_tax_rate ?? 11)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 11
 })
+
+const summary = computed(() =>
+  calculatePurchaseDocument(
+    {
+      discount_type: form.discount_type,
+      discount_value: form.discount_value,
+      is_tax_inclusive: form.is_tax_inclusive,
+    },
+    form.items.map(item => ({
+      unit_quantity: item.unit_quantity,
+      unit_price: item.unit_price,
+      discount_type: item.discount_type,
+      discount_value: item.discount_value,
+      tax_rate: item.tax_rate === '' ? defaultTaxRate.value : item.tax_rate,
+    })),
+  ),
+)
 
 function itemError(index: number): string {
   const prefix = `items.${index}.`
@@ -374,12 +410,17 @@ async function fetchReceipt() {
         sku: item.sku ?? '',
         units: resolvedUnits,
         tax_rate: Number(item.tax_rate),
+        track_expiry: Boolean(item.track_expiry),
       }
       selectedProductOptions[selection] = option
       return {
         uid: nextRowUid++,
         selection,
         purchase_order_item_id: item.purchase_order_item_id ?? null,
+        po_ordered_unit_quantity: item.po_ordered_unit_quantity !== null && item.po_ordered_unit_quantity !== undefined ? Number(item.po_ordered_unit_quantity) : null,
+        po_received_unit_quantity: item.po_received_unit_quantity !== null && item.po_received_unit_quantity !== undefined ? Number(item.po_received_unit_quantity) : null,
+        po_remaining_unit_quantity: item.po_remaining_unit_quantity !== null && item.po_remaining_unit_quantity !== undefined ? Number(item.po_remaining_unit_quantity) : null,
+        po_unit_code: item.po_unit_code ?? item.unit_code ?? null,
         product_variant_id: item.product_variant_id,
         unit_id: item.unit_id,
         unit_quantity: Number(item.unit_quantity),
@@ -388,6 +429,7 @@ async function fetchReceipt() {
         discount_value: Number(item.discount_value),
         tax_rate: Number(item.tax_rate),
         notes: item.notes ?? '',
+        track_expiry: Boolean(item.track_expiry),
         batches: (item.batches ?? []).map(b => ({
           batch_number: b.batch_number ?? '',
           expiry_date: b.expiry_date ?? null,
@@ -410,6 +452,23 @@ async function fetchReceipt() {
       notes: receipt.notes ?? '',
       items: items.length > 0 ? items : [emptyItem()],
     })
+    selectedPurchaseOrderMeta.value = receipt.purchase_order
+      ? {
+          id: receipt.purchase_order.id,
+          value: String(receipt.purchase_order.id),
+          document_number: receipt.purchase_order.document_number,
+          order_date: receipt.purchase_order.order_date,
+          supplier_name: receipt.supplier_name ?? undefined,
+          label: `${receipt.purchase_order.document_number}${receipt.supplier_name ? ` · ${receipt.supplier_name}` : ''} (${receipt.purchase_order.order_date})`,
+        }
+      : null
+    selectedSupplierOption.value = receipt.supplier_id
+      ? {
+          id: receipt.supplier_id,
+          value: String(receipt.supplier_id),
+          label: receipt.supplier_name || `Supplier #${receipt.supplier_id}`,
+        }
+      : null
     receiptMode.value = receipt.purchase_order_id ? 'po' : 'direct'
   } catch (error) {
     if (seq !== fetchRequestSeq || !open.value) return
@@ -422,14 +481,120 @@ async function fetchReceipt() {
   }
 }
 
-async function onSelectPurchaseOrder(value: unknown) {
-  const orderId = value === 'none' ? '' : String(value ?? '')
-  form.purchase_order_id = orderId
-  if (!orderId) {
-    fetchRequestSeq += 1
-    for (const item of form.items) {
-      item.purchase_order_item_id = null
+function clearSelectedPurchaseOrder() {
+  fetchRequestSeq += 1
+  form.purchase_order_id = ''
+  selectedPurchaseOrderMeta.value = null
+  for (const item of form.items) {
+    item.purchase_order_item_id = null
+    item.po_ordered_unit_quantity = null
+    item.po_received_unit_quantity = null
+    item.po_remaining_unit_quantity = null
+    item.po_unit_code = null
+  }
+}
+
+function applyPurchaseOrder(po: PurchaseOrder) {
+  form.purchase_order_id = String(po.id)
+  selectedPurchaseOrderMeta.value = {
+    id: po.id,
+    value: String(po.id),
+    document_number: po.document_number,
+    order_date: po.order_date,
+    supplier_name: po.supplier_name,
+    label: `${po.document_number}${po.supplier_name ? ` · ${po.supplier_name}` : ''} (${po.order_date})`,
+  }
+  form.supplier_id = String(po.supplier_id)
+  selectedSupplierOption.value = {
+    id: po.supplier_id,
+    value: String(po.supplier_id),
+    label: po.supplier_name
+      ? (po.supplier_code ? `${po.supplier_name} (${po.supplier_code})` : po.supplier_name)
+      : `Supplier #${po.supplier_id}`,
+  }
+  form.warehouse_id = String(po.warehouse_id)
+  form.is_tax_inclusive = po.is_tax_inclusive
+  form.discount_type = po.discount_type ?? ''
+  form.discount_value = Number(po.discount_value) || 0
+
+  const openItems = po.items.filter(item => Number(item.remaining_base_quantity) > 0)
+  if (openItems.length === 0) {
+    form.items = [emptyItem()]
+    toast.warning(`Seluruh item pada ${po.document_number} sudah diterima penuh.`)
+    return
+  }
+
+  form.items = openItems.map((item): DraftItem => {
+    const selection = String(item.product_variant_id)
+    const fallbackUnit = {
+      unit_id: item.unit_id,
+      unit_name: item.unit_name ?? '',
+      unit_code: item.unit_code ?? '',
+      conversion_rate: item.conversion_rate,
+      is_base: Number(item.conversion_rate) === 1,
+      unit_cost: item.unit_price,
     }
+    const resolvedUnits = item.available_units && item.available_units.length > 0
+      ? item.available_units
+      : [fallbackUnit]
+
+    const option: GoodsReceiptProductOption = {
+      selection,
+      label: `${item.product_name ?? 'Produk'}${item.variant_name ? ` / ${item.variant_name}` : ''} · SKU ${item.sku ?? '-'}`,
+      product_id: 0,
+      product_name: item.product_name ?? '',
+      product_variant_id: item.product_variant_id,
+      variant_name: item.variant_name ?? null,
+      sku: item.sku ?? '',
+      units: resolvedUnits,
+      tax_rate: Number(item.tax_rate),
+      track_expiry: Boolean(item.track_expiry),
+    }
+    selectedProductOptions[selection] = option
+
+    const discountType: 'percent' | 'amount' | '' =
+      item.discount_type === 'percent' || item.discount_type === 'amount'
+        ? item.discount_type
+        : ''
+
+    return {
+      uid: nextRowUid++,
+      selection,
+      purchase_order_item_id: item.id,
+      po_ordered_unit_quantity: Number(item.unit_quantity),
+      po_received_unit_quantity: Math.max(0, Number(item.unit_quantity) - Number(item.remaining_unit_quantity)),
+      po_remaining_unit_quantity: Number(item.remaining_unit_quantity),
+      po_unit_code: item.unit_code ?? null,
+      product_variant_id: item.product_variant_id,
+      unit_id: item.unit_id,
+      unit_quantity: Number(item.remaining_unit_quantity),
+      unit_price: Number(item.unit_price),
+      discount_type: discountType,
+      discount_value: Number(item.discount_value),
+      tax_rate: Number(item.tax_rate),
+      notes: item.notes ?? '',
+      track_expiry: Boolean(item.track_expiry),
+      batches: [],
+    }
+  })
+}
+
+function onSelectPurchaseOrderOption(option: PurchaseOrder | null) {
+  if (!option) {
+    clearSelectedPurchaseOrder()
+    return
+  }
+  fetchRequestSeq += 1
+  loadingFetch.value = false
+  loadingFetchError.value = false
+  generalError.value = ''
+  applyPurchaseOrder(option)
+}
+
+async function onSelectPurchaseOrder(value: unknown) {
+  const orderId = value === 'none' || value === null || value === undefined ? '' : String(value)
+  if (!orderId) {
+    clearSelectedPurchaseOrder()
     return
   }
 
@@ -438,69 +603,15 @@ async function onSelectPurchaseOrder(value: unknown) {
   loadingFetchError.value = false
   generalError.value = ''
   try {
-    const po = await purchaseOrderService.show(Number(orderId))
+    const po = await purchaseOrderService.getReceivableById(Number(orderId))
     if (seq !== fetchRequestSeq || !open.value) return
-
-    form.supplier_id = String(po.supplier_id)
-    form.warehouse_id = String(po.warehouse_id)
-    form.is_tax_inclusive = po.is_tax_inclusive
-    form.discount_type = po.discount_type ?? ''
-    form.discount_value = Number(po.discount_value) || 0
-
-    const openItems = po.items.filter(item => Number(item.remaining_base_quantity) > 0)
-    if (openItems.length === 0) {
-      form.items = [emptyItem()]
-      toast.warning(`Seluruh item pada ${po.document_number} sudah diterima penuh.`)
+    if (!po) {
+      toast.error('Purchase Order tidak tersedia untuk diterima atau Anda tidak memiliki akses.')
+      clearSelectedPurchaseOrder()
       return
     }
 
-    form.items = openItems.map((item): DraftItem => {
-      const selection = String(item.product_variant_id)
-      const fallbackUnit = {
-        unit_id: item.unit_id,
-        unit_name: item.unit_name ?? '',
-        unit_code: item.unit_code ?? '',
-        conversion_rate: item.conversion_rate,
-        is_base: Number(item.conversion_rate) === 1,
-        unit_cost: item.unit_price,
-      }
-      const resolvedUnits = item.available_units && item.available_units.length > 0
-        ? item.available_units
-        : [fallbackUnit]
-
-      const option: GoodsReceiptProductOption = {
-        selection,
-        label: `${item.product_name ?? 'Produk'}${item.variant_name ? ` / ${item.variant_name}` : ''} · SKU ${item.sku ?? '-'}`,
-        product_id: 0,
-        product_name: item.product_name ?? '',
-        product_variant_id: item.product_variant_id,
-        variant_name: item.variant_name ?? null,
-        sku: item.sku ?? '',
-        units: resolvedUnits,
-        tax_rate: Number(item.tax_rate),
-      }
-      selectedProductOptions[selection] = option
-
-      const discountType: 'percent' | 'amount' | '' =
-        item.discount_type === 'percent' || item.discount_type === 'amount'
-          ? item.discount_type
-          : ''
-
-      return {
-        uid: nextRowUid++,
-        selection,
-        purchase_order_item_id: item.id,
-        product_variant_id: item.product_variant_id,
-        unit_id: item.unit_id,
-        unit_quantity: Number(item.remaining_unit_quantity),
-        unit_price: Number(item.unit_price),
-        discount_type: discountType,
-        discount_value: Number(item.discount_value),
-        tax_rate: Number(item.tax_rate),
-        notes: item.notes ?? '',
-        batches: [],
-      }
-    })
+    applyPurchaseOrder(po)
   } catch (err) {
     if (seq !== fetchRequestSeq || !open.value) return
     toast.error(normalizeError(err).message)
@@ -525,9 +636,17 @@ watch(open, async isOpen => {
     receiptMode.value = 'po'
     await onSelectPurchaseOrder(props.initialPurchaseOrderId)
   } else {
-    receiptMode.value = props.options.settings?.require_po || (props.options.orders?.length ?? 0) > 0
+    receiptMode.value = props.options.settings?.require_po
+      || props.options.has_receivable_orders
+      || (props.options.orders?.length ?? 0) > 0
       ? 'po'
       : 'direct'
+    if (receiptMode.value === 'direct') {
+      const defaultLocationId = resolveDefaultLocationId(merchantStore.activeBranch?.id)
+      if (defaultLocationId) {
+        form.warehouse_id = defaultLocationId
+      }
+    }
   }
 })
 
@@ -538,9 +657,18 @@ function validateForm(): boolean {
   }
   if (!form.supplier_id) validationErrors.supplier_id = 'Supplier wajib dipilih.'
   if (!form.warehouse_id) validationErrors.warehouse_id = 'Gudang tujuan wajib dipilih.'
-  if (!form.receipt_date) validationErrors.receipt_date = 'Tanggal penerimaan wajib diisi.'
+  if (!form.receipt_date) {
+    validationErrors.receipt_date = 'Tanggal penerimaan wajib diisi.'
+  } else if (
+    selectedPurchaseOrder.value?.order_date &&
+    form.receipt_date < selectedPurchaseOrder.value.order_date.slice(0, 10)
+  ) {
+    validationErrors.receipt_date = 'Tanggal penerimaan tidak boleh lebih awal dari tanggal Purchase Order.'
+  }
   if (form.discount_type === 'percent' && Number(form.discount_value) > 100) {
     validationErrors.discount_value = 'Diskon persentase tidak boleh melebihi 100%.'
+  } else if (summary.value.headerDiscountExceedsBasis) {
+    validationErrors.discount_value = 'Diskon dokumen tidak boleh melebihi subtotal setelah diskon item.'
   }
 
   form.items.forEach((item, index) => {
@@ -553,10 +681,22 @@ function validateForm(): boolean {
     if (!Number.isFinite(price) || price < 0) validationErrors[`${prefix}.unit_price`] = 'Harga satuan tidak boleh negatif.'
     if (item.discount_type === 'percent' && Number(item.discount_value) > 100) {
       validationErrors[`${prefix}.discount_value`] = 'Diskon persentase tidak boleh melebihi 100%.'
+    } else if (summary.value.lines[index]?.discountExceedsGross) {
+      validationErrors[`${prefix}.discount_value`] = 'Diskon item tidak boleh melebihi nilai bruto item.'
+    }
+    if (item.track_expiry) {
+      if (item.batches.length === 0 || item.batches.some(b => !b.expiry_date)) {
+        validationErrors[`${prefix}.batches`] = 'Produk ini wajib mencatat batch beserta tanggal kedaluwarsanya.'
+      }
     }
     if (item.batches.length > 0) {
       if (item.batches.some(b => !Number.isFinite(Number(b.unit_quantity)) || Number(b.unit_quantity) <= 0)) {
         validationErrors[`${prefix}.batches`] = 'Setiap kuantitas batch harus lebih besar dari 0.'
+      } else if (
+        form.receipt_date &&
+        item.batches.some(b => b.expiry_date && b.expiry_date < form.receipt_date!)
+      ) {
+        validationErrors[`${prefix}.batches`] = 'Tanggal kedaluwarsa batch tidak boleh lebih awal dari tanggal penerimaan.'
       } else if (Math.abs(batchQtyTotal(item) - qty) > 0.0001) {
         validationErrors[`${prefix}.batches`] = `Total qty batch (${batchQtyTotal(item)}) harus sama dengan qty diterima (${qty}).`
       }
@@ -576,10 +716,13 @@ async function handleSubmit() {
   generalError.value = ''
   if (!validateForm()) return
 
+  const selectedWarehouse = props.options.warehouses.find(w => String(w.id) === form.warehouse_id)
+
   const payload: GoodsReceiptPayload = {
     purchase_order_id: form.purchase_order_id ? Number(form.purchase_order_id) : null,
     supplier_id: Number(form.supplier_id),
     warehouse_id: Number(form.warehouse_id),
+    branch_id: selectedWarehouse?.branch_id ?? null,
     receipt_date: form.receipt_date!,
     delivery_note_number: form.delivery_note_number.trim() || null,
     is_tax_inclusive: form.is_tax_inclusive,
@@ -725,40 +868,47 @@ async function handleSubmit() {
                   · Otomatis mengisi supplier, gudang &amp; sisa barang
                 </span>
               </FieldLabel>
-              <ComboboxSelect
+              <ServerComboBox
                 :model-value="form.purchase_order_id"
-                :options="purchaseOrderOptions"
+                :fetcher="purchaseOrderService.searchReceivable"
+                value-key="value"
+                label-key="label"
+                :initial-option="selectedPurchaseOrderMeta"
                 placeholder="Pilih nomor Purchase Order..."
-                search-placeholder="Cari nomor PO..."
+                search-placeholder="Cari nomor PO atau supplier..."
                 empty-text="Tidak ada PO terbuka yang siap diterima."
                 :disabled="loading || isEdit"
                 :aria-invalid="!!errors.purchase_order_id"
-                @update:model-value="onSelectPurchaseOrder"
+                @select="onSelectPurchaseOrderOption($event as PurchaseOrder | null)"
               />
               <FieldError v-if="errors.purchase_order_id">{{ errors.purchase_order_id }}</FieldError>
             </Field>
 
             <Field class="gap-1.5" :data-invalid="!!errors.supplier_id">
               <FieldLabel for="gr-supplier" required>Supplier</FieldLabel>
-              <ComboboxSelect
-                v-model="form.supplier_id"
-                :options="supplierOptions"
+              <ServerComboBox
+                :model-value="form.supplier_id"
+                :fetcher="purchaseOrderService.searchSuppliers"
+                value-key="value"
+                label-key="label"
+                :initial-option="selectedSupplierOption"
                 placeholder="Pilih supplier"
                 search-placeholder="Cari supplier..."
                 :disabled="loading || isPoLinked"
                 :aria-invalid="!!errors.supplier_id"
+                @select="opt => onSupplierSelect(opt as SupplierComboOption | null)"
               />
               <FieldError v-if="errors.supplier_id">{{ errors.supplier_id }}</FieldError>
             </Field>
 
             <Field class="gap-1.5" :data-invalid="!!errors.warehouse_id">
-              <FieldLabel for="gr-warehouse" required>Gudang</FieldLabel>
+              <FieldLabel for="gr-warehouse" required>{{ hasPhysicalWarehouses ? 'Lokasi / Gudang Tujuan' : 'Outlet Tujuan' }}</FieldLabel>
               <ComboboxSelect
                 v-model="form.warehouse_id"
                 :options="warehouseOptions"
-                placeholder="Pilih gudang"
-                search-placeholder="Cari gudang..."
-                :disabled="loading"
+                :placeholder="`Pilih ${locationLabel.toLowerCase()}`"
+                :search-placeholder="`Cari ${locationLabel.toLowerCase()}...`"
+                :disabled="loading || isPoLinked"
                 :aria-invalid="!!errors.warehouse_id"
               />
               <FieldError v-if="errors.warehouse_id">{{ errors.warehouse_id }}</FieldError>
@@ -877,6 +1027,9 @@ async function handleSubmit() {
                       </div>
                     </template>
                   </ServerComboBox>
+                  <p v-if="isOutsideSupplierCatalog(item)" class="mt-1 text-[11px] text-destructive">
+                    Produk ini tidak terdaftar di katalog supplier terpilih.
+                  </p>
                 </Field>
                 <div class="grid min-w-0 gap-3 sm:grid-cols-2">
                   <Field class="min-w-0">
@@ -914,6 +1067,19 @@ async function handleSubmit() {
                   </Field>
                   <p v-if="item.unit_id && Number(item.unit_quantity) > 0" class="text-xs text-muted-foreground tabular-nums sm:col-span-2">
                     Jumlah stok: {{ numberFormat.format(baseQuantity(item)) }} satuan dasar
+                  </p>
+                  <p
+                    v-if="isPoLinked && item.po_ordered_unit_quantity !== null"
+                    class="text-xs text-muted-foreground tabular-nums sm:col-span-2"
+                  >
+                    PO: dipesan {{ numberFormat.format(item.po_ordered_unit_quantity) }}
+                    <template v-if="item.po_received_unit_quantity !== null">
+                      · diterima {{ numberFormat.format(item.po_received_unit_quantity) }}
+                    </template>
+                    <template v-if="item.po_remaining_unit_quantity !== null">
+                      · sisa {{ numberFormat.format(item.po_remaining_unit_quantity) }}
+                    </template>
+                    {{ item.po_unit_code ? ` ${item.po_unit_code}` : '' }}
                   </p>
                   <Field class="min-w-0">
                     <FieldLabel>Diskon</FieldLabel>
@@ -977,7 +1143,10 @@ async function handleSubmit() {
                 <!-- Split Batch / Expiry (Mobile) -->
                 <div class="space-y-2 rounded-lg border border-dashed bg-muted/20 p-2.5">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-medium text-muted-foreground">Batch &amp; Expiry (Opsional · Bisa Multi-Expiry)</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-xs font-medium text-muted-foreground">Batch &amp; Expiry (Opsional · Bisa Multi-Expiry)</span>
+                      <Badge v-if="item.track_expiry" variant="outline" class="text-[10px]">Wajib Batch &amp; Expiry</Badge>
+                    </div>
                     <Button type="button" variant="outline" size="sm" class="h-7 text-xs" :disabled="loading" @click="addBatchRow(item)">
                       + Split Batch
                     </Button>
@@ -1053,6 +1222,22 @@ async function handleSubmit() {
                             </div>
                           </template>
                         </ServerComboBox>
+                        <p v-if="isOutsideSupplierCatalog(item)" class="mt-1 text-[11px] text-destructive">
+                          Produk ini tidak terdaftar di katalog supplier terpilih.
+                        </p>
+                        <p
+                          v-if="isPoLinked && item.po_ordered_unit_quantity !== null"
+                          class="mt-1 text-[11px] text-muted-foreground tabular-nums"
+                        >
+                          PO: dipesan {{ numberFormat.format(item.po_ordered_unit_quantity) }}
+                          <template v-if="item.po_received_unit_quantity !== null">
+                            · diterima {{ numberFormat.format(item.po_received_unit_quantity) }}
+                          </template>
+                          <template v-if="item.po_remaining_unit_quantity !== null">
+                            · sisa {{ numberFormat.format(item.po_remaining_unit_quantity) }}
+                          </template>
+                          {{ item.po_unit_code ? ` ${item.po_unit_code}` : '' }}
+                        </p>
                         <FieldError v-if="itemError(index)">{{ itemError(index) }}</FieldError>
                       </td>
                       <td class="min-w-36 p-2">
@@ -1156,10 +1341,13 @@ async function handleSubmit() {
                     <tr class="bg-muted/15">
                       <td colspan="8" class="px-3 py-2">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                          <span class="text-xs text-muted-foreground">
-                            Batch &amp; Expiry
-                            <span v-if="item.batches.length === 0" class="italic">(opsional — klik untuk catat atau pecah multi-expiry)</span>
-                          </span>
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-xs text-muted-foreground">
+                              Batch &amp; Expiry
+                              <span v-if="item.batches.length === 0" class="italic">(opsional — klik untuk catat atau pecah multi-expiry)</span>
+                            </span>
+                            <Badge v-if="item.track_expiry" variant="outline" class="text-[10px]">Wajib Batch &amp; Expiry</Badge>
+                          </div>
                           <Button type="button" variant="outline" size="sm" class="h-7 text-xs" :disabled="loading" @click="addBatchRow(item)">
                             + {{ item.batches.length === 0 ? 'Catat Batch / Expiry' : 'Split Batch' }}
                           </Button>
@@ -1235,24 +1423,24 @@ async function handleSubmit() {
           <section class="ml-auto grid w-full max-w-lg gap-2 rounded-xl border bg-muted/20 p-4 text-sm tabular-nums">
             <div class="flex justify-between">
               <span class="text-muted-foreground">{{ summary.itemDiscount > 0 ? 'Subtotal Bruto' : 'Subtotal Item' }}</span>
-              <span>{{ currencyFormat.format(Math.round(summary.gross)) }}</span>
+              <span>{{ currencyFormat.format(summary.gross) }}</span>
             </div>
             <div v-if="summary.itemDiscount > 0" class="flex justify-between text-destructive">
               <span>Diskon Per Item</span>
-              <span>-{{ currencyFormat.format(Math.round(summary.itemDiscount)) }}</span>
+              <span>-{{ currencyFormat.format(summary.itemDiscount) }}</span>
             </div>
             <div v-if="summary.discount > 0" class="flex justify-between text-destructive">
               <span>Diskon Dokumen</span>
-              <span>-{{ currencyFormat.format(Math.round(summary.discount)) }}</span>
+              <span>-{{ currencyFormat.format(summary.discount) }}</span>
             </div>
-            <div class="flex justify-between"><span class="text-muted-foreground">Pajak (PPN){{ form.is_tax_inclusive ? ' (Inklusif)' : '' }}</span><span>{{ currencyFormat.format(Math.round(summary.tax)) }}</span></div>
-            <div v-if="Number(form.landed_cost_amount) > 0" class="flex justify-between text-primary">
-              <span>Landed Cost (masuk HPP)</span>
-              <span>+{{ currencyFormat.format(Math.round(Number(form.landed_cost_amount))) }}</span>
-            </div>
+            <div class="flex justify-between"><span class="text-muted-foreground">Pajak (PPN){{ form.is_tax_inclusive ? ' (Inklusif)' : '' }}</span><span>{{ currencyFormat.format(summary.tax) }}</span></div>
             <div class="flex justify-between border-t pt-2 text-base font-semibold">
               <span>Total Tagihan Supplier (estimasi)</span>
-              <span class="text-primary">{{ currencyFormat.format(Math.round(summary.total)) }}</span>
+              <span class="text-primary">{{ currencyFormat.format(summary.total) }}</span>
+            </div>
+            <div v-if="Number(form.landed_cost_amount) > 0" class="flex justify-between border-t pt-2 text-xs text-muted-foreground">
+              <span>Memo HPP: Landed Cost (di luar tagihan supplier)</span>
+              <span class="font-medium text-foreground">+{{ currencyFormat.format(Number(form.landed_cost_amount)) }}</span>
             </div>
             <p class="text-xs text-muted-foreground">Total final dihitung ulang oleh server dari master produk dan setting pajak.</p>
           </section>

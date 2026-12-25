@@ -17,6 +17,9 @@ import Spinner from '@/components/ui/spinner/Spinner.vue'
 import { normalizeError } from '@/lib/errors'
 import { purchasePaymentService } from '../../services/purchase-payment.service'
 import { supplierCreditService } from '../../services/supplier-credit.service'
+import { cashBankAccountService } from '@/modules/settings/services/cash-bank-account.service'
+import { paymentMethodService } from '@/modules/settings/services/payment-method.service'
+import type { CashBankAccountItem, PaymentMethodItem } from '@/modules/settings/types/payment-master.types'
 import type { PayablePurchaseInvoice, PurchasePayment, PurchasePaymentMethod, PurchasePaymentPayload } from '../../types/purchase-payment.types'
 import type { PurchaseInvoiceSupplier } from '../../types/purchase-invoice.types'
 
@@ -28,13 +31,61 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ saved: [payment: PurchasePayment] }>()
 
-const paymentMethods: Array<{ value: PurchasePaymentMethod; label: string }> = [
+const staticPaymentMethods: Array<{ value: PurchasePaymentMethod; label: string }> = [
   { value: 'cash', label: 'Tunai' },
   { value: 'transfer', label: 'Transfer Bank' },
   { value: 'giro', label: 'Giro / Cek' },
   { value: 'supplier_credit', label: 'Saldo Kredit / Deposit Supplier' },
   { value: 'other', label: 'Lainnya' },
 ]
+
+const masterMethods = ref<PaymentMethodItem[]>([])
+const masterAccounts = ref<CashBankAccountItem[]>([])
+
+function mapCategoryToPurchaseEnum(category: string): PurchasePaymentMethod {
+  if (category === 'cash') return 'cash'
+  if (category === 'bank_transfer') return 'transfer'
+  if (category === 'giro') return 'giro'
+  return 'other'
+}
+
+const methodSelectOptions = computed<Array<{ key: string; label: string; enumValue: PurchasePaymentMethod; masterId: number | null; accountId: number | null }>>(() => {
+  if (masterMethods.value.length > 0) {
+    return [
+      ...masterMethods.value.map(m => ({
+        key: `master:${m.id}`,
+        label: m.name,
+        enumValue: mapCategoryToPurchaseEnum(m.category),
+        masterId: m.id,
+        accountId: m.cash_bank_account_id ?? null,
+      })),
+      {
+        key: 'enum:supplier_credit',
+        label: 'Saldo Kredit / Deposit Supplier',
+        enumValue: 'supplier_credit',
+        masterId: null,
+        accountId: null,
+      },
+    ]
+  }
+  return staticPaymentMethods.map(m => ({
+    key: `enum:${m.value}`,
+    label: m.label,
+    enumValue: m.value,
+    masterId: null,
+    accountId: null,
+  }))
+})
+
+const NONE_ACCOUNT = '__none__'
+
+const accountOptions = computed(() => [
+  { value: NONE_ACCOUNT, label: 'Otomatis / Tidak Dipilih' },
+  ...masterAccounts.value.map(a => ({
+    value: String(a.id),
+    label: `${a.name} (${a.code})`,
+  })),
+])
 
 const supplierOptions = computed(() => props.suppliers.map(supplier => ({
   value: String(supplier.id),
@@ -58,6 +109,9 @@ const form = ref({
   supplier_id: '',
   payment_date: currentLocalDate() as string | null,
   payment_method: 'transfer' as PurchasePaymentMethod,
+  payment_method_id: null as number | null,
+  cash_bank_account_id: NONE_ACCOUNT as string,
+  method_select_key: 'enum:transfer' as string,
   amount: '' as number | string,
   reference_number: '',
   notes: '',
@@ -114,16 +168,39 @@ const exceedsCreditBalance = computed(() =>
   && (Number(form.value.amount) || 0) > round4(supplierCreditBalance.value) + 0.0001,
 )
 
+function applyDefaultMethodSelection() {
+  const preferred =
+    masterMethods.value.find(m => m.is_default_purchase) ??
+    masterMethods.value.find(m => m.category === 'bank_transfer') ??
+    masterMethods.value[0]
+
+  if (preferred) {
+    form.value.method_select_key = `master:${preferred.id}`
+    form.value.payment_method_id = preferred.id
+    form.value.payment_method = mapCategoryToPurchaseEnum(preferred.category)
+    form.value.cash_bank_account_id = preferred.cash_bank_account_id ? String(preferred.cash_bank_account_id) : NONE_ACCOUNT
+  } else {
+    form.value.method_select_key = 'enum:transfer'
+    form.value.payment_method_id = null
+    form.value.payment_method = 'transfer'
+    form.value.cash_bank_account_id = NONE_ACCOUNT
+  }
+}
+
 function resetForm() {
   invoicesRequestSeq += 1
   form.value = {
     supplier_id: props.initialSupplierId ? String(props.initialSupplierId) : '',
     payment_date: currentLocalDate(),
     payment_method: 'transfer',
+    payment_method_id: null,
+    cash_bank_account_id: NONE_ACCOUNT,
+    method_select_key: 'enum:transfer',
     amount: '',
     reference_number: '',
     notes: '',
   }
+  applyDefaultMethodSelection()
   payableInvoices.value = []
   supplierCreditBalance.value = 0
   selectedInvoiceIds.value = []
@@ -174,9 +251,20 @@ async function loadPayableInvoices() {
   }
 }
 
+async function loadPaymentMasterOptions() {
+  const [methodsRes, accountsRes] = await Promise.all([
+    paymentMethodService.options('purchase').catch(() => [] as PaymentMethodItem[]),
+    cashBankAccountService.options().catch(() => [] as CashBankAccountItem[]),
+  ])
+  masterMethods.value = methodsRes
+  masterAccounts.value = accountsRes
+  applyDefaultMethodSelection()
+}
+
 watch(open, async isOpen => {
   if (!isOpen) return
   resetForm()
+  await loadPaymentMasterOptions()
   if (form.value.supplier_id) await loadPayableInvoices()
 })
 
@@ -219,8 +307,17 @@ function fillFullAmount() {
 }
 
 function setPaymentMethod(val: unknown) {
-  const valid = paymentMethods.find(m => m.value === val)
-  if (valid) form.value.payment_method = valid.value
+  const key = String(val)
+  const valid = methodSelectOptions.value.find(m => m.key === key)
+  if (!valid) return
+  form.value.method_select_key = valid.key
+  form.value.payment_method = valid.enumValue
+  form.value.payment_method_id = valid.masterId
+  if (valid.enumValue === 'supplier_credit') {
+    form.value.cash_bank_account_id = NONE_ACCOUNT
+  } else if (valid.accountId) {
+    form.value.cash_bank_account_id = String(valid.accountId)
+  }
 }
 
 function errorFor(field: string) {
@@ -260,6 +357,10 @@ async function submit() {
     supplier_id: Number(form.value.supplier_id),
     payment_date: form.value.payment_date,
     payment_method: form.value.payment_method,
+    ...(form.value.payment_method_id ? { payment_method_id: form.value.payment_method_id } : {}),
+    ...(form.value.payment_method !== 'supplier_credit' && form.value.cash_bank_account_id !== NONE_ACCOUNT
+      ? { cash_bank_account_id: Number(form.value.cash_bank_account_id) }
+      : {}),
     reference_number: form.value.reference_number.trim() || null,
     notes: form.value.notes.trim() || null,
     amount: allocatedTotal.value,
@@ -340,27 +441,45 @@ async function submit() {
             <FieldError v-if="errorFor('payment_date')">{{ errorFor('payment_date') }}</FieldError>
           </Field>
 
-          <Field :data-invalid="!!errorFor('payment_method')">
+          <Field :data-invalid="!!errorFor('payment_method') || !!errorFor('payment_method_id')">
             <FieldLabel required>Metode Pembayaran</FieldLabel>
             <Select
-              :model-value="form.payment_method"
+              :model-value="form.method_select_key"
               :disabled="loading"
               @update:model-value="setPaymentMethod"
             >
-              <SelectTrigger class="w-full" :aria-invalid="!!errorFor('payment_method')">
+              <SelectTrigger class="w-full" :aria-invalid="!!errorFor('payment_method') || !!errorFor('payment_method_id')">
                 <SelectValue placeholder="Pilih metode pembayaran" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem
-                  v-for="method in paymentMethods"
-                  :key="method.value"
-                  :value="method.value"
+                  v-for="method in methodSelectOptions"
+                  :key="method.key"
+                  :value="method.key"
                 >
                   {{ method.label }}
                 </SelectItem>
               </SelectContent>
             </Select>
-            <FieldError v-if="errorFor('payment_method')">{{ errorFor('payment_method') }}</FieldError>
+            <FieldError v-if="errorFor('payment_method') || errorFor('payment_method_id')">
+              {{ errorFor('payment_method') || errorFor('payment_method_id') }}
+            </FieldError>
+          </Field>
+
+          <Field
+            v-if="form.payment_method !== 'supplier_credit' && masterAccounts.length > 0"
+            :data-invalid="!!errorFor('cash_bank_account_id')"
+            class="sm:col-span-2"
+          >
+            <FieldLabel>Akun Kas / Bank Sumber Dana</FieldLabel>
+            <ComboboxSelect
+              :model-value="form.cash_bank_account_id"
+              :options="accountOptions"
+              placeholder="Pilih akun kas/bank (opsional)"
+              :disabled="loading"
+              @update:model-value="(val) => { form.cash_bank_account_id = String(val) }"
+            />
+            <FieldError v-if="errorFor('cash_bank_account_id')">{{ errorFor('cash_bank_account_id') }}</FieldError>
           </Field>
 
           <!-- Info Saldo Kredit / Deposit Supplier -->

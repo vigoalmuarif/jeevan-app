@@ -1,8 +1,11 @@
 import type {
+  PosCatalogBundle,
   PosCatalogItem,
   PosModifierGroup,
   SalesDiscountType,
+  SalesTransactionAppliedDiscount,
 } from '../../types/sales.types'
+import type { VoucherFeedback } from '../../types/voucher.types'
 
 export interface SelectedCartModifier {
   modifier_group_id: number
@@ -11,6 +14,18 @@ export interface SelectedCartModifier {
   modifier_option_name: string
   price_adjustment: number
   quantity: number
+}
+
+export interface SelectedBundleComponent {
+  product_bundle_group_id: number | null
+  product_bundle_item_id: number
+  group_name: string | null
+  product_name: string
+  variant_name: string | null
+  unit_name: string
+  quantity: number
+  upcharge_amount: number
+  resolved_price: number
 }
 
 export interface CartLine {
@@ -27,7 +42,9 @@ export interface CartLine {
   modifiers: SelectedCartModifier[]
   modifiers_total: number
   tax_rate: number
+  tax_type?: 'exclusive' | 'inclusive'
   is_taxable: boolean
+  sales_discount_id?: number | null
   discount_type: SalesDiscountType
   discount_value: number
   show_discount: boolean
@@ -41,6 +58,10 @@ export interface CartLine {
   sent_to_kitchen_qty?: number
   available_units: PosCatalogItem['units']
   available_modifier_groups?: PosModifierGroup[]
+  bundle_type?: 'fixed' | 'configurable' | null
+  bundle_selections?: SelectedBundleComponent[]
+  available_bundle?: PosCatalogBundle | null
+  bundle_available_stock?: number | null
 }
 
 export interface CartTotals {
@@ -52,4 +73,12 @@ export interface CartTotals {
   serviceChargeAmount: number
   taxAmount: number
   grandTotal: number
+  requiresSupervisorPin?: boolean
+  requiresDiscountReason?: boolean
+  policyWarnings?: string[]
+  promoDiscountAmount?: number
+  voucherDiscountAmount?: number
+  voucherFeedback?: VoucherFeedback | null
+  promoHints?: string[]
+  appliedDiscounts?: SalesTransactionAppliedDiscount[]
 }

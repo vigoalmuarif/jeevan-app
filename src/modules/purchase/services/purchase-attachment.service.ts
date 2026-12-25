@@ -1,6 +1,7 @@
 import api from '@/core/api/axios'
 
 export type PurchaseAttachmentDocumentType =
+  | 'purchase_request'
   | 'purchase_order'
   | 'goods_receipt'
   | 'purchase_invoice'

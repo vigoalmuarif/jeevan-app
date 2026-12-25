@@ -16,8 +16,10 @@ export const purchaseReturnService = {
     return data.data
   },
 
-  async getReturnableItems(receiptId: number) {
-    const { data } = await api.get<{ data: ReturnableReceiptItem[] }>(`/purchase/returns/returnable-items/${receiptId}`)
+  async getReturnableItems(receiptId: number, ignoreReturnId?: number) {
+    const { data } = await api.get<{ data: ReturnableReceiptItem[] }>(`/purchase/returns/returnable-items/${receiptId}`, {
+      params: ignoreReturnId ? { ignore_return_id: ignoreReturnId } : undefined,
+    })
     return data.data
   },
 

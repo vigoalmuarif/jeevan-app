@@ -33,25 +33,29 @@ export const branchColumns = (action: branchActions): ColumnDef<BranchInfo, any>
       },
     }),
 
-    plainColumn<BranchInfo>("main_warehouse", "Gudang Utama", (row) => row.main_warehouse?.name, {
+    plainColumn<BranchInfo>("main_warehouse", "Sumber Stok (POS)", (row) => row.main_warehouse?.name, {
       cell: ({ row }) => {
         const mainWh = row.original.main_warehouse;
-        const count = row.original.warehouses_count ?? 1;
+        const physicalCount = row.original.physical_warehouses_count ?? Math.max(0, (row.original.warehouses_count ?? 1) - 1);
+        const posSource = row.original.pos_stock_source ?? (mainWh?.is_system_outlet === false ? "warehouse" : "outlet");
 
         if (!mainWh) {
           return h("span", { class: "text-xs text-muted-foreground/60 italic" }, "Belum dikaitkan");
         }
 
+        const title = posSource === "outlet" ? "Stok Outlet" : mainWh.name;
+        const subtitle = posSource === "warehouse"
+          ? `Titik potong POS: Gudang (${mainWh.code})`
+          : physicalCount > 0
+            ? `Otomatis · +${physicalCount} gudang cabang`
+            : "Otomatis (tanpa gudang tambahan)";
+
         return h("div", { class: "flex flex-col gap-0.5 py-1" }, [
           h("div", { class: "flex items-center gap-1.5" }, [
-            h("span", { class: "font-medium text-foreground text-sm" }, mainWh.name),
+            h("span", { class: "font-medium text-foreground text-sm" }, title),
             h("span", { class: "font-mono text-[11px] text-muted-foreground" }, `(${mainWh.code})`),
           ]),
-          h(
-            "span",
-            { class: "text-xs text-muted-foreground" },
-            count > 1 ? `Terhubung ke ${count} gudang` : "Gudang transaksi kasir",
-          ),
+          h("span", { class: "text-xs text-muted-foreground" }, subtitle),
         ]);
       },
     }),

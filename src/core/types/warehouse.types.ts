@@ -4,9 +4,10 @@ export interface WarehouseInfo {
   name: string
   code: string
   type: string
+  is_system_outlet?: boolean
   phone: string
   address: string
-  category?: 'branch_primary' | 'branch_secondary' | 'central_multi_region' | 'independent_regional' | string
+  category?: 'branch_primary' | 'branch_warehouse_pos' | 'branch_secondary' | 'central_multi_region' | 'independent_regional' | string
   category_label?: string
   branch_id?: number | null
   branch_name?: string | null
@@ -48,6 +49,9 @@ export interface WarehouseOption {
   id: number
   name: string
   code: string
+  type?: string
+  is_system_outlet?: boolean
+  is_primary?: boolean
   is_active: boolean
   region_ids: number[]
   owner_branch_id?: number | null

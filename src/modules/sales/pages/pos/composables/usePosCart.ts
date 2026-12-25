@@ -3,11 +3,13 @@ import { toast } from 'vue-sonner'
 import { salesService } from '../../../services/sales.service'
 import type {
   PosCatalogItem,
+  PricingEvaluateResponse,
+  SalesDiscount,
   SalesDiscountType,
   SalesOrderType,
   SalesTransaction,
 } from '../../../types/sales.types'
-import type { CartLine, CartTotals, SelectedCartModifier } from '../types'
+import type { CartLine, CartTotals, SelectedBundleComponent, SelectedCartModifier } from '../types'
 
 export function buildModifierHash(modifiers: SelectedCartModifier[]): string {
   if (!modifiers || modifiers.length === 0) return ''
@@ -17,13 +19,23 @@ export function buildModifierHash(modifiers: SelectedCartModifier[]): string {
     .join(',')
 }
 
+export function buildBundleHash(selections: SelectedBundleComponent[] = []): string {
+  if (!selections || selections.length === 0) return ''
+  return [...selections]
+    .map((s) => `${s.product_bundle_group_id ?? 0}:${s.product_bundle_item_id}`)
+    .sort()
+    .join(',')
+}
+
 export function buildCartLineKey(
   variantId: number,
   unitId: number,
   modifiers: SelectedCartModifier[] = [],
+  bundleSelections: SelectedBundleComponent[] = [],
 ): string {
-  const hash = buildModifierHash(modifiers)
-  return hash ? `${variantId}-${unitId}-${hash}` : `${variantId}-${unitId}`
+  const modHash = buildModifierHash(modifiers)
+  const bundleHash = buildBundleHash(bundleSelections)
+  return [String(variantId), String(unitId), modHash, bundleHash].filter(Boolean).join('-')
 }
 
 export function roundMoney(value: number): number {
@@ -59,8 +71,11 @@ export function usePosCart(options: {
   } = options
 
   const cart = ref<CartLine[]>([])
+  const orderDiscountId = ref<number | null>(null)
   const orderDiscountType = ref<SalesDiscountType>('none')
   const orderDiscountValue = ref<number>(0)
+  const voucherCode = ref<string>('')
+  const serverPricingPreview = ref<PricingEvaluateResponse | null>(null)
   const showOrderDiscount = ref(false)
   const showOrderNotes = ref(false)
   const orderNotes = ref('')
@@ -105,8 +120,12 @@ export function usePosCart(options: {
   })
 
   function getLineAvailableStock(line: CartLine): number | null {
-    if (!line.track_stock) return null
     const catalogItem = catalogByVariant.value.get(line.product_variant_id)
+    if (line.bundle_type === 'fixed' || catalogItem?.bundle?.bundle_type === 'fixed') {
+      const avail = catalogItem?.available_stock ?? line.bundle_available_stock ?? null
+      return avail !== null && avail !== undefined ? avail : null
+    }
+    if (!line.track_stock) return null
     if (catalogItem) {
       return catalogItem.on_hand_stock
     }
@@ -142,31 +161,83 @@ export function usePosCart(options: {
   }
 
   const cartTotals = computed<CartTotals>(() => {
+    if (cart.value.length > 0 && serverPricingPreview.value) {
+      const sp = serverPricingPreview.value
+      return {
+        subtotal: sp.subtotal,
+        itemDiscounts: sp.item_discount_amount,
+        orderDisc: sp.order_discount_amount,
+        totalDiscount: sp.total_discount_amount,
+        serviceChargeRate: sp.service_charge_rate,
+        serviceChargeAmount: sp.service_charge_amount,
+        taxAmount: sp.tax_amount,
+        grandTotal: sp.grand_total,
+        requiresSupervisorPin: sp.requires_supervisor_pin,
+        requiresDiscountReason: sp.requires_discount_reason,
+        policyWarnings: sp.policy_warnings,
+        promoDiscountAmount: sp.promo_discount_amount ?? 0,
+        voucherDiscountAmount: sp.voucher_discount_amount ?? 0,
+        voucherFeedback: sp.voucher_feedback ?? null,
+        promoHints: sp.promo_hints ?? [],
+        appliedDiscounts: sp.applied_discounts,
+      }
+    }
+
     let subtotal = 0
     let itemDiscounts = 0
-    let taxAmount = 0
-    let maxTaxRate = 0
+    const lineNets: Array<{ net: number; rate: number; taxType: 'exclusive' | 'inclusive' }> = []
 
     for (const line of cart.value) {
       const effectivePrice = roundMoney(Number(line.unit_price || 0) + Number(line.modifiers_total || 0))
       const lineSub = roundMoney(line.quantity * effectivePrice)
       const lineDisc = calcDiscount(lineSub, line.discount_type, line.discount_value)
-      const taxable = roundMoney(Math.max(0, lineSub - lineDisc))
+      const net = roundMoney(Math.max(0, lineSub - lineDisc))
       const rate = line.is_taxable && line.tax_rate > 0 ? line.tax_rate : 0
-      if (rate > maxTaxRate) maxTaxRate = rate
-      const lineTax = rate > 0 ? roundMoney(taxable * (rate / 100)) : 0
+      lineNets.push({ net, rate, taxType: line.tax_type === 'inclusive' ? 'inclusive' : 'exclusive' })
       subtotal += lineSub
       itemDiscounts += lineDisc
-      taxAmount += lineTax
     }
 
     subtotal = roundMoney(subtotal)
     itemDiscounts = roundMoney(itemDiscounts)
-    taxAmount = roundMoney(taxAmount)
 
     const netBeforeOrderDisc = roundMoney(Math.max(0, subtotal - itemDiscounts))
     const orderDisc = calcDiscount(netBeforeOrderDisc, orderDiscountType.value, Number(orderDiscountValue.value || 0))
     const totalDiscount = roundMoney(itemDiscounts + orderDisc)
+
+    // Pro-rata alokasi diskon nota sebelum hitung pajak (selaras dengan PricingPipelineService backend)
+    let exclusiveTax = 0
+    let inclusiveTax = 0
+    let maxTaxRate = 0
+    const shares = lineNets.map((ln) =>
+      orderDisc > 0 && netBeforeOrderDisc > 0 && ln.net > 0
+        ? Math.min(ln.net, roundMoney(orderDisc * (ln.net / netBeforeOrderDisc)))
+        : 0,
+    )
+    const allocatedSum = roundMoney(shares.reduce((s, v) => s + v, 0))
+    const residual = roundMoney(orderDisc - allocatedSum)
+    if (Math.abs(residual) >= 0.01 && lineNets.length > 0) {
+      let largestIdx = 0
+      for (let i = 1; i < lineNets.length; i++) {
+        if (lineNets[i]!.net > lineNets[largestIdx]!.net) largestIdx = i
+      }
+      shares[largestIdx] = roundMoney(Math.max(0, Math.min(lineNets[largestIdx]!.net, shares[largestIdx]! + residual)))
+    }
+
+    for (let i = 0; i < lineNets.length; i++) {
+      const ln = lineNets[i]!
+      const taxable = roundMoney(Math.max(0, ln.net - (shares[i] ?? 0)))
+      if (ln.rate > maxTaxRate) maxTaxRate = ln.rate
+      if (ln.rate > 0 && ln.taxType === 'inclusive') {
+        inclusiveTax += roundMoney(taxable - (taxable / (1 + ln.rate / 100)))
+      } else if (ln.rate > 0) {
+        exclusiveTax += roundMoney(taxable * (ln.rate / 100))
+      }
+    }
+
+    exclusiveTax = roundMoney(exclusiveTax)
+    inclusiveTax = roundMoney(inclusiveTax)
+
     const netAfterAllDisc = roundMoney(Math.max(0, subtotal - totalDiscount))
 
     const scActive = Boolean(serviceChargeEnabled?.value) && (orderType?.value ?? 'retail') === 'dine_in'
@@ -176,8 +247,8 @@ export function usePosCart(options: {
       ? roundMoney(serviceChargeAmount * (maxTaxRate / 100))
       : 0
 
-    taxAmount = roundMoney(taxAmount + serviceChargeTax)
-    const grandTotal = roundMoney(Math.max(0, subtotal - totalDiscount + serviceChargeAmount + taxAmount))
+    const taxAmount = roundMoney(exclusiveTax + inclusiveTax + serviceChargeTax)
+    const grandTotal = roundMoney(Math.max(0, netAfterAllDisc + serviceChargeAmount + exclusiveTax + serviceChargeTax))
 
     return {
       subtotal,
@@ -191,14 +262,18 @@ export function usePosCart(options: {
     }
   })
 
+  let batchRepriceSeq = 0
+
   async function resolveLinePriceNow(line: CartLine) {
     if (!selectedBranchId.value || !line.product_variant_unit_id || Number(line.quantity) <= 0) return
+    if (line.bundle_type === 'configurable' || line.available_bundle?.pricing_mode === 'sum_minus_discount') return
 
     priceResolveTimers.delete(line.key)
     pendingPriceLines.delete(line.key)
 
     const targetUnitId = line.product_variant_unit_id
     const targetQty = Number(line.quantity || 0)
+    const capturedPriceListId = activePriceListId?.value ?? null
     if (targetQty <= 0) return
 
     try {
@@ -206,9 +281,13 @@ export function usePosCart(options: {
         product_variant_unit_id: targetUnitId,
         quantity: targetQty,
         branch_id: selectedBranchId.value,
-        price_list_id: activePriceListId?.value ?? null,
+        price_list_id: capturedPriceListId,
       })
-      if (line.product_variant_unit_id === targetUnitId && Number(line.quantity) === targetQty) {
+      if (
+        capturedPriceListId === (activePriceListId?.value ?? null) &&
+        line.product_variant_unit_id === targetUnitId &&
+        Number(line.quantity) === targetQty
+      ) {
         line.unit_price = Number(res.price)
         line.pricing_source = res.source
       }
@@ -219,7 +298,53 @@ export function usePosCart(options: {
 
   async function repriceAllCartLines() {
     if (!selectedBranchId.value || cart.value.length === 0) return
-    await Promise.all(cart.value.map((line) => resolveLinePriceNow(line)))
+
+    const snapshot = cart.value
+      .filter(
+        (line) =>
+          line.product_variant_unit_id &&
+          Number(line.quantity) > 0 &&
+          line.bundle_type !== 'configurable' &&
+          line.available_bundle?.pricing_mode !== 'sum_minus_discount',
+      )
+      .map((line) => ({
+        line,
+        unitId: line.product_variant_unit_id,
+        qty: Number(line.quantity),
+      }))
+    if (snapshot.length === 0) return
+
+    const capturedPriceListId = activePriceListId?.value ?? null
+    const seq = ++batchRepriceSeq
+
+    try {
+      const results = await salesService.resolvePricesBatch({
+        branch_id: selectedBranchId.value,
+        price_list_id: capturedPriceListId,
+        items: snapshot.map((s) => ({
+          product_variant_unit_id: s.unitId,
+          quantity: s.qty,
+        })),
+      })
+
+      if (seq !== batchRepriceSeq || capturedPriceListId !== (activePriceListId?.value ?? null)) {
+        return
+      }
+
+      for (const res of results) {
+        const target = snapshot[res.index]
+        if (!target) continue
+        if (
+          target.line.product_variant_unit_id === target.unitId &&
+          Number(target.line.quantity) === target.qty
+        ) {
+          target.line.unit_price = Number(res.price)
+          target.line.pricing_source = res.source
+        }
+      }
+    } catch {
+      // ignore silent batch reprice errors
+    }
   }
 
   function scheduleResolveLinePrice(line: CartLine, immediate = false) {
@@ -250,7 +375,13 @@ export function usePosCart(options: {
   function addToCart(
     item: PosCatalogItem,
     variantUnitId?: number,
-    extra?: { modifiers?: SelectedCartModifier[]; notes?: string; quantity?: number },
+    extra?: {
+      modifiers?: SelectedCartModifier[]
+      bundleSelections?: SelectedBundleComponent[]
+      bundleUnitPrice?: number
+      notes?: string
+      quantity?: number
+    },
   ) {
     const unit = variantUnitId
       ? item.units.find((u) => u.product_variant_unit_id === variantUnitId) ?? item.units[0]
@@ -261,10 +392,28 @@ export function usePosCart(options: {
     const modifiersTotal = roundMoney(
       modifiers.reduce((sum, m) => sum + Number(m.price_adjustment || 0) * Number(m.quantity || 1), 0),
     )
+
+    const bundleSelections: SelectedBundleComponent[] = extra?.bundleSelections
+      ? extra.bundleSelections
+      : item.bundle?.bundle_type === 'fixed'
+        ? item.bundle.fixed_items.map((fi) => ({
+            product_bundle_group_id: null,
+            product_bundle_item_id: fi.id,
+            group_name: null,
+            product_name: fi.product_name,
+            variant_name: fi.variant_name,
+            unit_name: fi.unit_name,
+            quantity: fi.quantity,
+            upcharge_amount: fi.upcharge_amount,
+            resolved_price: fi.resolved_price,
+          }))
+        : []
+
     const addQty = Math.max(1, Number(extra?.quantity ?? 1))
     const trimmedNotes = (extra?.notes ?? '').trim()
+    const resolvedUnitPrice = extra?.bundleUnitPrice !== undefined ? extra.bundleUnitPrice : unit.resolved_price
 
-    const key = buildCartLineKey(item.product_variant_id, unit.product_variant_unit_id, modifiers)
+    const key = buildCartLineKey(item.product_variant_id, unit.product_variant_unit_id, modifiers, bundleSelections)
     const existing = cart.value.find((c) => c.key === key && c.notes.trim() === trimmedNotes)
     const currentBaseQty = cartBaseQtyByVariant.value.get(item.product_variant_id) ?? 0
     const nextBaseQty = Number((currentBaseQty + unit.conversion_value * addQty).toFixed(4))
@@ -272,6 +421,9 @@ export function usePosCart(options: {
     if (existing) {
       existing.quantity = Number((existing.quantity + addQty).toFixed(4))
       existing.on_hand_stock = item.on_hand_stock
+      if (item.available_stock !== undefined) {
+        existing.bundle_available_stock = item.available_stock
+      }
       scheduleResolveLinePrice(existing)
     } else {
       const uniqueKey = cart.value.some((c) => c.key === key) ? `${key}-n${Date.now()}` : key
@@ -285,10 +437,11 @@ export function usePosCart(options: {
         unit_name: unit.unit_name,
         conversion_value: unit.conversion_value,
         quantity: addQty,
-        unit_price: unit.resolved_price,
+        unit_price: resolvedUnitPrice,
         modifiers,
         modifiers_total: modifiersTotal,
         tax_rate: item.tax_rate,
+        tax_type: item.tax_type ?? 'exclusive',
         is_taxable: item.is_taxable,
         discount_type: 'none',
         discount_value: 0,
@@ -300,12 +453,36 @@ export function usePosCart(options: {
         pricing_source: unit.pricing_source,
         available_units: item.units,
         available_modifier_groups: item.modifier_groups ?? [],
+        bundle_type: item.bundle?.bundle_type ?? null,
+        bundle_selections: bundleSelections,
+        available_bundle: item.bundle ?? null,
+        bundle_available_stock: item.available_stock ?? null,
       })
     }
 
-    if (item.track_stock && nextBaseQty > item.on_hand_stock) {
-      toast.warning(`Stok "${item.product_name}" tidak mencukupi (tersedia ${item.on_hand_stock}).`)
+    const effStock = item.bundle?.bundle_type === 'fixed' ? (item.available_stock ?? null) : (item.track_stock ? item.on_hand_stock : null)
+    if (effStock !== null && nextBaseQty > effStock) {
+      toast.warning(`Stok "${item.product_name}" tidak mencukupi (tersedia ${effStock}).`)
     }
+  }
+
+  function updateLineBundle(
+    lineKey: string,
+    selections: SelectedBundleComponent[],
+    unitPrice: number,
+    notes: string,
+    quantity?: number,
+  ) {
+    const line = cart.value.find((l) => l.key === lineKey)
+    if (!line) return
+    line.bundle_selections = selections
+    line.unit_price = unitPrice
+    line.notes = notes.trim().slice(0, 255)
+    if (quantity && quantity > 0) {
+      line.quantity = Number(quantity.toFixed(4))
+    }
+    const baseKey = buildCartLineKey(line.product_variant_id, line.product_variant_unit_id, line.modifiers, selections)
+    line.key = cart.value.some((c) => c !== line && c.key === baseKey) ? `${baseKey}-n${Date.now()}` : baseKey
   }
 
   function updateLineModifiers(
@@ -409,17 +586,35 @@ export function usePosCart(options: {
   function updateLineDiscountType(key: string, type: SalesDiscountType) {
     const line = cart.value.find((l) => l.key === key)
     if (!line) return
+    line.sales_discount_id = null
     line.discount_type = type
     if (type === 'none') {
       line.discount_value = 0
+    } else if (type === 'percentage' && line.discount_value > 100) {
+      line.discount_value = 100
     }
   }
 
   function updateLineDiscountValue(key: string, value: number) {
     const line = cart.value.find((l) => l.key === key)
     if (!line) return
+    line.sales_discount_id = null
     const safe = !Number.isFinite(value) ? 0 : Math.max(0, value)
     line.discount_value = line.discount_type === 'percentage' ? Math.min(100, safe) : safe
+  }
+
+  function selectLineDiscountPreset(key: string, preset: SalesDiscount | null) {
+    const line = cart.value.find((l) => l.key === key)
+    if (!line) return
+    if (!preset || line.sales_discount_id === preset.id) {
+      line.sales_discount_id = null
+      line.discount_type = 'none'
+      line.discount_value = 0
+      return
+    }
+    line.sales_discount_id = preset.id
+    line.discount_type = preset.discount_type
+    line.discount_value = Number(preset.discount_value || 0)
   }
 
   function removeLine(key: string) {
@@ -436,8 +631,11 @@ export function usePosCart(options: {
     clearAllPriceResolveTimers()
     cart.value = []
     onResetCustomer()
+    orderDiscountId.value = null
     orderDiscountType.value = 'none'
     orderDiscountValue.value = 0
+    voucherCode.value = ''
+    serverPricingPreview.value = null
     showOrderDiscount.value = false
     showOrderNotes.value = false
     orderNotes.value = ''
@@ -448,8 +646,11 @@ export function usePosCart(options: {
   function loadCartFromHeldTransaction(tx: SalesTransaction) {
     clearAllPriceResolveTimers()
     resumingHeldId.value = tx.id
+    orderDiscountId.value = null
     orderDiscountType.value = tx.discount_type
     orderDiscountValue.value = tx.discount_value
+    voucherCode.value = ''
+    serverPricingPreview.value = null
     showOrderDiscount.value = false
     orderNotes.value = tx.notes || ''
     showOrderNotes.value = false
@@ -490,8 +691,20 @@ export function usePosCart(options: {
           modifiers.reduce((sum, m) => sum + m.price_adjustment * m.quantity, 0),
       )
 
+      const bundleSelections: SelectedBundleComponent[] = (item.components ?? []).map((c) => ({
+        product_bundle_group_id: c.product_bundle_group_id,
+        product_bundle_item_id: c.product_bundle_item_id ?? 0,
+        group_name: c.group_name,
+        product_name: c.product_name,
+        variant_name: c.variant_name,
+        unit_name: c.unit_name,
+        quantity: item.quantity > 0 ? Number((c.quantity / item.quantity).toFixed(4)) : c.quantity,
+        upcharge_amount: Number(c.upcharge_amount || 0),
+        resolved_price: 0,
+      }))
+
       return {
-        key: `${buildCartLineKey(item.product_variant_id, item.product_variant_unit_id, modifiers)}-h${item.id}`,
+        key: `${buildCartLineKey(item.product_variant_id, item.product_variant_unit_id, modifiers, bundleSelections)}-h${item.id}`,
         product_variant_id: item.product_variant_id,
         product_variant_unit_id: item.product_variant_unit_id,
         product_name: item.product_name,
@@ -504,6 +717,7 @@ export function usePosCart(options: {
         modifiers,
         modifiers_total: modifiersTotal,
         tax_rate: item.tax_rate,
+        tax_type: catalogItem?.tax_type ?? 'exclusive',
         is_taxable: item.tax_rate > 0,
         discount_type: item.discount_type,
         discount_value: item.discount_value,
@@ -517,14 +731,21 @@ export function usePosCart(options: {
         sent_to_kitchen_qty: Number(item.sent_to_kitchen_qty ?? 0),
         available_units: availableUnits,
         available_modifier_groups: catalogItem?.modifier_groups ?? [],
+        bundle_type: catalogItem?.bundle?.bundle_type ?? (bundleSelections.some((s) => s.product_bundle_group_id !== null) ? 'configurable' : bundleSelections.length > 0 ? 'fixed' : null),
+        bundle_selections: bundleSelections,
+        available_bundle: catalogItem?.bundle ?? null,
+        bundle_available_stock: catalogItem?.available_stock ?? null,
       }
     })
   }
 
   return {
     cart,
+    orderDiscountId,
     orderDiscountType,
     orderDiscountValue,
+    voucherCode,
+    serverPricingPreview,
     showOrderDiscount,
     showOrderNotes,
     orderNotes,
@@ -546,12 +767,14 @@ export function usePosCart(options: {
     clearAllPriceResolveTimers,
     addToCart,
     updateLineModifiers,
+    updateLineBundle,
     changeLineUnit,
     adjustQty,
     updateLineQty,
     toggleLineDiscount,
     updateLineDiscountType,
     updateLineDiscountValue,
+    selectLineDiscountPreset,
     toggleLineNotes,
     updateLineNotes,
     removeLine,

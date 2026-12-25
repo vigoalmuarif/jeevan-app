@@ -75,6 +75,7 @@ const form = ref<{
     unit_name: string
     available_qty: number
     unit_price: number
+    net_unit_total: number
     unit_quantity: number
     reason: string
   }[]
@@ -103,7 +104,8 @@ const totalActiveItems = computed(() => {
 
 const estimatedGrandTotal = computed(() => {
   return form.value.items.reduce((sum, item) => {
-    return sum + (Number(item.unit_quantity) || 0) * (Number(item.unit_price) || 0)
+    const unitTotal = Number(item.net_unit_total || item.unit_price) || 0
+    return sum + (Number(item.unit_quantity) || 0) * unitTotal
   }, 0)
 })
 
@@ -212,25 +214,35 @@ async function onReceiptSelect(option: any) {
   await loadReceiptItems(receiptId)
 }
 
-async function loadReceiptItems(receiptId: number) {
+async function loadReceiptItems(
+  receiptId: number,
+  options?: { ignoreReturnId?: number; existingItems?: PurchaseReturn['items'] },
+) {
   form.value.items = []
   try {
     isLoading.value = true
-    const items = await purchaseReturnService.getReturnableItems(receiptId)
+    const items = await purchaseReturnService.getReturnableItems(receiptId, options?.ignoreReturnId)
     returnableItems.value = items
+    const existingByGrItem = new Map(
+      (options?.existingItems ?? []).map(i => [i.goods_receipt_item_id, i]),
+    )
     form.value.items = items
-      .filter(item => item.available_unit_quantity > 0)
-      .map(item => ({
-        goods_receipt_item_id: item.goods_receipt_item_id,
-        product_name: item.product_name,
-        variant_name: item.variant_name,
-        sku: item.sku,
-        unit_name: item.unit_name,
-        available_qty: item.available_unit_quantity,
-        unit_price: item.unit_price,
-        unit_quantity: 0,
-        reason: '',
-      }))
+      .filter(item => item.available_unit_quantity > 0 || existingByGrItem.has(item.goods_receipt_item_id))
+      .map(item => {
+        const existing = existingByGrItem.get(item.goods_receipt_item_id)
+        return {
+          goods_receipt_item_id: item.goods_receipt_item_id,
+          product_name: item.product_name,
+          variant_name: item.variant_name,
+          sku: item.sku,
+          unit_name: item.unit_name,
+          available_qty: item.available_unit_quantity,
+          unit_price: item.unit_price,
+          net_unit_total: item.net_unit_total ?? item.unit_price,
+          unit_quantity: existing ? Number(existing.unit_quantity) : 0,
+          reason: existing?.reason || '',
+        }
+      })
   } catch (err: any) {
     errorMessage.value = err.response?.data?.message || 'Gagal memuat item penerimaan.'
   } finally {
@@ -256,17 +268,7 @@ watch(open, async (newVal) => {
         refund_received_at: props.editReturn.refund_received_at ?? props.editReturn.return_date,
         reason_code: props.editReturn.reason_code,
         notes: props.editReturn.notes || '',
-        items: props.editReturn.items.map(item => ({
-          goods_receipt_item_id: item.goods_receipt_item_id,
-          product_name: item.product_name,
-          variant_name: item.variant_name,
-          sku: item.sku,
-          unit_name: item.unit_name,
-          available_qty: Number(item.unit_quantity),
-          unit_price: Number(item.unit_price),
-          unit_quantity: Number(item.unit_quantity),
-          reason: item.reason || '',
-        })),
+        items: [],
       }
       selectedReceipt.value = {
         id: props.editReturn.goods_receipt_id,
@@ -279,6 +281,10 @@ watch(open, async (newVal) => {
         supplier: props.editReturn.supplier,
         warehouse: props.editReturn.warehouse,
       } as ReturnableReceipt
+      await loadReceiptItems(props.editReturn.goods_receipt_id, {
+        ignoreReturnId: props.editReturn.id,
+        existingItems: props.editReturn.items,
+      })
     } else if (props.initialGoodsReceiptId) {
       form.value = {
         goods_receipt_id: props.initialGoodsReceiptId,
@@ -294,7 +300,9 @@ watch(open, async (newVal) => {
       }
       try {
         isLoading.value = true
-        const receipts = await purchaseReturnService.getReturnableReceipts()
+        const receipts = await purchaseReturnService.getReturnableReceipts(undefined, {
+          receipt_id: props.initialGoodsReceiptId,
+        })
         const found = receipts.find(r => r.id === props.initialGoodsReceiptId)
         if (found) {
           selectedReceipt.value = found
@@ -624,7 +632,7 @@ async function handleSubmit() {
               >
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
-                    <span class="text-xs text-muted-foreground font-mono">#{{ idx + 1 }} · SKU {{ item.sku }}</span>
+                    <span class="text-xs text-muted-foreground font-sans tracking-tight tabular-nums">#{{ idx + 1 }} · SKU {{ item.sku }}</span>
                     <h4 class="font-bold text-sm text-foreground truncate">{{ item.product_name }}</h4>
                     <p v-if="item.variant_name" class="text-xs text-muted-foreground">{{ item.variant_name }}</p>
                   </div>
@@ -634,9 +642,9 @@ async function handleSubmit() {
                 </div>
 
                 <div class="grid grid-cols-2 gap-2 text-xs text-muted-foreground pt-1 border-t">
-                  <div>Harga Satuan: <strong class="text-foreground">{{ currencyFormat.format(item.unit_price) }}</strong></div>
+                  <div>Harga Satuan: <strong class="text-foreground tabular-nums">{{ currencyFormat.format(item.net_unit_total || item.unit_price) }}</strong></div>
                   <div class="text-right">
-                    Subtotal: <strong class="text-primary font-bold">{{ currencyFormat.format((item.unit_quantity || 0) * item.unit_price) }}</strong>
+                    Subtotal: <strong class="text-primary font-bold tabular-nums">{{ currencyFormat.format((Math.max(0, Number(item.unit_quantity) || 0)) * (item.net_unit_total || item.unit_price)) }}</strong>
                   </div>
                 </div>
 
@@ -660,7 +668,8 @@ async function handleSubmit() {
                       step="any"
                       min="0"
                       :max="item.available_qty"
-                      class="h-9 font-semibold text-right"
+                      class="h-9 font-semibold text-right tabular-nums"
+                      :class="(item.unit_quantity > item.available_qty || item.unit_quantity < 0) ? 'border-destructive focus-visible:ring-destructive' : ''"
                     />
                   </div>
                   <div class="space-y-1">
@@ -698,7 +707,7 @@ async function handleSubmit() {
                       <div class="font-semibold text-foreground">{{ item.product_name }}</div>
                       <div class="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
                         <span v-if="item.variant_name" class="font-medium text-foreground/80">{{ item.variant_name }} ·</span>
-                        <span class="font-mono text-muted-foreground/90">SKU: {{ item.sku }}</span>
+                        <span class="font-sans tracking-tight tabular-nums text-muted-foreground/90">SKU: {{ item.sku }}</span>
                       </div>
                     </td>
                     <td class="py-3 px-4 text-right">
@@ -714,8 +723,8 @@ async function handleSubmit() {
                           step="any"
                           min="0"
                           :max="item.available_qty"
-                          class="h-8 w-24 text-right font-bold"
-                          :class="item.unit_quantity > item.available_qty ? 'border-destructive focus-visible:ring-destructive' : ''"
+                          class="h-8 w-24 text-right font-bold tabular-nums"
+                          :class="(item.unit_quantity > item.available_qty || item.unit_quantity < 0) ? 'border-destructive focus-visible:ring-destructive' : ''"
                         />
                         <Button
                           type="button"
@@ -730,11 +739,11 @@ async function handleSubmit() {
                       </div>
                     </td>
                     <td class="py-3 px-4 text-xs font-medium text-muted-foreground">{{ item.unit_name }}</td>
-                    <td class="py-3 px-4 text-right text-xs text-muted-foreground">
-                      {{ currencyFormat.format(item.unit_price) }}
+                    <td class="py-3 px-4 text-right text-xs text-muted-foreground tabular-nums">
+                      {{ currencyFormat.format(item.net_unit_total || item.unit_price) }}
                     </td>
-                    <td class="py-3 px-4 text-right font-bold text-foreground">
-                      {{ currencyFormat.format((item.unit_quantity || 0) * item.unit_price) }}
+                    <td class="py-3 px-4 text-right font-bold text-foreground tabular-nums">
+                      {{ currencyFormat.format((Math.max(0, Number(item.unit_quantity) || 0)) * (item.net_unit_total || item.unit_price)) }}
                     </td>
                     <td class="py-3 px-4">
                       <Input

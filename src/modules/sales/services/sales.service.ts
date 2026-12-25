@@ -135,6 +135,17 @@ export const salesService = {
     return data.data
   },
 
+  async resolvePricesBatch(payload: {
+    branch_id?: number | null
+    price_list_id?: number | null
+    items: Array<{ product_variant_unit_id: number; quantity: number }>
+  }): Promise<Array<{ index: number; product_variant_unit_id: number; quantity: number; price: number; pricing_mode: string; source: string }>> {
+    const { data } = await api.post<{
+      data: Array<{ index: number; product_variant_unit_id: number; quantity: number; price: number; pricing_mode: string; source: string }>
+    }>('/sales/pos/resolve-prices', payload)
+    return data.data
+  },
+
   // Cashier Shifts
   async listShifts(params?: {
     branch_id?: number | null

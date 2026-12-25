@@ -321,7 +321,7 @@ function onDeleteClick() {
             </DialogTitle>
 
             <DialogDescription class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span v-if="defaultVariant?.sku" class="font-mono text-foreground font-semibold flex items-center gap-1">
+              <span v-if="defaultVariant?.sku" class="tabular-nums text-foreground font-semibold flex items-center gap-1">
                 <Tag class="size-3 text-primary" />
                 SKU: {{ defaultVariant.sku }}
               </span>
@@ -466,7 +466,7 @@ function onDeleteClick() {
                     <h4 class="text-sm font-semibold text-foreground">
                       {{ variant?.name || product?.name || 'Varian Utama' }}
                     </h4>
-                    <p class="text-xs font-mono text-muted-foreground">
+                    <p class="text-xs tabular-nums text-muted-foreground">
                       SKU: <span class="font-semibold text-foreground">{{ variant?.sku || '-' }}</span>
                     </p>
                   </div>
@@ -502,7 +502,7 @@ function onDeleteClick() {
                       <TableCell class="font-medium px-4 py-3">
                         <div class="flex items-center gap-2">
                           <span class="font-semibold text-foreground">{{ u.unit.name }}</span>
-                          <span class="text-muted-foreground font-mono">({{ u.unit.code }})</span>
+                          <span class="text-muted-foreground tabular-nums">({{ u.unit.code }})</span>
                           <Badge
                             v-if="u.is_base"
                             class="text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-primary/20 font-medium"
@@ -512,24 +512,24 @@ function onDeleteClick() {
                         </div>
                       </TableCell>
                       <TableCell class="px-4 py-3">
-                        <span v-if="u.is_base" class="text-muted-foreground font-mono">
+                        <span v-if="u.is_base" class="text-muted-foreground tabular-nums">
                           1 {{ u.unit.code }} (Satuan Dasar)
                         </span>
-                        <span v-else class="font-mono text-foreground font-medium bg-muted/40 px-2 py-0.5 rounded-md border border-border/50">
+                        <span v-else class="tabular-nums text-foreground font-medium bg-muted/40 px-2 py-0.5 rounded-md border border-border/50">
                           1 {{ u.unit.code }} = {{ formatNumber(u.conversion_value) }} {{ baseUnit?.unit?.code }}
                         </span>
                       </TableCell>
                       <TableCell class="px-4 py-3">
-                        <span v-if="u.barcode" class="font-mono text-foreground flex items-center gap-1.5 bg-muted/30 px-2 py-0.5 rounded-md border border-border/40 w-fit">
+                        <span v-if="u.barcode" class="tabular-nums text-foreground flex items-center gap-1.5 bg-muted/30 px-2 py-0.5 rounded-md border border-border/40 w-fit">
                           <Barcode class="size-3.5 text-muted-foreground shrink-0" />
                           {{ u.barcode }}
                         </span>
                         <span v-else class="text-muted-foreground/60 italic">Belum diset</span>
                       </TableCell>
-                      <TableCell class="text-right font-mono text-muted-foreground px-4 py-3">
+                      <TableCell class="text-right tabular-nums text-muted-foreground px-4 py-3">
                         {{ formatCurrency(u.cost) }}
                       </TableCell>
-                      <TableCell class="text-right font-mono font-bold text-foreground text-sm px-4 py-3">
+                      <TableCell class="text-right tabular-nums font-bold text-foreground text-sm px-4 py-3">
                         {{ formatCurrency(u.default_price) }}
                       </TableCell>
                     </TableRow>
@@ -686,7 +686,7 @@ function onDeleteClick() {
                           <TableCell class="font-medium px-4 py-3">
                             {{ u.unit.name }}
                           </TableCell>
-                          <TableCell class="font-mono px-4 py-3">
+                          <TableCell class="tabular-nums px-4 py-3">
                             ≥ {{ formatNumber(pr.min_qty) }} {{ u.unit.code }}
                           </TableCell>
                           <TableCell class="px-4 py-3">
@@ -694,7 +694,7 @@ function onDeleteClick() {
                               {{ pr.pricing_mode === 'fixed' ? 'Nominal Tetap' : pr.pricing_mode }}
                             </Badge>
                           </TableCell>
-                          <TableCell class="text-right font-mono font-bold text-foreground text-sm px-4 py-3">
+                          <TableCell class="text-right tabular-nums font-bold text-foreground text-sm px-4 py-3">
                             {{ formatCurrency(pr.price) }}
                           </TableCell>
                           <TableCell class="text-muted-foreground px-4 py-3">
@@ -772,19 +772,19 @@ function onDeleteClick() {
                   <TableBody>
                     <TableRow
                       v-for="stk in warehouseStocks"
-                      :key="stk.id"
+                      :key="stk.row_key ?? stk.id ?? `${stk.warehouse_id}-${stk.product_variant_id}`"
                       class="text-xs hover:bg-muted/30"
                     >
                       <TableCell class="font-medium px-4 py-3">
                         <span class="font-semibold text-foreground">{{ stk.warehouse_name }}</span>
                       </TableCell>
                       <TableCell class="px-4 py-3 text-muted-foreground">
-                        {{ stk.branch_name }}
+                        {{ stk.branches?.length ? stk.branches.map(b => b.name).join(', ') : (stk.branch_name || 'Gudang Pusat / Independen') }}
                       </TableCell>
-                      <TableCell class="font-mono text-muted-foreground px-4 py-3">
+                      <TableCell class="tabular-nums text-muted-foreground px-4 py-3">
                         {{ stk.sku }}
                       </TableCell>
-                      <TableCell class="text-right font-mono font-bold text-foreground text-sm px-4 py-3">
+                      <TableCell class="text-right tabular-nums font-bold text-foreground text-sm px-4 py-3">
                         {{ formatNumber(stk.quantity) }} {{ stk.base_unit_code }}
                       </TableCell>
                       <TableCell class="px-4 py-3">
@@ -796,9 +796,16 @@ function onDeleteClick() {
                           Tersedia
                         </Badge>
                         <Badge
+                          v-else-if="Number(stk.quantity) < 0"
+                          variant="outline"
+                          class="bg-destructive/15 text-destructive border-destructive/40 text-[11px] font-semibold"
+                        >
+                          Negatif
+                        </Badge>
+                        <Badge
                           v-else
                           variant="outline"
-                          class="bg-destructive/10 text-destructive border-destructive/20 text-[11px]"
+                          class="bg-rose-500/10 text-rose-600 border-rose-300/40 text-[11px]"
                         >
                           Habis
                         </Badge>
@@ -858,7 +865,7 @@ function onDeleteClick() {
                           </div>
                           <div>
                             <p class="font-semibold text-foreground text-xs">{{ sup.name }}</p>
-                            <p v-if="sup.code" class="text-[11px] font-mono text-muted-foreground">
+                            <p v-if="sup.code" class="text-[11px] tabular-nums text-muted-foreground">
                               {{ sup.code }}
                             </p>
                           </div>
@@ -973,7 +980,7 @@ function onDeleteClick() {
             {{ formatDate(product?.updated_at) }}
           </span>
           <span class="text-muted-foreground/40">•</span>
-          <span class="font-mono text-[11px] text-muted-foreground">
+          <span class="tabular-nums text-[11px] text-muted-foreground">
             ID: #{{ product?.id }}
           </span>
         </div>

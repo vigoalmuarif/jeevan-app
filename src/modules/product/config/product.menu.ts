@@ -25,6 +25,13 @@ export const productMenu: MenuNode = {
       permission: 'product.view',
     },
     {
+      key: 'product.bundles',
+      label: 'Paket & Combo',
+      icon: Package,
+      routeName: 'products.bundles.index',
+      permission: 'product.view',
+    },
+    {
       key: 'product.raw-materials',
       label: 'Bahan Baku',
       icon: FlaskConical,

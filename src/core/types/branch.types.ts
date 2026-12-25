@@ -14,6 +14,7 @@ export interface BranchInfo {
   is_active: boolean
   region_id?: number | null
   primary_warehouse_id?: number | null
+  pos_stock_source?: 'outlet' | 'warehouse'
   region?: {
     id: number
     name: string
@@ -29,6 +30,7 @@ export interface BranchInfo {
     province?: Wilayah
   }
   warehouses_count?: number
+  physical_warehouses_count?: number
   main_warehouse?: WarehouseInfo
   warehouses?: WarehouseInfo[]
   metadata?: unknown
@@ -136,8 +138,12 @@ export interface BranchOperational {
     id: number
     name: string
     code: string
+    type?: string
+    is_system_outlet?: boolean
   } | null
+  pos_stock_source?: 'outlet' | 'warehouse'
   total_warehouses: number
+  physical_warehouses_count?: number
   total_users: number
   created_at?: string
   updated_at?: string
@@ -158,6 +164,7 @@ export interface BranchWarehouse {
   code: string
   name: string
   type: string
+  is_system_outlet?: boolean
   is_primary: boolean
   is_active: boolean
   regions?: { id: number; name: string; code: string }[]

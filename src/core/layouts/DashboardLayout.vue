@@ -12,7 +12,8 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { AlertTriangle, Clock, ShieldAlert } from "@lucide/vue";
 import { useBreadcrumb } from "@/core/composables/useBreadcrumb";
 import { useMediaQuery } from "@vueuse/core";
 import {
@@ -51,6 +52,49 @@ const { breadcrumbs } = useBreadcrumb();
 const ITEMS_TO_DISPLAY = 3;
 const open = ref(false);
 const isDesktop = useMediaQuery("(min-width: 768px)");
+
+const subscriptionBanner = computed(() => {
+  const sub = merchantStore.subscription;
+  if (!sub) return null;
+
+  if (sub.access_mode === "read_only" || sub.is_read_only) {
+    return {
+      variant: "read_only" as const,
+      title: "Mode Hanya-Baca Aktif",
+      message:
+        "Masa langganan dan masa tenggang telah berakhir. Anda tetap dapat melihat laporan & mengajukan perpanjangan paket.",
+      cta: "Perpanjang Sekarang",
+    };
+  }
+
+  if (sub.access_mode === "grace_period" || sub.is_in_grace_period) {
+    const days = sub.days_remaining;
+    const suffix = typeof days === "number" ? ` (${days} hari tersisa)` : "";
+    return {
+      variant: "grace_period" as const,
+      title: `Masa Tenggang Langganan${suffix}`,
+      message:
+        "Operasional kasir tetap berjalan normal. Segera ajukan perpanjangan agar akun tidak masuk mode hanya-baca.",
+      cta: "Kelola Langganan",
+    };
+  }
+
+  if (
+    sub.status === "trial" &&
+    typeof sub.days_remaining === "number" &&
+    sub.days_remaining <= 5
+  ) {
+    return {
+      variant: "trial" as const,
+      title: `Masa Uji Coba Berakhir dalam ${sub.days_remaining} Hari`,
+      message:
+        "Pilih paket yang sesuai untuk usaha Anda sebelum masa uji coba selesai.",
+      cta: "Lihat Paket",
+    };
+  }
+
+  return null;
+});
 
 
 onMounted(async () => {
@@ -192,6 +236,46 @@ onMounted(async () => {
           </Breadcrumb>
         </div>
       </header>
+      <div
+        v-if="subscriptionBanner"
+        class="mx-4 mb-2 flex flex-col gap-2 rounded-lg border px-4 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+        :class="
+          subscriptionBanner.variant === 'read_only'
+            ? 'border-rose-200 bg-rose-50 text-rose-900'
+            : subscriptionBanner.variant === 'grace_period'
+              ? 'border-amber-200 bg-amber-50 text-amber-900'
+              : 'border-blue-200 bg-blue-50 text-blue-900'
+        "
+      >
+        <div class="flex items-start gap-2.5 sm:items-center">
+          <ShieldAlert
+            v-if="subscriptionBanner.variant === 'read_only'"
+            class="mt-0.5 size-4 shrink-0 text-rose-600 sm:mt-0"
+          />
+          <AlertTriangle
+            v-else-if="subscriptionBanner.variant === 'grace_period'"
+            class="mt-0.5 size-4 shrink-0 text-amber-600 sm:mt-0"
+          />
+          <Clock
+            v-else
+            class="mt-0.5 size-4 shrink-0 text-blue-600 sm:mt-0"
+          />
+          <div>
+            <span class="font-semibold">{{ subscriptionBanner.title }}:</span>
+            <span class="ml-1">{{ subscriptionBanner.message }}</span>
+          </div>
+        </div>
+        <Button
+          as-child
+          size="sm"
+          :variant="subscriptionBanner.variant === 'read_only' ? 'destructive' : 'outline'"
+          class="h-7 shrink-0 text-xs"
+        >
+          <RouterLink :to="{ path: '/settings', query: { tab: 'subscription' } }">
+            {{ subscriptionBanner.cta }}
+          </RouterLink>
+        </Button>
+      </div>
       <div class="w-full min-w-0 p-4">
         <RouterView />
       </div>

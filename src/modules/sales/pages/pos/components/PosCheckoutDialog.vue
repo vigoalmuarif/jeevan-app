@@ -33,6 +33,7 @@ import {
   Wallet,
 } from '@lucide/vue'
 import type {
+  PosDiscountReasonOption,
   PosPaymentMethodOption,
   SalesPaymentMethod,
   SalesPaymentPayload,
@@ -40,21 +41,31 @@ import type {
 import { formatRupiah } from '../../../utils/format'
 import type { CartTotals } from '../types'
 
+export interface CheckoutAuthorizationPayload {
+  discount_reason_code_id?: number | null
+  discount_reason_note?: string | null
+  supervisor_pin?: string | null
+}
+
 const props = defineProps<{
   open: boolean
   cartTotals: CartTotals
   totalCartQty: number
   paymentMethods: PosPaymentMethodOption[]
+  discountReasons?: PosDiscountReasonOption[]
   submitting: boolean
   error: string
 }>()
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'submit', payments: SalesPaymentPayload[]): void
+  (e: 'submit', payments: SalesPaymentPayload[], auth?: CheckoutAuthorizationPayload): void
 }>()
 
 const payments = ref<SalesPaymentPayload[]>([])
+const discountReasonCodeId = ref<string>('')
+const discountReasonNote = ref<string>('')
+const supervisorPin = ref<string>('')
 const paymentsContainerRef = ref<HTMLElement | null>(null)
 const showNumpad = ref(
   typeof window !== 'undefined' && window.localStorage.getItem('jeevan_pos_numpad') === '1',
@@ -73,13 +84,21 @@ watch(
   (isOpen) => {
     if (!isOpen) {
       payments.value = []
+      discountReasonCodeId.value = ''
+      discountReasonNote.value = ''
+      supervisorPin.value = ''
       return
     }
+    discountReasonCodeId.value = ''
+    discountReasonNote.value = ''
+    supervisorPin.value = ''
     activeRowIdx.value = 0
     numpadReplaceMode.value = true
+    const defaultOpt = defaultPaymentOption()
     payments.value = [
       {
-        payment_method: 'cash',
+        payment_method_id: defaultOpt?.id ?? null,
+        payment_method: defaultOpt?.value ?? 'cash',
         amount: props.cartTotals.grandTotal,
         reference_number: null,
       },
@@ -113,9 +132,38 @@ function getPaymentMethodIcon(method: SalesPaymentMethod) {
   }
 }
 
-function isCashPaymentMethod(method: SalesPaymentMethod): boolean {
-  const found = props.paymentMethods.find((m) => m.value === method)
-  return found ? found.is_cash : method === 'cash'
+function optionKey(m: PosPaymentMethodOption): string {
+  return m.id ? `id:${m.id}` : `val:${m.value}`
+}
+
+function rowOptionKey(row: SalesPaymentPayload): string {
+  if (row.payment_method_id) return `id:${row.payment_method_id}`
+  const matched = props.paymentMethods.find((m) => m.value === row.payment_method)
+  return matched ? optionKey(matched) : `val:${row.payment_method}`
+}
+
+function resolveOptionByKey(key: string): PosPaymentMethodOption | undefined {
+  if (key.startsWith('id:')) {
+    const id = Number(key.slice(3))
+    return props.paymentMethods.find((m) => m.id === id)
+  }
+  const val = key.startsWith('val:') ? key.slice(4) : key
+  return props.paymentMethods.find((m) => m.value === val)
+}
+
+function defaultPaymentOption(): PosPaymentMethodOption | undefined {
+  return (
+    props.paymentMethods.find((m) => m.is_default_sales) ??
+    props.paymentMethods.find((m) => m.is_cash) ??
+    props.paymentMethods[0]
+  )
+}
+
+function isCashPaymentRow(row: SalesPaymentPayload): boolean {
+  const found = row.payment_method_id
+    ? props.paymentMethods.find((m) => m.id === row.payment_method_id)
+    : props.paymentMethods.find((m) => m.value === row.payment_method)
+  return found ? found.is_cash : row.payment_method === 'cash'
 }
 
 function roundMoney(value: number): number {
@@ -128,7 +176,7 @@ const totalPaidInput = computed(() =>
 const totalNonCashPaid = computed(() =>
   roundMoney(
     payments.value
-      .filter((p) => !isCashPaymentMethod(p.payment_method))
+      .filter((p) => !isCashPaymentRow(p))
       .reduce((sum, p) => sum + Number(p.amount || 0), 0),
   ),
 )
@@ -137,14 +185,14 @@ const checkoutChange = computed(() => roundMoney(Math.max(0, totalPaidInput.valu
 const checkoutRemaining = computed(() => roundMoney(Math.max(0, props.cartTotals.grandTotal - totalPaidInput.value)))
 
 const hasCashPayment = computed(() =>
-  payments.value.some((p) => isCashPaymentMethod(p.payment_method)),
+  payments.value.some((p) => isCashPaymentRow(p)),
 )
 
 const activeQuickAmount = computed(() => {
   if (payments.value.length === 1) {
     return Number(payments.value[0]?.amount ?? 0)
   }
-  const cashRow = payments.value.find((p) => isCashPaymentMethod(p.payment_method))
+  const cashRow = payments.value.find((p) => isCashPaymentRow(p))
   return cashRow ? Number(cashRow.amount ?? 0) : null
 })
 
@@ -174,12 +222,12 @@ function formatQuickAmountLabel(amount: number): string {
   return formatRupiah(amount)
 }
 
-function selectSingleMethod(method: SalesPaymentMethod) {
+function selectSingleMethod(opt: PosPaymentMethodOption) {
   const current = payments.value[0]
   numpadReplaceMode.value = true
   if (payments.value.length === 1 && current) {
-    if (current.payment_method === method) return
-    const nextIsCash = isCashPaymentMethod(method)
+    if (optionKey(opt) === rowOptionKey(current)) return
+    const nextIsCash = opt.is_cash
     const nextAmount = nextIsCash
       ? Number(current.amount) >= props.cartTotals.grandTotal
         ? Number(current.amount)
@@ -187,7 +235,8 @@ function selectSingleMethod(method: SalesPaymentMethod) {
       : props.cartTotals.grandTotal
     payments.value = [
       {
-        payment_method: method,
+        payment_method_id: opt.id ?? null,
+        payment_method: opt.value,
         amount: nextAmount,
         reference_number: nextIsCash ? null : current.reference_number ?? null,
       },
@@ -195,7 +244,8 @@ function selectSingleMethod(method: SalesPaymentMethod) {
   } else {
     payments.value = [
       {
-        payment_method: method,
+        payment_method_id: opt.id ?? null,
+        payment_method: opt.value,
         amount: props.cartTotals.grandTotal,
         reference_number: null,
       },
@@ -205,8 +255,12 @@ function selectSingleMethod(method: SalesPaymentMethod) {
 
 function addSplitPaymentRow() {
   const remaining = checkoutRemaining.value
+  const nonCashOpt =
+    props.paymentMethods.find((m) => !m.is_cash) ??
+    defaultPaymentOption()
   payments.value.push({
-    payment_method: 'qris',
+    payment_method_id: nonCashOpt?.id ?? null,
+    payment_method: nonCashOpt?.value ?? 'qris',
     amount: remaining > 0 ? remaining : 0,
     reference_number: null,
   })
@@ -225,8 +279,14 @@ function removePaymentRow(index: number) {
 function setExactAmount() {
   numpadReplaceMode.value = true
   if (payments.value.length === 0) {
+    const defaultOpt = defaultPaymentOption()
     payments.value = [
-      { payment_method: 'cash', amount: props.cartTotals.grandTotal, reference_number: null },
+      {
+        payment_method_id: defaultOpt?.id ?? null,
+        payment_method: defaultOpt?.value ?? 'cash',
+        amount: props.cartTotals.grandTotal,
+        reference_number: null,
+      },
     ]
     return
   }
@@ -235,7 +295,7 @@ function setExactAmount() {
     payments.value = [{ ...row, amount: props.cartTotals.grandTotal }]
     return
   }
-  const cashIdx = payments.value.findIndex((p) => isCashPaymentMethod(p.payment_method))
+  const cashIdx = payments.value.findIndex((p) => isCashPaymentRow(p))
   const idx = cashIdx !== -1 ? cashIdx : payments.value.length - 1
   const otherTotal = payments.value.reduce(
     (sum, p, i) => (i === idx ? sum : sum + Number(p.amount || 0)),
@@ -250,7 +310,13 @@ function setExactAmount() {
 function setQuickAmount(amount: number) {
   numpadReplaceMode.value = true
   if (payments.value.length === 0) {
-    payments.value = [{ payment_method: 'cash', amount, reference_number: null }]
+    const defaultOpt = defaultPaymentOption()
+    payments.value = [{
+      payment_method_id: defaultOpt?.id ?? null,
+      payment_method: defaultOpt?.value ?? 'cash',
+      amount,
+      reference_number: null,
+    }]
     return
   }
   if (payments.value.length === 1) {
@@ -258,7 +324,7 @@ function setQuickAmount(amount: number) {
     payments.value = [{ ...row, amount }]
     return
   }
-  const cashIdx = payments.value.findIndex((p) => isCashPaymentMethod(p.payment_method))
+  const cashIdx = payments.value.findIndex((p) => isCashPaymentRow(p))
   const idx = cashIdx !== -1 ? cashIdx : payments.value.length - 1
   payments.value = payments.value.map((p, i) =>
     i === idx ? { ...p, amount } : p,
@@ -266,10 +332,12 @@ function setQuickAmount(amount: number) {
 }
 
 function handlePaymentRowMethodChange(idx: number, val: unknown) {
-  const method = String(val) as SalesPaymentMethod
+  const key = String(val)
+  const opt = resolveOptionByKey(key)
+  const method = (opt?.value ?? (key.startsWith('val:') ? key.slice(4) : key)) as SalesPaymentMethod
   const row = payments.value[idx]
   if (!row) return
-  const nextIsCash = isCashPaymentMethod(method)
+  const nextIsCash = opt ? opt.is_cash : method === 'cash'
   payments.value = payments.value.map((p, i) => {
     if (i !== idx) return p
     const nextAmount =
@@ -278,6 +346,7 @@ function handlePaymentRowMethodChange(idx: number, val: unknown) {
         : p.amount
     return {
       ...p,
+      payment_method_id: opt?.id ?? null,
       payment_method: method,
       amount: nextAmount,
       reference_number: nextIsCash ? null : p.reference_number ?? null,
@@ -297,7 +366,7 @@ function getActiveNumpadRowIndex(): number {
   if (activeRowIdx.value >= 0 && activeRowIdx.value < payments.value.length) {
     return activeRowIdx.value
   }
-  const cashIdx = payments.value.findIndex((p) => isCashPaymentMethod(p.payment_method))
+  const cashIdx = payments.value.findIndex((p) => isCashPaymentRow(p))
   return cashIdx !== -1 ? cashIdx : payments.value.length - 1
 }
 
@@ -332,16 +401,53 @@ function handleNumpadPress(key: string) {
   )
 }
 
+const selectedReasonObj = computed(() => {
+  const id = Number(discountReasonCodeId.value || 0)
+  if (!id) return null
+  return (props.discountReasons ?? []).find((r) => r.id === id) ?? null
+})
+
+const needsSupervisorPin = computed(
+  () => Boolean(props.cartTotals.requiresSupervisorPin || selectedReasonObj.value?.requires_approval),
+)
+
+const needsDiscountReason = computed(
+  () => Boolean(props.cartTotals.requiresDiscountReason),
+)
+
+const needsDiscountAuthSection = computed(
+  () => needsSupervisorPin.value || needsDiscountReason.value,
+)
+
+const missingRequiredDiscountAuth = computed(() => {
+  if (needsDiscountReason.value && !discountReasonCodeId.value && !discountReasonNote.value.trim()) {
+    return true
+  }
+  if (selectedReasonObj.value?.requires_note && !discountReasonNote.value.trim()) {
+    return true
+  }
+  if (needsSupervisorPin.value && supervisorPin.value.trim().length < 4) {
+    return true
+  }
+  return false
+})
+
 function handleSubmit() {
-  if (props.submitting || checkoutRemaining.value > 0 || nonCashExceedsTotal.value) return
+  if (props.submitting || checkoutRemaining.value > 0 || nonCashExceedsTotal.value || missingRequiredDiscountAuth.value) return
   const payload = payments.value
     .filter((p) => Number(p.amount) > 0)
     .map((p) => ({
+      ...(p.payment_method_id ? { payment_method_id: p.payment_method_id } : {}),
       payment_method: p.payment_method as SalesPaymentMethod,
       amount: Number(p.amount),
       reference_number: p.reference_number || null,
     }))
-  emit('submit', payload)
+  const auth: CheckoutAuthorizationPayload = {
+    discount_reason_code_id: discountReasonCodeId.value ? Number(discountReasonCodeId.value) : null,
+    discount_reason_note: discountReasonNote.value.trim() || null,
+    supervisor_pin: supervisorPin.value.trim() || null,
+  }
+  emit('submit', payload, auth)
 }
 
 defineExpose({ submitIfReady: handleSubmit })
@@ -383,15 +489,15 @@ defineExpose({ submitIfReady: handleSubmit })
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <button
                   v-for="m in paymentMethods"
-                  :key="m.value"
+                  :key="optionKey(m)"
                   type="button"
                   class="flex items-center justify-center gap-2 h-10 px-3 rounded-lg border text-xs font-medium transition-all active:scale-[0.98]"
                   :class="
-                    payments[0]?.payment_method === m.value
+                    payments[0] && rowOptionKey(payments[0]) === optionKey(m)
                       ? 'border-primary bg-primary text-primary-foreground shadow-xs'
                       : 'border-border bg-background text-foreground hover:bg-muted/60 hover:border-primary/40'
                   "
-                  @click="selectSingleMethod(m.value)"
+                  @click="selectSingleMethod(m)"
                 >
                   <component :is="getPaymentMethodIcon(m.value)" class="w-4 h-4 shrink-0" />
                   <span class="truncate">{{ m.label }}</span>
@@ -494,18 +600,18 @@ defineExpose({ submitIfReady: handleSubmit })
               >
                 <div
                   class="space-y-1"
-                  :class="!isCashPaymentMethod(pay.payment_method) ? 'sm:col-span-4' : 'sm:col-span-5'"
+                  :class="!isCashPaymentRow(pay) ? 'sm:col-span-4' : 'sm:col-span-5'"
                 >
                   <Label class="text-[11px] text-muted-foreground">Metode</Label>
                   <Select
-                    :model-value="pay.payment_method"
+                    :model-value="rowOptionKey(pay)"
                     @update:model-value="(val) => handlePaymentRowMethodChange(idx, val)"
                   >
                     <SelectTrigger class="h-10 w-full text-xs bg-background">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem v-for="m in paymentMethods" :key="m.value" :value="m.value">
+                      <SelectItem v-for="m in paymentMethods" :key="optionKey(m)" :value="optionKey(m)">
                         {{ m.label }}
                       </SelectItem>
                     </SelectContent>
@@ -515,7 +621,7 @@ defineExpose({ submitIfReady: handleSubmit })
                 <div
                   class="space-y-1"
                   :class="
-                    !isCashPaymentMethod(pay.payment_method)
+                    !isCashPaymentRow(pay)
                       ? 'sm:col-span-4'
                       : payments.length > 1
                         ? 'sm:col-span-6'
@@ -535,7 +641,7 @@ defineExpose({ submitIfReady: handleSubmit })
                 </div>
 
                 <div
-                  v-if="!isCashPaymentMethod(pay.payment_method)"
+                  v-if="!isCashPaymentRow(pay)"
                   class="space-y-1"
                   :class="payments.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'"
                 >
@@ -615,6 +721,60 @@ defineExpose({ submitIfReady: handleSubmit })
                   {{ formatRupiah(totalPaidInput) }}
                 </span>
               </div>
+
+              <!-- Otorisasi Diskon (Alasan & PIN Supervisor jika diperlukan kebijakan cabang/preset) -->
+              <div
+                v-if="needsDiscountAuthSection"
+                class="border-t border-amber-500/30 pt-3 space-y-2.5 rounded-xl bg-amber-500/8 p-3"
+              >
+                <div class="space-y-0.5">
+                  <p class="text-xs font-semibold text-amber-800 dark:text-amber-300">Otorisasi Diskon Diperlukan</p>
+                  <p
+                    v-for="(w, idx) in (cartTotals.policyWarnings ?? [])"
+                    :key="idx"
+                    class="text-[11px] text-amber-800/90 dark:text-amber-300/90"
+                  >
+                    {{ w }}
+                  </p>
+                </div>
+
+                <div v-if="needsDiscountReason || (discountReasons && discountReasons.length > 0)" class="space-y-1.5">
+                  <Label class="text-[11px] font-medium">
+                    Alasan Diskon {{ needsDiscountReason ? '*' : '(Opsional)' }}
+                  </Label>
+                  <Select v-if="discountReasons && discountReasons.length > 0" v-model="discountReasonCodeId">
+                    <SelectTrigger class="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Pilih alasan diskon..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="r in discountReasons" :key="r.id" :value="String(r.id)">
+                        {{ r.name }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    v-model="discountReasonNote"
+                    class="h-8 text-xs bg-background"
+                    :placeholder="selectedReasonObj?.requires_note ? 'Catatan alasan (wajib)...' : 'Catatan tambahan (opsional)...'"
+                  />
+                </div>
+
+                <div v-if="needsSupervisorPin" class="space-y-1.5">
+                  <Label for="checkout-supervisor-pin" class="text-[11px] font-medium">
+                    PIN Supervisor (6 digit) *
+                  </Label>
+                  <Input
+                    id="checkout-supervisor-pin"
+                    v-model="supervisorPin"
+                    type="password"
+                    inputmode="numeric"
+                    maxlength="6"
+                    autocomplete="off"
+                    class="h-8 text-xs tracking-widest bg-background tabular-nums"
+                    placeholder="••••••"
+                  />
+                </div>
+              </div>
             </div>
 
             <!-- Highlighted Change / Remaining Status Banner -->
@@ -647,7 +807,7 @@ defineExpose({ submitIfReady: handleSubmit })
           type="button"
           class="h-10 px-5 font-semibold shadow-xs"
           title="Selesaikan pembayaran (Ctrl+Enter)"
-          :disabled="submitting || checkoutRemaining > 0 || nonCashExceedsTotal"
+          :disabled="submitting || checkoutRemaining > 0 || nonCashExceedsTotal || missingRequiredDiscountAuth"
           @click="handleSubmit"
         >
           <CheckCircle2 class="w-4 h-4 mr-2 shrink-0" />

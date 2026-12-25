@@ -1,105 +1,848 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { ArrowRight01Icon, CheckmarkCircleIcon, PackageCheck, CancelCircleIcon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/vue'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  ArrowRight,
+  Ban,
+  CheckCircle2,
+  Edit3,
+  ExternalLink,
+  Printer,
+  Send,
+  Trash2,
+} from '@lucide/vue'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/ui/number-field'
 import { Textarea } from '@/components/ui/textarea'
-import { stockTransferService } from '../../services/stock-transfer.service'
-import type { StockTransfer } from '../../types/stock-transfer.types'
+import { useCan } from '@/core/composables/useCan'
 import { normalizeError } from '@/lib/errors'
+import { toast } from 'vue-sonner'
+import { STOCK_TRANSFER_STATUS_META } from '../../config/stock-transfer-columns'
+import { stockTransferService } from '../../services/stock-transfer.service'
+import type { StockTransfer, StockTransferItem } from '../../types/stock-transfer.types'
 
-const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ transferId?: number }>()
-const emit = defineEmits<{ changed: [] }>()
-const transfer = ref<StockTransfer>()
-const error = ref('')
+const props = defineProps<{
+  open: boolean
+  transferId?: number
+}>()
+
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  changed: []
+  edit: [transferId: number]
+}>()
+
+const router = useRouter()
+const { can } = useCan()
+
 const loading = ref(false)
-const received = reactive<Record<number, number | string>>({})
+const acting = ref(false)
+const transfer = ref<StockTransfer | null>(null)
+
+const receiveUnitsMap = ref<Record<number, number>>({})
 const receiveNotes = ref('')
+
+const showShipConfirm = ref(false)
+const showDeleteConfirm = ref(false)
+const showCancelDialog = ref(false)
 const cancelReason = ref('')
-const statusLabels: Record<string, string> = { draft: 'Draft', shipped: 'Dikirim', received: 'Diterima', cancelled: 'Dibatalkan' }
-const quantity = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 })
-const variance = computed(() => transfer.value?.items.some(item => Number(received[item.id ?? 0] ?? item.base_quantity) < Number(item.base_quantity)) ?? false)
 
-watch([open, () => props.transferId], async ([isOpen, id]) => { if (isOpen && id) await load(id) })
+const qtyFmt = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 })
+const moneyFmt = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 2,
+})
+const dateFmt = new Intl.DateTimeFormat('id-ID', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+})
+const dateTimeFmt = new Intl.DateTimeFormat('id-ID', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 
-async function load(id: number) {
+function formatDate(raw?: string | null): string {
+  if (!raw) return '-'
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? raw : dateFmt.format(d)
+}
+
+function formatDateTime(raw?: string | null): string {
+  if (!raw) return '-'
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? raw : dateTimeFmt.format(d)
+}
+
+function escapeHtml(text: unknown): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+const canEditTransfer = computed(
+  () => transfer.value?.can_edit ?? (transfer.value?.status === 'draft' && can('inventory.transfer.create')),
+)
+
+const canDeleteTransfer = computed(
+  () => transfer.value?.can_delete ?? (transfer.value?.status === 'draft' && can('inventory.transfer.create')),
+)
+
+const canShipTransfer = computed(
+  () => transfer.value?.can_ship ?? (transfer.value?.status === 'draft' && can('inventory.transfer.ship')),
+)
+
+const canReceiveMode = computed(
+  () => transfer.value?.can_receive ?? (transfer.value?.status === 'shipped' && can('inventory.transfer.receive')),
+)
+
+const canCancelTransfer = computed(
+  () =>
+    transfer.value?.can_cancel ??
+    (Boolean(transfer.value && (transfer.value.status === 'draft' || transfer.value.status === 'shipped')) &&
+      can('inventory.transfer.cancel')),
+)
+
+const statusMeta = computed(() => {
+  if (!transfer.value) return null
+  return STOCK_TRANSFER_STATUS_META[transfer.value.status] ?? {
+    label: transfer.value.status,
+    variant: 'secondary' as const,
+    badgeClass: 'border-border bg-muted text-muted-foreground',
+  }
+})
+
+const hasAnyReceiveVariance = computed(() => {
+  if (!transfer.value) return false
+  return transfer.value.items.some((item) => {
+    const shipped = Number(item.unit_quantity)
+    const entered = Number(receiveUnitsMap.value[item.id] ?? shipped)
+    return Math.abs(shipped - entered) > 0.0001
+  })
+})
+
+const hasRecordedVariance = computed(() => {
+  if (!transfer.value) return false
+  return transfer.value.items.some(item => Number(item.variance_base_quantity ?? 0) > 0.0001)
+})
+
+function initReceiveMap(data: StockTransfer) {
+  const map: Record<number, number> = {}
+  for (const item of data.items) {
+    map[item.id] = Number(item.unit_quantity)
+  }
+  receiveUnitsMap.value = map
+  receiveNotes.value = ''
+}
+
+function fillFullShippedQuantities() {
+  if (!transfer.value) return
+  initReceiveMap(transfer.value)
+}
+
+async function loadDetail(id: number) {
   loading.value = true
-  error.value = ''
   try {
-    transfer.value = await stockTransferService.show(id)
-    Object.keys(received).forEach(key => delete received[Number(key)])
-    receiveNotes.value = ''
-    cancelReason.value = ''
-  } catch (e) {
-    error.value = normalizeError(e).message
+    const data = await stockTransferService.show(id)
+    transfer.value = data
+    initReceiveMap(data)
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal memuat detail transfer stok.')
+    emit('update:open', false)
   } finally {
     loading.value = false
   }
 }
 
-async function execute(action: 'ship' | 'receive' | 'cancel') {
+watch(
+  () => [props.open, props.transferId] as const,
+  ([isOpen, id]) => {
+    if (!isOpen) {
+      showShipConfirm.value = false
+      showDeleteConfirm.value = false
+      showCancelDialog.value = false
+      cancelReason.value = ''
+      return
+    }
+    if (id) {
+      void loadDetail(id)
+    }
+  },
+  { immediate: true },
+)
+
+async function handleShip() {
   if (!transfer.value) return
-  loading.value = true
-  error.value = ''
+  acting.value = true
   try {
-    if (action === 'ship') transfer.value = await stockTransferService.ship(transfer.value.id)
-    else if (action === 'receive') transfer.value = await stockTransferService.receive(transfer.value.id, received, receiveNotes.value || null)
-    else transfer.value = await stockTransferService.cancel(transfer.value.id, cancelReason.value)
+    const updated = await stockTransferService.ship(transfer.value.id)
+    transfer.value = updated
+    initReceiveMap(updated)
+    showShipConfirm.value = false
+    toast.success('Transfer stok berhasil dikirim dan stok gudang asal dikurangi.')
     emit('changed')
-  } catch (e) {
-    error.value = normalizeError(e).message
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal mengirim transfer stok.')
   } finally {
-    loading.value = false
+    acting.value = false
   }
+}
+
+async function handleReceive() {
+  if (!transfer.value) return
+  if (hasAnyReceiveVariance.value && !receiveNotes.value.trim()) {
+    toast.error('Catatan penerimaan wajib diisi bila jumlah diterima berbeda dari yang dikirim.')
+    return
+  }
+
+  acting.value = true
+  try {
+    const receivedUnits: Record<number, string> = {}
+    for (const item of transfer.value.items) {
+      const val = receiveUnitsMap.value[item.id] ?? Number(item.unit_quantity)
+      receivedUnits[item.id] = String(val)
+    }
+
+    const updated = await stockTransferService.receive(transfer.value.id, {
+      received_units: receivedUnits,
+      receive_notes: receiveNotes.value.trim() || null,
+    })
+    transfer.value = updated
+    toast.success('Transfer stok berhasil diterima di gudang tujuan.')
+    emit('changed')
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal memproses penerimaan barang.')
+  } finally {
+    acting.value = false
+  }
+}
+
+async function handleCancel() {
+  if (!transfer.value) return
+  if (cancelReason.value.trim().length < 3) {
+    toast.error('Alasan pembatalan wajib diisi minimal 3 karakter.')
+    return
+  }
+
+  acting.value = true
+  try {
+    const updated = await stockTransferService.cancel(transfer.value.id, cancelReason.value.trim())
+    transfer.value = updated
+    showCancelDialog.value = false
+    cancelReason.value = ''
+    toast.success('Transfer stok berhasil dibatalkan.')
+    emit('changed')
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal membatalkan transfer stok.')
+  } finally {
+    acting.value = false
+  }
+}
+
+async function handleDelete() {
+  if (!transfer.value) return
+  acting.value = true
+  try {
+    await stockTransferService.destroy(transfer.value.id)
+    showDeleteConfirm.value = false
+    toast.success('Draft transfer stok berhasil dihapus.')
+    emit('update:open', false)
+    emit('changed')
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal menghapus draft transfer stok.')
+  } finally {
+    acting.value = false
+  }
+}
+
+function goToStockRequest() {
+  if (!transfer.value?.stock_request_id) return
+  emit('update:open', false)
+  void router.push({
+    path: '/inventory/stock-requests',
+    query: { highlight: String(transfer.value.stock_request_id) },
+  })
+}
+
+function formatLineQty(val: string | number | null | undefined, code?: string | null): string {
+  if (val === null || val === undefined || val === '') return '-'
+  const num = Number(val)
+  if (Number.isNaN(num)) return '-'
+  return `${qtyFmt.format(num)}${code ? ` ${code}` : ''}`
+}
+
+function getItemDisplayName(item: StockTransferItem): string {
+  const variant = item.variant_name ? ` / ${item.variant_name}` : ''
+  return `${item.product_name ?? 'Produk'}${variant}`
+}
+
+function printSuratJalan() {
+  const doc = transfer.value
+  if (!doc) return
+
+  const win = window.open('', '_blank', 'width=900,height=700')
+  if (!win) {
+    toast.error('Pop-up diblokir browser. Izinkan pop-up untuk mencetak Surat Jalan.')
+    return
+  }
+
+  const rowsHtml = doc.items
+    .map((item, i) => {
+      const shippedText = formatLineQty(item.unit_quantity, item.unit_code)
+      const receivedText = doc.status === 'received'
+        ? formatLineQty(item.received_unit_quantity ?? item.unit_quantity, item.unit_code)
+        : '_____________'
+
+      return `
+        <tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td>
+            <div style="font-weight:600;">${escapeHtml(getItemDisplayName(item))}</div>
+            <div style="font-size:11px;color:#555;">SKU: ${escapeHtml(item.sku || '-')}</div>
+          </td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(shippedText)}</td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(receivedText)}</td>
+          <td>${escapeHtml(item.notes || '-')}</td>
+        </tr>
+      `
+    })
+    .join('')
+
+  const statusText = STOCK_TRANSFER_STATUS_META[doc.status]?.label ?? doc.status
+
+  const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Surat Jalan - ${escapeHtml(doc.document_number)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #111; margin: 28px; font-size: 13px; line-height: 1.45; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 12px; margin-bottom: 18px; }
+    .title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+    .sub { font-size: 12px; color: #555; margin-top: 2px; }
+    .meta-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 24px; margin-bottom: 18px; }
+    .meta-box { border: 1px solid #ddd; border-radius: 6px; padding: 10px 12px; }
+    .meta-label { font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 0.04em; }
+    .meta-value { font-weight: 600; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { border: 1px solid #d4d4d8; padding: 8px 10px; vertical-align: top; }
+    th { background: #f4f4f5; text-align: left; font-size: 12px; font-weight: 600; }
+    .notes { margin-top: 14px; padding: 10px 12px; border: 1px solid #e4e4e7; border-radius: 6px; background: #fafafa; }
+    .signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 40px; text-align: center; }
+    .sig-line { margin-top: 56px; border-top: 1px solid #333; padding-top: 6px; font-weight: 600; }
+    @media print { body { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">SURAT JALAN TRANSFER STOK</h1>
+      <div class="sub">No. Dokumen: <strong>${escapeHtml(doc.document_number)}</strong></div>
+    </div>
+    <div style="text-align:right;">
+      <div><strong>Status:</strong> ${escapeHtml(statusText)}</div>
+      <div><strong>Tanggal:</strong> ${escapeHtml(formatDate(doc.transfer_date))}</div>
+      ${doc.stock_request_number ? `<div><strong>Ref. Permintaan:</strong> ${escapeHtml(doc.stock_request_number)}</div>` : ''}
+    </div>
+  </div>
+
+  <div class="meta-grid">
+    <div class="meta-box">
+      <div class="meta-label">Gudang Asal (Pengirim)</div>
+      <div class="meta-value">${escapeHtml(doc.from_warehouse_name)}</div>
+      <div class="sub">${escapeHtml(doc.from_warehouse_role_label || '')}</div>
+    </div>
+    <div class="meta-box">
+      <div class="meta-label">Gudang Tujuan (Penerima)</div>
+      <div class="meta-value">${escapeHtml(doc.to_warehouse_name)}</div>
+      <div class="sub">${escapeHtml(doc.to_warehouse_role_label || '')}</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:42px;text-align:center;">No</th>
+        <th>Produk / Varian</th>
+        <th style="width:140px;text-align:right;">Qty Dikirim</th>
+        <th style="width:140px;text-align:right;">Qty Diterima</th>
+        <th style="width:180px;">Catatan Item</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+
+  ${doc.notes || doc.receive_notes ? `
+    <div class="notes">
+      ${doc.notes ? `<div><strong>Catatan Pengiriman:</strong> ${escapeHtml(doc.notes)}</div>` : ''}
+      ${doc.receive_notes ? `<div style="margin-top:4px;"><strong>Catatan Penerimaan:</strong> ${escapeHtml(doc.receive_notes)}</div>` : ''}
+    </div>
+  ` : ''}
+
+  <div class="signatures">
+    <div>
+      <div>Dibuat Oleh</div>
+      <div class="sig-line">${escapeHtml(doc.created_by_name || '( ........................ )')}</div>
+    </div>
+    <div>
+      <div>Dikirim / Diserahkan</div>
+      <div class="sig-line">${escapeHtml(doc.shipped_by_name || '( ........................ )')}</div>
+    </div>
+    <div>
+      <div>Diterima Gudang Tujuan</div>
+      <div class="sig-line">${escapeHtml(doc.received_by_name || '( ........................ )')}</div>
+    </div>
+  </div>
+</body>
+</html>`
+
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+  win.focus()
+  win.print()
 }
 </script>
 
 <template>
-  <Dialog v-model:open="open">
-    <DialogContent class="max-h-[92dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-5xl">
-      <DialogHeader>
-        <div class="flex items-center gap-3">
-          <div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><HugeiconsIcon :icon="PackageCheck" aria-hidden="true" /></div>
-          <div class="flex min-w-0 flex-col gap-1"><DialogTitle class="truncate">Transfer Stok {{ transfer?.document_number }}</DialogTitle><DialogDescription>Rincian perpindahan stok antar gudang.</DialogDescription></div>
+  <Dialog :open="open" @update:open="val => emit('update:open', val)">
+    <DialogContent class="sm:max-w-5xl max-h-[92vh] flex flex-col p-0 overflow-hidden">
+      <DialogHeader class="px-6 pt-6 pb-4 border-b border-border/60 shrink-0">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pr-8">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <DialogTitle class="tabular-nums">
+                {{ transfer?.document_number || 'Detail Transfer Stok' }}
+              </DialogTitle>
+              <Badge
+                v-if="statusMeta"
+                :variant="statusMeta.variant"
+                :class="statusMeta.badgeClass"
+              >
+                {{ statusMeta.label }}
+              </Badge>
+              <Badge
+                v-if="hasRecordedVariance"
+                variant="outline"
+                class="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              >
+                Ada Selisih Penerimaan
+              </Badge>
+            </div>
+            <DialogDescription>
+              Rincian pengiriman, stok gudang terkait, verifikasi penerimaan, dan riwayat dokumen.
+            </DialogDescription>
+          </div>
+
+          <Button
+            v-if="transfer && transfer.status !== 'draft'"
+            type="button"
+            variant="outline"
+            size="sm"
+            @click="printSuratJalan"
+          >
+            <Printer class="mr-2 size-4" />
+            Cetak Surat Jalan
+          </Button>
         </div>
       </DialogHeader>
 
-      <div v-if="loading" class="flex min-h-48 items-center justify-center text-sm text-muted-foreground">Memuat detail transfer...</div>
+      <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div v-if="loading" class="py-12 text-center text-sm text-muted-foreground">
+          Memuat detail transfer stok...
+        </div>
 
-      <template v-else-if="transfer">
-        <Alert v-if="error" variant="destructive"><AlertTitle>Gagal memproses transfer</AlertTitle><AlertDescription>{{ error }}</AlertDescription></Alert>
+        <template v-else-if="transfer">
+          <!-- Route & Metadata Cards -->
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div class="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-2 md:col-span-2">
+              <div class="text-xs font-medium text-muted-foreground">Rute Perpindahan Stok</div>
+              <div class="flex flex-wrap items-center gap-3">
+                <div>
+                  <div class="text-sm font-semibold text-foreground">{{ transfer.from_warehouse_name }}</div>
+                  <div v-if="transfer.from_warehouse_role_label" class="text-xs text-muted-foreground">
+                    {{ transfer.from_warehouse_role_label }}
+                  </div>
+                </div>
+                <ArrowRight class="size-4 text-muted-foreground shrink-0" />
+                <div>
+                  <div class="text-sm font-semibold text-foreground">{{ transfer.to_warehouse_name }}</div>
+                  <div v-if="transfer.to_warehouse_role_label" class="text-xs text-muted-foreground">
+                    {{ transfer.to_warehouse_role_label }}
+                  </div>
+                </div>
+              </div>
+              <div class="pt-1 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+                <span class="tabular-nums">Tanggal Transfer: <strong class="text-foreground">{{ formatDate(transfer.transfer_date) }}</strong></span>
+                <button
+                  v-if="transfer.stock_request_number"
+                  type="button"
+                  class="inline-flex items-center gap-1 text-primary hover:underline tabular-nums"
+                  @click="goToStockRequest"
+                >
+                  Sumber: {{ transfer.stock_request_number }}
+                  <ExternalLink class="size-3" />
+                </button>
+              </div>
+            </div>
 
-        <section class="overflow-hidden rounded-xl border">
-          <header class="bg-primary/5 px-4 py-3">
-            <h3 class="text-sm font-semibold">Informasi Transfer</h3>
-            <p class="text-xs text-muted-foreground">Ringkasan dokumen dan lokasi perpindahan stok.</p>
-          </header>
-          <div class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div class="flex min-w-0 items-center gap-3"><HugeiconsIcon :icon="PackageCheck" class="size-5 shrink-0 text-primary" aria-hidden="true" /><div class="min-w-0"><p class="text-xs text-muted-foreground">Status</p><Badge :variant="transfer.status === 'cancelled' ? 'destructive' : transfer.status === 'received' ? 'default' : 'secondary'" class="mt-1">{{ statusLabels[transfer.status] }}</Badge></div></div>
-            <div class="flex min-w-0 items-center gap-3"><HugeiconsIcon :icon="ArrowRight01Icon" class="size-5 shrink-0 text-primary" aria-hidden="true" /><div class="min-w-0"><p class="text-xs text-muted-foreground">Tanggal Transfer</p><p class="truncate text-sm font-medium">{{ transfer.transfer_date }}</p></div></div>
-            <div class="flex min-w-0 items-center gap-3"><HugeiconsIcon :icon="ArrowRight01Icon" class="size-5 shrink-0 text-primary" aria-hidden="true" /><div class="min-w-0"><p class="text-xs text-muted-foreground">Gudang Asal</p><p class="truncate text-sm font-medium" :title="transfer.from_warehouse_name">{{ transfer.from_warehouse_name }}</p></div></div>
-            <div class="flex min-w-0 items-center gap-3"><HugeiconsIcon :icon="ArrowRight01Icon" class="size-5 shrink-0 rotate-180 text-primary" aria-hidden="true" /><div class="min-w-0"><p class="text-xs text-muted-foreground">Gudang Tujuan</p><p class="truncate text-sm font-medium" :title="transfer.to_warehouse_name">{{ transfer.to_warehouse_name }}</p></div></div>
-            <div v-if="transfer.notes" class="flex min-w-0 items-start gap-3 border-t pt-3 sm:col-span-2 lg:col-span-4"><HugeiconsIcon :icon="CheckmarkCircleIcon" class="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" /><div class="min-w-0"><p class="text-xs text-muted-foreground">Catatan Transfer</p><p class="whitespace-pre-wrap text-sm">{{ transfer.notes }}</p></div></div>
+            <div class="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-1.5 text-xs">
+              <div class="font-medium text-muted-foreground mb-1">Jejak Audit</div>
+              <div class="flex justify-between gap-2">
+                <span class="text-muted-foreground">Dibuat:</span>
+                <span class="font-medium text-foreground text-right">{{ transfer.created_by_name || '-' }}</span>
+              </div>
+              <div v-if="transfer.shipped_at" class="flex justify-between gap-2">
+                <span class="text-muted-foreground">Dikirim:</span>
+                <span class="font-medium text-foreground text-right tabular-nums">
+                  {{ transfer.shipped_by_name || '-' }} · {{ formatDateTime(transfer.shipped_at) }}
+                </span>
+              </div>
+              <div v-if="transfer.received_at" class="flex justify-between gap-2">
+                <span class="text-muted-foreground">Diterima:</span>
+                <span class="font-medium text-foreground text-right tabular-nums">
+                  {{ transfer.received_by_name || '-' }} · {{ formatDateTime(transfer.received_at) }}
+                </span>
+              </div>
+              <div v-if="transfer.cancelled_at" class="flex justify-between gap-2">
+                <span class="text-muted-foreground">Dibatalkan:</span>
+                <span class="font-medium text-destructive text-right tabular-nums">
+                  {{ transfer.cancelled_by_name || '-' }} · {{ formatDateTime(transfer.cancelled_at) }}
+                </span>
+              </div>
+            </div>
           </div>
-        </section>
 
-        <section class="overflow-hidden rounded-xl border">
-          <header class="flex flex-wrap items-center justify-between gap-3 bg-primary/5 px-4 py-3">
-            <div><h3 class="text-sm font-semibold">Item Transfer</h3><p class="text-xs text-muted-foreground">{{ transfer.items.length }} item dalam transfer ini.</p></div>
-          </header>
-          <div class="overflow-x-auto"><table class="w-full min-w-[700px] text-left text-sm"><thead class="border-y bg-muted/40 text-xs text-muted-foreground"><tr><th class="p-3">Produk / Varian</th><th class="p-3 text-right">Dikirim</th><th class="p-3 text-right">Diterima</th><th class="p-3 text-right">Selisih</th></tr></thead><tbody class="divide-y"><tr v-for="item in transfer.items" :key="item.id" class="hover:bg-muted/20"><td class="p-3"><p class="font-medium">{{ item.product_name }}</p><p class="text-xs text-muted-foreground">{{ item.variant_name || 'Default' }} · SKU: {{ item.sku }} · {{ item.unit_name }}</p><p v-if="item.notes" class="mt-0.5 text-xs italic text-muted-foreground">{{ item.notes }}</p></td><td class="whitespace-nowrap p-3 text-right font-medium">{{ quantity.format(Number(item.unit_quantity)) }} {{ item.unit_code }}</td><td class="p-3 text-right"><Input v-if="transfer.status === 'shipped'" v-model="received[item.id!]" type="number" min="0" :max="Number(item.base_quantity)" step="any" class="ml-auto w-28 text-right" placeholder="Penuh" /><span v-else class="whitespace-nowrap">{{ item.received_base_quantity == null ? '—' : quantity.format(Number(item.received_base_quantity)) }}</span></td><td class="whitespace-nowrap p-3 text-right">{{ item.variance_base_quantity == null ? '—' : quantity.format(Number(item.variance_base_quantity)) }}</td></tr></tbody></table></div>
-        </section>
+          <!-- Notes & Cancel Reason -->
+          <div
+            v-if="transfer.notes || transfer.receive_notes || transfer.cancel_reason"
+            class="rounded-lg border border-border/70 bg-card p-3.5 space-y-1.5 text-sm"
+          >
+            <div v-if="transfer.notes">
+              <span class="font-medium text-muted-foreground">Catatan Transfer: </span>
+              <span class="text-foreground">{{ transfer.notes }}</span>
+            </div>
+            <div v-if="transfer.receive_notes">
+              <span class="font-medium text-muted-foreground">Catatan Penerimaan: </span>
+              <span class="text-foreground">{{ transfer.receive_notes }}</span>
+            </div>
+            <div v-if="transfer.cancel_reason">
+              <span class="font-medium text-destructive">Alasan Pembatalan: </span>
+              <span class="text-destructive">{{ transfer.cancel_reason }}</span>
+            </div>
+          </div>
 
-        <section v-if="transfer.status === 'shipped'" class="rounded-lg border bg-muted/10 p-4"><label class="text-sm font-medium">Catatan Penerimaan <span v-if="variance" class="text-destructive">(wajib karena ada selisih)</span></label><p class="mb-2 text-xs text-muted-foreground">Tambahkan catatan jika jumlah diterima berbeda dari jumlah yang dikirim.</p><Textarea v-model="receiveNotes" rows="2" placeholder="Catatan selisih / kondisi barang..." /></section>
-        <section v-if="transfer.status === 'draft' || transfer.status === 'shipped'" class="rounded-lg border border-destructive/20 bg-destructive/5 p-4"><label class="text-sm font-medium">Alasan Pembatalan</label><p class="mb-2 text-xs text-muted-foreground">Pembatalan akan mengubah status transfer dan tidak dapat dibatalkan kembali.</p><Input v-model="cancelReason" placeholder="Alasan pembatalan..." /></section>
-      </template>
+          <!-- Items Table -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-foreground">
+                Rincian Barang ({{ transfer.items.length }} item)
+              </h3>
+              <Button
+                v-if="canReceiveMode"
+                type="button"
+                variant="outline"
+                size="sm"
+                @click="fillFullShippedQuantities"
+              >
+                Isi Sesuai Jumlah Dikirim
+              </Button>
+            </div>
 
-      <DialogFooter class="flex flex-wrap items-center justify-between gap-2 border-t pt-4"><Button variant="outline" @click="open = false">Tutup</Button><div class="flex flex-wrap items-center gap-2"><Button v-if="transfer?.status === 'draft'" :disabled="loading" @click="execute('ship')"><HugeiconsIcon :icon="PackageCheck" data-icon="inline-start" /> Kirim</Button><Button v-if="transfer?.status === 'shipped'" :disabled="loading || (variance && !receiveNotes.trim())" @click="execute('receive')"><HugeiconsIcon :icon="CheckmarkCircleIcon" data-icon="inline-start" /> Terima</Button><Button v-if="transfer?.status === 'draft' || transfer?.status === 'shipped'" variant="destructive" :disabled="loading || !cancelReason.trim()" @click="execute('cancel')"><HugeiconsIcon :icon="CancelCircleIcon" data-icon="inline-start" /> Batalkan</Button></div></DialogFooter>
+            <div class="overflow-x-auto rounded-lg border border-border/70">
+              <table class="w-full text-sm">
+                <thead class="bg-muted/50 text-xs text-muted-foreground">
+                  <tr class="border-b border-border/60">
+                    <th class="px-3 py-2.5 text-left font-medium">Produk / Varian</th>
+                    <th class="px-3 py-2.5 text-right font-medium">Stok Asal → Tujuan</th>
+                    <th class="px-3 py-2.5 text-right font-medium">Qty Dikirim</th>
+                    <th class="px-3 py-2.5 text-right font-medium">
+                      {{ canReceiveMode ? 'Qty Diterima (Verifikasi)' : 'Qty Diterima' }}
+                    </th>
+                    <th v-if="transfer.status === 'received'" class="px-3 py-2.5 text-right font-medium">Selisih</th>
+                    <th v-if="transfer.can_view_cost" class="px-3 py-2.5 text-right font-medium">HPP Satuan Dasar</th>
+                    <th class="px-3 py-2.5 text-left font-medium">Catatan</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border/50">
+                  <tr v-for="item in transfer.items" :key="item.id" class="align-top">
+                    <td class="px-3 py-2.5">
+                      <div class="font-medium text-foreground">{{ getItemDisplayName(item) }}</div>
+                      <div class="text-xs text-muted-foreground tabular-nums">SKU: {{ item.sku || '-' }}</div>
+                    </td>
+
+                    <td class="px-3 py-2.5 text-right text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                      <span>{{ qtyFmt.format(item.source_stock_quantity ?? 0) }}</span>
+                      <span class="mx-1">→</span>
+                      <span>{{ qtyFmt.format(item.destination_stock_quantity ?? 0) }}</span>
+                      <span class="ml-1">{{ item.base_unit_code || item.unit_code || '' }}</span>
+                    </td>
+
+                    <td class="px-3 py-2.5 text-right font-medium text-foreground tabular-nums whitespace-nowrap">
+                      <div>{{ formatLineQty(item.unit_quantity, item.unit_code) }}</div>
+                      <div
+                        v-if="Number(item.conversion_rate || 1) !== 1"
+                        class="text-xs font-normal text-muted-foreground tabular-nums"
+                      >
+                        = {{ formatLineQty(item.base_quantity, item.base_unit_code) }}
+                      </div>
+                    </td>
+
+                    <td class="px-3 py-2.5 text-right tabular-nums">
+                      <template v-if="canReceiveMode">
+                        <div class="ml-auto w-[170px]">
+                          <NumberField
+                            v-model="receiveUnitsMap[item.id]"
+                            :min="0"
+                            :max="Number(item.unit_quantity)"
+                            :step="1"
+                            :step-snapping="false"
+                            :format-options="{ maximumFractionDigits: 4 }"
+                            locale="id-ID"
+                          >
+                            <NumberFieldContent>
+                              <NumberFieldDecrement />
+                              <NumberFieldInput class="tabular-nums" />
+                              <NumberFieldIncrement />
+                            </NumberFieldContent>
+                          </NumberField>
+                          <div class="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                            <span>{{ item.unit_code }}</span>
+                            <span
+                              v-if="Math.abs(Number(item.unit_quantity) - Number(receiveUnitsMap[item.id] ?? item.unit_quantity)) > 0.0001"
+                              class="text-amber-600 dark:text-amber-400 font-medium"
+                            >
+                              Selisih: {{ qtyFmt.format(Number(item.unit_quantity) - Number(receiveUnitsMap[item.id] ?? item.unit_quantity)) }}
+                            </span>
+                          </div>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <span v-if="transfer.status === 'received'" class="font-medium text-foreground">
+                          {{ formatLineQty(item.received_unit_quantity ?? item.unit_quantity, item.unit_code) }}
+                        </span>
+                        <span v-else class="text-muted-foreground">-</span>
+                      </template>
+                    </td>
+
+                    <td v-if="transfer.status === 'received'" class="px-3 py-2.5 text-right tabular-nums">
+                      <Badge
+                        v-if="Number(item.variance_unit_quantity ?? 0) > 0.0001"
+                        variant="outline"
+                        class="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 tabular-nums"
+                      >
+                        -{{ formatLineQty(item.variance_unit_quantity, item.unit_code) }}
+                      </Badge>
+                      <span v-else class="text-xs text-muted-foreground">0</span>
+                    </td>
+
+                    <td v-if="transfer.can_view_cost" class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                      <span v-if="item.unit_cost !== null && item.unit_cost !== undefined">
+                        {{ moneyFmt.format(item.unit_cost) }}
+                      </span>
+                      <span v-else class="text-xs text-muted-foreground">Menunggu kirim</span>
+                    </td>
+
+                    <td class="px-3 py-2.5 text-xs text-muted-foreground">
+                      {{ item.notes || '-' }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Receive Notes input -->
+            <div v-if="canReceiveMode" class="space-y-1.5 pt-1">
+              <Label>
+                Catatan Penerimaan
+                <span v-if="hasAnyReceiveVariance" class="text-destructive">* (Wajib diisi karena ada selisih jumlah)</span>
+                <span v-else class="text-xs text-muted-foreground font-normal">(Opsional)</span>
+              </Label>
+              <Textarea
+                v-model="receiveNotes"
+                rows="2"
+                placeholder="Mis. Barang diterima lengkap atau jelaskan penyebab selisih (rusak/hilang di perjalanan)..."
+              />
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <DialogFooter class="px-6 py-4 mx-0 mb-0 border-t border-border/60 bg-muted/20 flex-wrap justify-between gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            v-if="canDeleteTransfer"
+            type="button"
+            variant="outline"
+            class="text-destructive hover:text-destructive"
+            :disabled="acting"
+            @click="showDeleteConfirm = true"
+          >
+            <Trash2 class="mr-1.5 size-4" />
+            Hapus Draft
+          </Button>
+          <Button
+            v-if="canCancelTransfer"
+            type="button"
+            variant="outline"
+            class="text-destructive hover:text-destructive"
+            :disabled="acting"
+            @click="showCancelDialog = true"
+          >
+            <Ban class="mr-1.5 size-4" />
+            Batalkan Transfer
+          </Button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            :disabled="acting"
+            @click="emit('update:open', false)"
+          >
+            Tutup
+          </Button>
+
+          <Button
+            v-if="canEditTransfer"
+            type="button"
+            variant="outline"
+            :disabled="acting"
+            @click="emit('edit', transfer!.id)"
+          >
+            <Edit3 class="mr-1.5 size-4" />
+            Ubah Draft
+          </Button>
+
+          <Button
+            v-if="canShipTransfer"
+            type="button"
+            :disabled="acting"
+            @click="showShipConfirm = true"
+          >
+            <Send class="mr-1.5 size-4" />
+            Kirim Barang
+          </Button>
+
+          <Button
+            v-if="canReceiveMode"
+            type="button"
+            :disabled="acting"
+            @click="handleReceive"
+          >
+            <CheckCircle2 class="mr-1.5 size-4" />
+            {{ acting ? 'Memproses...' : 'Konfirmasi Terima Barang' }}
+          </Button>
+        </div>
+      </DialogFooter>
     </DialogContent>
+
+    <!-- Confirm Ship AlertDialog -->
+    <AlertDialog v-model:open="showShipConfirm">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Kirim Transfer Stok Sekarang?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Stok di <span class="font-semibold text-foreground">{{ transfer?.from_warehouse_name }}</span> akan langsung dikurangi dan HPP saat ini akan dikunci sebagai nilai pindah stok hingga diterima oleh <span class="font-semibold text-foreground">{{ transfer?.to_warehouse_name }}</span>.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel :disabled="acting">Batal</AlertDialogCancel>
+          <Button :disabled="acting" @click="handleShip">
+            {{ acting ? 'Mengirim...' : 'Ya, Kirim Sekarang' }}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <!-- Confirm Delete AlertDialog -->
+    <AlertDialog v-model:open="showDeleteConfirm">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Hapus Draft Transfer Stok?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Draft <span class="font-semibold text-foreground">{{ transfer?.document_number }}</span> akan dihapus.
+            <template v-if="transfer?.stock_request_number">
+              Kuota pemenuhan pada Permintaan Stok <span class="font-semibold text-foreground">{{ transfer.stock_request_number }}</span> akan dikembalikan otomatis.
+            </template>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel :disabled="acting">Batal</AlertDialogCancel>
+          <Button variant="destructive" :disabled="acting" @click="handleDelete">
+            {{ acting ? 'Menghapus...' : 'Ya, Hapus Draft' }}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <!-- Cancel Reason Dialog -->
+    <Dialog v-model:open="showCancelDialog">
+      <DialogContent class="sm:max-w-md p-0 overflow-hidden">
+        <DialogHeader class="px-6 pt-6 pb-4 border-b border-border/60">
+          <DialogTitle>Batalkan Transfer Stok</DialogTitle>
+          <DialogDescription>
+            <template v-if="transfer?.status === 'shipped'">
+              Transfer ini sedang dalam pengiriman. Pembatalan akan mengembalikan stok beserta HPP ke {{ transfer.from_warehouse_name }}.
+            </template>
+            <template v-else>
+              Berikan alasan pembatalan draft transfer {{ transfer?.document_number }}.
+            </template>
+          </DialogDescription>
+        </DialogHeader>
+        <div class="px-6 py-4 space-y-2">
+          <Label>Alasan Pembatalan *</Label>
+          <Textarea
+            v-model="cancelReason"
+            rows="3"
+            placeholder="Mis. Salah gudang tujuan atau pengiriman dibatalkan..."
+          />
+        </div>
+        <DialogFooter class="px-6 py-4 mx-0 mb-0 border-t border-border/60 bg-muted/20">
+          <Button type="button" variant="outline" :disabled="acting" @click="showCancelDialog = false">
+            Tutup
+          </Button>
+          <Button type="button" variant="destructive" :disabled="acting" @click="handleCancel">
+            {{ acting ? 'Membatalkan...' : 'Konfirmasi Batalkan' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </Dialog>
 </template>

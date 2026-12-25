@@ -42,9 +42,41 @@ export const inventoryRoutes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/inventory/stock-card',
+    name: 'inventory.stock-card',
+    meta: { requiresAuth: true, breadcrumb: 'Kartu Stok' },
+    children: [
+      {
+        path: '',
+        name: 'inventory.stock-card.index',
+        meta: { requiresAuth: true, permission: 'inventory.movement.view' },
+        component: () => import('@/modules/inventory/pages/stok-mutation/StockCardPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/inventory/stock-opnames',
+    name: 'inventory.stock-opnames',
+    meta: { requiresAuth: true, breadcrumb: 'Stock Opname' },
+    children: [
+      {
+        path: '',
+        name: 'inventory.stock-opnames.index',
+        meta: { requiresAuth: true, permission: 'inventory.opname.view' },
+        component: () => import('@/modules/inventory/pages/stock-opname/StockOpnamePage.vue'),
+      },
+      {
+        path: ':id',
+        name: 'inventory.stock-opnames.workspace',
+        meta: { requiresAuth: true, breadcrumb: 'Lembar Kerja Opname', permission: 'inventory.opname.view' },
+        component: () => import('@/modules/inventory/pages/stock-opname/StockOpnameWorkspacePage.vue'),
+      },
+    ],
+  },
+  {
     path: '/inventory/stok-adjusment',
     name: 'inventory.stok-adjusment',
-    meta: { requiresAuth: true, breadcrumb: 'Stock Adjustment' },
+    meta: { requiresAuth: true, breadcrumb: 'Penyesuaian Stok' },
     children: [
       {
         path: '',

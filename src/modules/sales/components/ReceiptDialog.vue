@@ -141,6 +141,38 @@ function printReceipt() {
             :transaction="transaction"
             :paper-width="activeTemplate === 'thermal_58mm' ? '58mm' : '80mm'"
           />
+
+          <div
+            v-if="transaction.applied_discounts && transaction.applied_discounts.length > 0 && activeTemplate !== 'kitchen_ticket'"
+            class="mt-4 rounded-xl border bg-card p-3.5 space-y-2 print:hidden"
+          >
+            <p class="text-xs font-semibold text-foreground">Rincian Audit Diskon</p>
+            <div class="space-y-1.5">
+              <div
+                v-for="(disc, idx) in transaction.applied_discounts"
+                :key="disc.id ?? idx"
+                class="flex items-start justify-between gap-2 text-xs border-t first:border-t-0 pt-1.5 first:pt-0"
+              >
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-medium text-foreground">{{ disc.name }}</span>
+                    <Badge v-if="disc.source_code" variant="outline" class="text-[10px] h-4 px-1.5">
+                      {{ disc.source_code }}
+                    </Badge>
+                  </div>
+                  <p v-if="disc.reason_code || disc.reason_note || disc.authorizer" class="text-[11px] text-muted-foreground">
+                    <span v-if="disc.reason_code">{{ disc.reason_code.name }}</span>
+                    <span v-if="disc.reason_code && disc.reason_note"> — </span>
+                    <span v-if="disc.reason_note">{{ disc.reason_note }}</span>
+                    <span v-if="disc.authorizer"> · Disetujui: {{ disc.authorizer.name }}</span>
+                  </p>
+                </div>
+                <span class="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                  -{{ new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(disc.discount_amount) }}
+                </span>
+              </div>
+            </div>
+          </div>
         </template>
       </div>
 

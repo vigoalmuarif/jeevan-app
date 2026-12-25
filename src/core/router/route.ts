@@ -7,6 +7,7 @@ import { productGroupRoutes } from "@/modules/product/routes/index.route";
 import { setupWizardRoutes } from "@/modules/setup-wizard/routes/setup-wizard.route";
 import { inventoryRoutes } from "@/modules/inventory/routes/inventory.route";
 import { purchaseRoutes } from "@/modules/purchase/routes/purchase.route";
+import { teamGroupRoutes } from "@/modules/team/routes/team.route";
 import { salesKdsRoute, salesPosRoute, salesQueueDisplayRoute, salesRoutes } from "@/modules/sales/routes/sales.route";
 import { createWebHistory, createRouter } from "vue-router";
 
@@ -18,6 +19,7 @@ const routes = [
   ...productGroupRoutes,
   ...operationalGroupRoutes,
   ...partnerGroupRoutes,
+  ...teamGroupRoutes,
   {
     path: "/inventory",
     meta: { requiresAuth: true, module: 'inventory' },

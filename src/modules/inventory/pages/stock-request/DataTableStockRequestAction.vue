@@ -40,16 +40,16 @@ const { can } = useCan()
           <HugeiconsIcon :icon="Info" /> Detail
         </DropdownMenuItem>
         <DropdownMenuItem
-          v-if="row.status === 'draft' && (can('inventory.request.create') || can('inventory.transfer.create'))"
+          v-if="row.can_edit ?? (row.status === 'draft' && (can('inventory.request.create') || can('inventory.transfer.create')))"
           @click="emit('edit', row)"
         >
           <HugeiconsIcon :icon="Edit01Icon" /> Ubah Draft
         </DropdownMenuItem>
         <DropdownMenuSeparator
-          v-if="row.status === 'draft' && (can('inventory.request.create') || can('inventory.transfer.create'))"
+          v-if="row.can_delete ?? (row.status === 'draft' && (can('inventory.request.delete') || can('inventory.request.create') || can('inventory.transfer.create')))"
         />
         <DropdownMenuItem
-          v-if="row.status === 'draft' && (can('inventory.request.delete') || can('inventory.request.create') || can('inventory.transfer.create') || can('owner'))"
+          v-if="row.can_delete ?? (row.status === 'draft' && (can('inventory.request.delete') || can('inventory.request.create') || can('inventory.transfer.create')))"
           variant="destructive"
           @click="emit('delete', row)"
         >
@@ -59,4 +59,3 @@ const { can } = useCan()
     </DropdownMenuContent>
   </DropdownMenu>
 </template>
-

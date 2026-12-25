@@ -6,6 +6,9 @@ import {
   Receipt,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
+  Tag,
+  Ticket,
   UtensilsCrossed,
 } from '@lucide/vue'
 import type { MenuNode } from '@/core/types/menu.types'
@@ -82,6 +85,27 @@ export const salesMenu: MenuNode = {
       icon: Clock,
       routeName: 'sales.shifts.index',
       permission: 'sales.shift.manage',
+    },
+    {
+      key: 'sales.discounts',
+      label: 'Master Diskon',
+      icon: Tag,
+      routeName: 'sales.discounts.index',
+      permission: 'sales.discount.manage',
+    },
+    {
+      key: 'sales.promotions',
+      label: 'Promo Otomatis',
+      icon: Sparkles,
+      routeName: 'sales.promotions.index',
+      permission: 'sales.promotion.view',
+    },
+    {
+      key: 'sales.vouchers',
+      label: 'Voucher',
+      icon: Ticket,
+      routeName: 'sales.vouchers.index',
+      permission: 'sales.voucher.view',
     },
   ],
 }

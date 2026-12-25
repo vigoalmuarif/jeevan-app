@@ -1,9 +1,11 @@
 import api from '@/core/api/axios'
 
-export type PurchasePdfDocumentType = 'order' | 'receipt' | 'invoice' | 'return' | 'payment'
+export type PurchasePdfDocumentType = 'request' | 'order' | 'receipt' | 'invoice' | 'return' | 'payment'
 
 function resolvePdfEndpoint(type: PurchasePdfDocumentType, id: number): string {
   switch (type) {
+    case 'request':
+      return `/purchase-requests/${id}/pdf`
     case 'order':
       return `/purchase/orders/${id}/pdf`
     case 'receipt':
