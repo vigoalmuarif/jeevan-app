@@ -825,7 +825,7 @@ async function submit() {
         @submit.prevent="submit"
       >
         <div
-          class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
+          class="min-h-0 flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
         >
         <Alert
           v-if="isPrLinkedEdit"
@@ -950,7 +950,7 @@ async function submit() {
                 <FieldError :errors="[errors.branch_id]" />
               </Field>
 
-              <Field orientation="horizontal" class="items-center pt-6">
+              <Field orientation="horizontal" class="items-center sm:pt-6">
                 <Checkbox
                   id="is_tax_inclusive"
                   v-model="form.is_tax_inclusive"

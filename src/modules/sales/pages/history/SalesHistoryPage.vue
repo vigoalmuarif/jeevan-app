@@ -1,43 +1,70 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
+import { computed, onMounted, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { useDataTable } from '@/core/composables/useDataTable'
+import { useCan } from '@/core/composables/useCan'
+import type { DataTableFilterDef } from '@/core/types/data-table.types'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { Eye, RefreshCw, Search, XCircle } from '@lucide/vue'
+import Spinner from '@/components/ui/spinner/Spinner.vue'
+import DataTableToolbar from '@/components/data-table/DataTableToolbar.vue'
+import DataTable from '@/components/data-table/DataTable.vue'
+import DataTablePagination from '@/components/data-table/DataTablePagination.vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { TransactionHistoryIcon } from '@hugeicons/core-free-icons'
+import { salesHistoryColumns } from '../../config/sales-history-columns'
 import { salesService } from '../../services/sales.service'
 import ReceiptDialog from '../../components/ReceiptDialog.vue'
 import type {
-  PaginatedMeta,
   PosBranchOption,
   SalesChannelSummaryItem,
   SalesTransaction,
 } from '../../types/sales.types'
-import { extractApiError, formatDateTime, formatRupiah } from '../../utils/format'
+import { extractApiError, formatRupiah } from '../../utils/format'
 
-const loading = ref(false)
-const errorMessage = ref('')
-const transactions = ref<SalesTransaction[]>([])
-const channelSummary = ref<SalesChannelSummaryItem[]>([])
+const { can } = useCan()
+
+const branchFilter = ref<string>()
+const statusFilter = ref<string>()
+const orderTypeFilter = ref<string>()
+const salesChannelFilter = ref<string>()
+
 const branches = ref<PosBranchOption[]>([])
 const configuredDeliveryChannels = ref<string[]>([])
-const meta = ref<PaginatedMeta>({ current_page: 1, per_page: 15, total: 0, last_page: 1 })
+const channelSummary = ref<SalesChannelSummaryItem[]>([])
 
-const search = ref('')
-const branchId = ref<number | null>(null)
-const status = ref('')
-const orderType = ref('')
-const salesChannel = ref('')
-const page = ref(1)
+const selectedTx = ref<SalesTransaction | null>(null)
+const receiptOpen = ref(false)
+
+const voidOpen = ref(false)
+const voidTarget = ref<SalesTransaction | null>(null)
+const voidReason = ref('')
+const voidSubmitting = ref(false)
+
+const orderTypeLabels: Record<string, string> = {
+  dine_in: 'Dine-in',
+  takeaway: 'Takeaway',
+  delivery: 'Delivery',
+  retail: 'Reguler',
+}
 
 const availableSalesChannels = computed(() => {
   const set = new Set<string>(configuredDeliveryChannels.value)
@@ -49,29 +76,86 @@ const availableSalesChannels = computed(() => {
 
 function isChannelCardActive(item: SalesChannelSummaryItem): boolean {
   if (item.sales_channel) {
-    return orderType.value === item.order_type && salesChannel.value === item.sales_channel
+    return orderTypeFilter.value === item.order_type && salesChannelFilter.value === item.sales_channel
   }
-  return orderType.value === item.order_type && salesChannel.value === ''
+  return orderTypeFilter.value === item.order_type && !salesChannelFilter.value
 }
 
 function toggleChannelCard(item: SalesChannelSummaryItem) {
   if (isChannelCardActive(item)) {
-    orderType.value = ''
-    salesChannel.value = ''
+    orderTypeFilter.value = undefined
+    salesChannelFilter.value = undefined
     return
   }
-  orderType.value = item.order_type
-  salesChannel.value = item.sales_channel ?? ''
+  orderTypeFilter.value = item.order_type
+  salesChannelFilter.value = item.sales_channel ?? undefined
 }
 
-const selectedTx = ref<SalesTransaction | null>(null)
-const receiptOpen = ref(false)
+async function openDetail(tx: SalesTransaction) {
+  try {
+    selectedTx.value = await salesService.showTransaction(tx.id)
+    receiptOpen.value = true
+  } catch (err) {
+    toast.error(extractApiError(err, 'Gagal memuat detail transaksi.'))
+  }
+}
 
-const voidOpen = ref(false)
-const voidTarget = ref<SalesTransaction | null>(null)
-const voidReason = ref('')
-const voidSubmitting = ref(false)
-const voidError = ref('')
+function promptVoid(tx: SalesTransaction) {
+  if (!can('sales.void')) {
+    toast.warning('Anda tidak memiliki izin untuk membatalkan transaksi penjualan.')
+    return
+  }
+  receiptOpen.value = false
+  voidTarget.value = tx
+  voidReason.value = ''
+  voidOpen.value = true
+}
+
+const columns = salesHistoryColumns({
+  onDetail: (tx) => void openDetail(tx),
+  onVoid: (tx) => promptVoid(tx),
+})
+
+const filters: DataTableFilterDef[] = [
+  {
+    id: 'branch_id',
+    label: 'Cabang',
+    value: branchFilter,
+    format: (v) => branches.value.find((b) => String(b.id) === String(v))?.name ?? String(v),
+  },
+  {
+    id: 'status',
+    label: 'Status',
+    value: statusFilter,
+    format: (v) => (v === 'completed' ? 'Selesai' : 'Dibatalkan'),
+  },
+  {
+    id: 'order_type',
+    label: 'Tipe Order',
+    value: orderTypeFilter,
+    format: (v) => orderTypeLabels[String(v)] ?? String(v),
+  },
+  {
+    id: 'sales_channel',
+    label: 'Platform',
+    value: salesChannelFilter,
+    format: (v) => String(v),
+  },
+]
+
+const { table, refetch, loading, total, search, clearFilter, clearAllFilters } =
+  useDataTable<SalesTransaction>({
+    endpoint: '/sales/transactions',
+    columns,
+    filters,
+    onResponse: (res) => {
+      channelSummary.value = Array.isArray(res.channel_summary)
+        ? (res.channel_summary as SalesChannelSummaryItem[])
+        : []
+    },
+  })
+
+const formattedTotal = computed(() => new Intl.NumberFormat('id-ID').format(total.value))
 
 async function loadOptions() {
   try {
@@ -89,147 +173,56 @@ async function loadOptions() {
   }
 }
 
-async function fetchTransactions() {
-  loading.value = true
-  errorMessage.value = ''
-  try {
-    const res = await salesService.listTransactions({
-      search: search.value.trim() || undefined,
-      branch_id: branchId.value || undefined,
-      status: status.value || undefined,
-      order_type: orderType.value || undefined,
-      sales_channel: salesChannel.value || undefined,
-      page: page.value,
-      per_page: 15,
-    })
-    transactions.value = res.data
-    meta.value = res.meta
-    channelSummary.value = res.channel_summary ?? []
-  } catch (err) {
-    errorMessage.value = extractApiError(err, 'Gagal memuat riwayat penjualan.')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function openDetail(tx: SalesTransaction) {
-  try {
-    selectedTx.value = await salesService.showTransaction(tx.id)
-    receiptOpen.value = true
-  } catch (err) {
-    errorMessage.value = extractApiError(err, 'Gagal memuat detail transaksi.')
-  }
-}
-
-function promptVoid(tx: SalesTransaction) {
-  receiptOpen.value = false
-  voidTarget.value = tx
-  voidReason.value = ''
-  voidError.value = ''
-  voidOpen.value = true
-}
-
 async function confirmVoid() {
   if (!voidTarget.value) return
   if (voidReason.value.trim().length < 3) {
-    voidError.value = 'Alasan pembatalan minimal 3 karakter.'
+    toast.warning('Alasan pembatalan wajib diisi minimal 3 karakter.')
     return
   }
 
   voidSubmitting.value = true
-  voidError.value = ''
   try {
     await salesService.voidTransaction(voidTarget.value.id, voidReason.value.trim())
+    toast.success(`Transaksi ${voidTarget.value.transaction_number} berhasil dibatalkan.`)
     voidOpen.value = false
-    await fetchTransactions()
+    voidTarget.value = null
+    voidReason.value = ''
+    refetch()
   } catch (err) {
-    voidError.value = extractApiError(err, 'Gagal membatalkan transaksi.')
+    toast.error(extractApiError(err, 'Gagal membatalkan transaksi.'))
   } finally {
     voidSubmitting.value = false
   }
 }
 
-watch([branchId, status, orderType, salesChannel], () => {
-  page.value = 1
-  fetchTransactions()
-})
-
-onMounted(async () => {
-  await loadOptions()
-  await fetchTransactions()
+onMounted(() => {
+  void loadOptions()
 })
 </script>
 
 <template>
-  <div class="space-y-6 p-6">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight">Riwayat Penjualan</h1>
-        <p class="text-sm text-muted-foreground">
-          Daftar transaksi POS selesai dan dibatalkan ({{ meta.total }} transaksi).
+  <main class="flex flex-col gap-6">
+    <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div class="flex items-start gap-3">
+        <div class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <HugeiconsIcon :icon="TransactionHistoryIcon" aria-hidden="true" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <h1 class="text-2xl font-semibold tracking-tight">Riwayat Penjualan</h1>
+          <p class="text-sm text-muted-foreground">
+            Daftar transaksi POS selesai dan dibatalkan, lengkap dengan cetak ulang struk dan ringkasan per channel.
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-3 sm:justify-end">
+        <p class="text-sm text-muted-foreground" aria-live="polite">
+          <span class="font-medium text-foreground">{{ formattedTotal }}</span> transaksi
         </p>
       </div>
-      <div class="flex gap-2">
-        <Button variant="outline" size="sm" :disabled="loading" @click="fetchTransactions">
-          <RefreshCw class="w-4 h-4 mr-1.5" :class="{ 'animate-spin': loading }" />
-          Muat Ulang
-        </Button>
-      </div>
-    </div>
-
-    <div class="flex flex-wrap items-center gap-3">
-      <div class="relative flex-1 min-w-[220px] max-w-sm">
-        <Search class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          v-model="search"
-          class="pl-9"
-          placeholder="Cari no. struk, pelanggan, atau ref order (#F-123)..."
-          @keyup.enter="page = 1; fetchTransactions()"
-        />
-      </div>
-
-      <select
-        v-model="branchId"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-      >
-        <option :value="null">Semua Cabang</option>
-        <option v-for="b in branches" :key="b.id" :value="b.id">{{ b.name }}</option>
-      </select>
-
-      <select
-        v-model="status"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-      >
-        <option value="">Semua Status</option>
-        <option value="completed">Selesai</option>
-        <option value="voided">Dibatalkan (Void)</option>
-      </select>
-
-      <select
-        v-model="orderType"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-      >
-        <option value="">Semua Tipe Order</option>
-        <option value="dine_in">Dine-in</option>
-        <option value="takeaway">Takeaway</option>
-        <option value="delivery">Delivery</option>
-        <option value="retail">Reguler</option>
-      </select>
-
-      <select
-        v-if="availableSalesChannels.length > 0"
-        v-model="salesChannel"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-      >
-        <option value="">Semua Platform</option>
-        <option v-for="ch in availableSalesChannels" :key="ch" :value="ch">{{ ch }}</option>
-      </select>
-
-      <Button size="sm" variant="secondary" @click="page = 1; fetchTransactions()">Cari</Button>
-    </div>
+    </header>
 
     <!-- Ringkasan Omzet per Channel (Klik untuk filter cepat) -->
-    <div v-if="channelSummary.length > 0" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+    <div v-if="channelSummary.length > 0" class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
       <button
         v-for="(item, idx) in channelSummary"
         :key="`${item.order_type}-${item.sales_channel ?? idx}`"
@@ -237,169 +230,123 @@ onMounted(async () => {
         class="rounded-xl border p-3 text-left transition-all"
         :class="
           isChannelCardActive(item)
-            ? 'border-primary bg-primary/6 ring-1 ring-primary/25 shadow-2xs'
+            ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/25 shadow-2xs'
             : 'border-border/80 bg-card hover:border-border hover:bg-muted/30'
         "
         @click="toggleChannelCard(item)"
       >
         <div class="flex items-center justify-between gap-1">
-          <span class="text-[11px] font-semibold text-muted-foreground truncate">{{ item.label }}</span>
-          <Badge variant="secondary" class="h-4 px-1.5 text-[10px] tabular-nums shrink-0">
+          <span class="truncate text-[11px] font-semibold text-muted-foreground">{{ item.label }}</span>
+          <Badge variant="secondary" class="h-4 shrink-0 px-1.5 text-[10px] tabular-nums">
             {{ item.count }} trx
           </Badge>
         </div>
-        <p class="mt-1 text-sm font-bold tracking-tight tabular-nums text-foreground">
+        <p class="mt-1 text-sm font-bold tracking-tight text-foreground tabular-nums">
           {{ formatRupiah(item.total) }}
         </p>
       </button>
     </div>
 
-    <div v-if="errorMessage" class="p-4 rounded-lg border border-destructive/30 bg-destructive/10 text-destructive text-sm flex justify-between items-center">
-      <span>{{ errorMessage }}</span>
-      <Button size="sm" variant="outline" @click="fetchTransactions">Coba Lagi</Button>
-    </div>
+    <DataTableToolbar
+      v-model:search="search"
+      :table="table"
+      :filters="filters"
+      :on-clear-filter="clearFilter"
+      :on-clear-all="clearAllFilters"
+      :refresh="refetch"
+      :loading="loading"
+    >
+      <template #filters>
+        <Select v-if="branches.length > 0" v-model="branchFilter">
+          <SelectTrigger class="h-8 w-[160px]">
+            <SelectValue placeholder="Cabang" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="b in branches" :key="b.id" :value="String(b.id)">
+              {{ b.name }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
 
-    <div class="rounded-lg border bg-card overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead class="bg-muted/40 border-b">
-          <tr class="text-left">
-            <th class="p-3 font-medium">No. Struk</th>
-            <th class="p-3 font-medium">Waktu</th>
-            <th class="p-3 font-medium">Cabang & Kasir</th>
-            <th class="p-3 font-medium">Pelanggan</th>
-            <th class="p-3 font-medium text-right">Total</th>
-            <th class="p-3 font-medium">Status</th>
-            <th class="p-3 font-medium text-right">Aksi</th>
-          </tr>
-        </thead>
-        <tbody v-if="loading">
-          <tr v-for="n in 5" :key="n" class="border-b">
-            <td colspan="7" class="p-4">
-              <div class="h-5 bg-muted animate-pulse rounded w-full" />
-            </td>
-          </tr>
-        </tbody>
-        <tbody v-else-if="transactions.length === 0">
-          <tr>
-            <td colspan="7" class="p-10 text-center text-muted-foreground">
-              Belum ada transaksi penjualan yang tercatat.
-            </td>
-          </tr>
-        </tbody>
-        <tbody v-else>
-          <tr v-for="tx in transactions" :key="tx.id" class="border-b hover:bg-muted/20">
-            <td class="p-3">
-              <div class="font-mono font-medium flex items-center gap-1.5 flex-wrap">
-                <span>{{ tx.transaction_number }}</span>
-                <Badge v-if="tx.queue_number" variant="outline" class="h-4 px-1.5 text-[10px] font-mono">
-                  {{ tx.queue_number }}
-                </Badge>
-              </div>
-              <div v-if="tx.order_type && tx.order_type !== 'retail'" class="mt-0.5">
-                <Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
-                  {{ tx.order_type_label || tx.order_type }}<template v-if="tx.sales_channel"> · {{ tx.sales_channel }}</template><template v-if="tx.channel_order_ref"> ({{ tx.channel_order_ref }})</template>
-                </Badge>
-              </div>
-            </td>
-            <td class="p-3 text-muted-foreground">{{ formatDateTime(tx.sold_at || tx.created_at) }}</td>
-            <td class="p-3">
-              <div class="font-medium">{{ tx.branch?.name || '-' }}</div>
-              <div class="text-xs text-muted-foreground">{{ tx.creator?.name || '-' }}</div>
-            </td>
-            <td class="p-3">{{ tx.customer?.name || 'Walk-in' }}</td>
-            <td class="p-3 text-right">
-              <div class="font-semibold tabular-nums">{{ formatRupiah(tx.grand_total) }}</div>
-              <div v-if="(tx.service_charge_amount || 0) > 0" class="text-[10px] text-muted-foreground tabular-nums">
-                SC {{ formatRupiah(tx.service_charge_amount || 0) }}
-              </div>
-            </td>
-            <td class="p-3">
-              <Badge :variant="tx.status === 'completed' ? 'default' : 'destructive'">
-                {{ tx.status_label }}
-              </Badge>
-            </td>
-            <td class="p-3 text-right">
-              <div class="flex justify-end gap-1.5">
-                <Button size="sm" variant="outline" @click="openDetail(tx)">
-                  <Eye class="w-3.5 h-3.5 mr-1" />
-                  Struk
-                </Button>
-                <Button
-                  v-if="tx.status === 'completed'"
-                  size="sm"
-                  variant="ghost"
-                  class="text-destructive hover:text-destructive"
-                  @click="promptVoid(tx)"
-                >
-                  <XCircle class="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+        <Select v-model="statusFilter">
+          <SelectTrigger class="h-8 w-[135px]">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="completed">Selesai</SelectItem>
+            <SelectItem value="voided">Dibatalkan</SelectItem>
+          </SelectContent>
+        </Select>
 
-    <div v-if="meta.last_page > 1" class="flex items-center justify-between text-sm">
-      <span class="text-muted-foreground">
-        Halaman {{ meta.current_page }} dari {{ meta.last_page }}
-      </span>
-      <div class="flex gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          :disabled="page <= 1"
-          @click="page--; fetchTransactions()"
-        >
-          Sebelumnya
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          :disabled="page >= meta.last_page"
-          @click="page++; fetchTransactions()"
-        >
-          Berikutnya
-        </Button>
-      </div>
-    </div>
+        <Select v-model="orderTypeFilter">
+          <SelectTrigger class="h-8 w-[145px]">
+            <SelectValue placeholder="Tipe Order" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="dine_in">Dine-in</SelectItem>
+            <SelectItem value="takeaway">Takeaway</SelectItem>
+            <SelectItem value="delivery">Delivery</SelectItem>
+            <SelectItem value="retail">Reguler</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Select v-if="availableSalesChannels.length > 0" v-model="salesChannelFilter">
+          <SelectTrigger class="h-8 w-[145px]">
+            <SelectValue placeholder="Platform" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="ch in availableSalesChannels" :key="ch" :value="ch">
+              {{ ch }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </template>
+    </DataTableToolbar>
+
+    <DataTable :table="table" :loading="loading" />
+    <DataTablePagination :table="table" :total="total" />
 
     <ReceiptDialog
       v-model:open="receiptOpen"
       :transaction="selectedTx"
-      :allow-void="true"
+      :allow-void="can('sales.void')"
       @void="promptVoid"
     />
 
-    <Dialog v-model:open="voidOpen">
-      <DialogContent class="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Batalkan (Void) Transaksi</DialogTitle>
-          <DialogDescription>
-            Stok produk dari transaksi <strong>{{ voidTarget?.transaction_number }}</strong> akan dikembalikan ke gudang.
-          </DialogDescription>
-        </DialogHeader>
-        <div class="space-y-3">
-          <div v-if="voidError" class="p-3 rounded bg-destructive/10 text-destructive text-sm">
-            {{ voidError }}
-          </div>
-          <div class="space-y-1.5">
-            <Label for="void-reason">Alasan Pembatalan</Label>
-            <Textarea
-              id="void-reason"
-              v-model="voidReason"
-              rows="3"
-              placeholder="Contoh: Pelanggan membatalkan pesanan / salah input item"
-            />
-          </div>
+    <AlertDialog v-model:open="voidOpen">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Batalkan (Void) Transaksi?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Stok produk dari transaksi
+            <span class="font-mono font-semibold text-foreground">{{ voidTarget?.transaction_number }}</span>
+            senilai
+            <span class="font-semibold text-foreground">{{ formatRupiah(voidTarget?.grand_total ?? 0) }}</span>
+            akan dikembalikan ke gudang.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div class="space-y-1.5 py-1">
+          <Label for="void-reason" class="text-xs">Alasan Pembatalan</Label>
+          <Textarea
+            id="void-reason"
+            v-model="voidReason"
+            rows="2"
+            placeholder="Contoh: Pelanggan membatalkan pesanan / salah input item"
+            :disabled="voidSubmitting"
+          />
         </div>
-        <DialogFooter>
-          <Button variant="outline" @click="voidOpen = false">Batal</Button>
-          <Button variant="destructive" :disabled="voidSubmitting" @click="confirmVoid">
-            {{ voidSubmitting ? 'Memproses...' : 'Konfirmasi Void' }}
+        <AlertDialogFooter>
+          <AlertDialogCancel :disabled="voidSubmitting">Batal</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            :disabled="voidSubmitting || voidReason.trim().length < 3"
+            @click="confirmVoid"
+          >
+            <Spinner v-if="voidSubmitting" class="mr-1.5" />
+            Ya, Batalkan Transaksi
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </div>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </main>
 </template>

@@ -19,6 +19,7 @@ interface UseDataTableOptions<T> {
   initialPerPage?: number
   filters?: DataTableFilterDef[]
   extraParams?: MaybeRefOrGetter<Record<string, unknown>>
+  onResponse?: (response: ServerTableResponse<T> & Record<string, unknown>) => void
 }
 
 export function useDataTable<T>(options: UseDataTableOptions<T>) {
@@ -83,6 +84,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>) {
       total.value = response.meta.total
       failedFetch.value = false
       fetchError.value = null
+      options.onResponse?.(response as ServerTableResponse<T> & Record<string, unknown>)
     } catch (e) {
       if (axios.isCancel(e) || (e as { name?: string })?.name === 'CanceledError' || seq !== requestSeq) {
         return
