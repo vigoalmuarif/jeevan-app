@@ -5,11 +5,17 @@ import type {
   DocumentSeriesModule,
   GeneralSettingData,
   GeneralSettingPayload,
+  PricingDefaultsData,
 } from '../types/general-setting.types'
 
 export const generalSettingService = {
   async getGeneral(): Promise<GeneralSettingData> {
     const { data } = await api.get<{ data: GeneralSettingData }>('/settings/general')
+    return data.data
+  },
+
+  async getPricingDefaults(): Promise<PricingDefaultsData> {
+    const { data } = await api.get<{ data: PricingDefaultsData }>('/settings/pricing-defaults')
     return data.data
   },
 

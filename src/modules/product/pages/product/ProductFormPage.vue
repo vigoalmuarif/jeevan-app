@@ -55,6 +55,7 @@ import {
   createEmptyVariantDraft,
   toVariantPayload,
 } from "../../components/form/ProductVariantsTab.vue";
+import { ensureMerchantPricingDefaultsLoaded } from "../../utils/pricingCalculator";
 
 const AsyncProductBranchesTab = defineAsyncComponent(
   () => import("../../components/form/ProductBranchesTab.vue"),
@@ -435,6 +436,7 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => {
   window.addEventListener("beforeunload", handleBeforeUnload);
   window.addEventListener("keydown", handleKeydown);
+  void ensureMerchantPricingDefaultsLoaded();
 });
 
 const leaveDialogOpen = ref(false);

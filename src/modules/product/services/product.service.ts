@@ -170,7 +170,22 @@ export const productService = {
     const { data } = await api.post<{ data: Product }>(`/products/${productId}/variants/${variantId}`, formData)
     return data.data
   },
-  async addVariantUnit(variantId: number, payload: { unit_id: number; conversion_value: number; barcode?: string; cost: number; default_price: number }) {
+  async addVariantUnit(
+    variantId: number,
+    payload: {
+      unit_id: number
+      conversion_value: number
+      barcode?: string
+      cost: number
+      default_price: number
+      variant_prices?: Array<{
+        variant_id: number
+        cost: number
+        default_price: number
+        barcode?: string | null
+      }>
+    },
+  ) {
     const { data } = await api.post<{ data: unknown }>(`/variants/${variantId}/units`, payload)
     return data.data
   },

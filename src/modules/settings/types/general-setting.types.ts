@@ -1,5 +1,14 @@
 export type GeneralDateFormat = 'd/m/Y' | 'd M Y' | 'Y-m-d' | 'm/d/Y'
 export type GeneralRoundingMode = 'nearest' | 'up' | 'down'
+export type DefaultPricingMethod = 'markup' | 'margin'
+export type DefaultPriceRoundingStep = 0 | 100 | 500 | 1000
+
+export interface PricingDefaultsData {
+  default_pricing_method: DefaultPricingMethod
+  default_pricing_percent: number
+  default_price_rounding_step: DefaultPriceRoundingStep
+  rounding_mode: GeneralRoundingMode
+}
 
 export interface GeneralSettingData {
   name: string
@@ -17,6 +26,9 @@ export interface GeneralSettingData {
   fiscal_year_start_month: number
   currency_decimal_places: 0 | 2
   rounding_mode: GeneralRoundingMode
+  default_pricing_method: DefaultPricingMethod
+  default_pricing_percent: number
+  default_price_rounding_step: DefaultPriceRoundingStep
 }
 
 export type GeneralSettingPayload = Partial<GeneralSettingData>

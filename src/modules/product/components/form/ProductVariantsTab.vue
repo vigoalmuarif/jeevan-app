@@ -59,12 +59,15 @@ export function toVariantPayload(
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import {
+  Add01Icon,
   CubeIcon,
+  Delete02Icon,
   DollarCircleIcon,
   Image01Icon,
   Layers01Icon,
   PencilEdit01Icon,
   RulerIcon,
+  SparklesIcon,
   Tag01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "vue-sonner";
@@ -77,6 +80,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/input-group";
@@ -96,11 +100,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { normalizeError } from "@/lib/errors";
 import { useCan } from "@/core/composables/useCan";
 import type { Product, ProductVariant, Unit } from "@/core/types/product.types";
 import { productService } from "../../services/product.service";
+import PriceMarginPopover from "./PriceMarginPopover.vue";
+import {
+  ROUNDING_STEP_OPTIONS,
+  calculateSellingPriceFromCost,
+  computeProfitSummary,
+  loadPricingCalcPrefs,
+  savePricingCalcPrefs,
+  type PricingCalcMethod,
+  type RoundingStep,
+} from "../../utils/pricingCalculator";
 
 export interface VariantsFormState {
   type: "product" | "raw_material" | "semi_finished" | "service";
@@ -139,9 +160,9 @@ const newVariantDraft = ref<VariantDraft>(createEmptyVariantDraft());
 const addVariantDialogOpen = ref(false);
 const addingVariant = ref(false);
 const savingUnitId = ref<number | null>(null);
-const savingNewVariantId = ref<number | null>(null);
+const addUnitDialogOpen = ref(false);
+const savingNewUnit = ref(false);
 const variantStatusBusy = ref(false);
-const unitDrafts = ref<Record<number, UnitDraft>>({});
 const editingVariantId = ref<number | null>(null);
 const editVariantSku = ref("");
 const editVariantName = ref("");
@@ -152,6 +173,65 @@ const pendingConfirmAction = ref<
   | { kind: "deactivateVariant"; id: number; label: string }
   | null
 >(null);
+
+interface AddProductUnitVariantRow {
+  variant_id: number;
+  sku: string;
+  name: string | null;
+  base_cost: number;
+  base_price: number;
+  cost: number | "";
+  default_price: number | "";
+  barcode: string;
+}
+
+const addUnitDraft = ref<{
+  unit_id: number | "";
+  conversion_value: number | "";
+  variants: AddProductUnitVariantRow[];
+}>({
+  unit_id: "",
+  conversion_value: "",
+  variants: [],
+});
+
+const batchCalcOpen = ref(false);
+const initialCalcPrefs = loadPricingCalcPrefs();
+const batchCalcMethod = ref<PricingCalcMethod>(initialCalcPrefs.method);
+const batchCalcPercent = ref<number | "">(initialCalcPrefs.percent);
+const batchCalcRounding = ref<RoundingStep>(initialCalcPrefs.roundingStep);
+
+const defaultVariant = computed(
+  () =>
+    props.activeVariants.find((variant) => variant.is_default) ??
+    props.activeVariants[0] ??
+    null,
+);
+
+const availableAdditionalUnits = computed(() => {
+  const usedIds = new Set(
+    (defaultVariant.value?.units ?? []).map((item) => item.unit.id),
+  );
+  return props.units
+    .filter((unit) => !usedIds.has(unit.id))
+    .map((unit) => ({
+      value: unit.id,
+      label: `${unit.name} (${unit.code})`,
+    }));
+});
+
+function isConversionDirty(variantUnit: ProductVariant["units"][number]) {
+  const saved = props.managedProduct?.units?.find(
+    (item) => item.unit.id === variantUnit.unit.id,
+  );
+  if (!saved) return false;
+  return (
+    Math.abs(
+      Number(variantUnit.conversion_value || 0) -
+        Number(saved.conversion_value || 0),
+    ) > 0.000001
+  );
+}
 
 onBeforeUnmount(() => {
   newVariantDraft.value.images.forEach((image) =>
@@ -258,7 +338,6 @@ function resetNewVariantDraft() {
 watch(
   () => props.managedProduct,
   () => {
-    unitDrafts.value = {};
     resetNewVariantDraft();
   },
   { immediate: true },
@@ -421,46 +500,145 @@ async function removeSavedVariantImage(variantId: number, imageId: number) {
   }
 }
 
-function startAddingVariantUnit(variantId: number) {
-  unitDrafts.value[variantId] = {
+function openAddUnitDialog() {
+  emit("update:errors", {});
+  const latestPrefs = loadPricingCalcPrefs();
+  batchCalcMethod.value = latestPrefs.method;
+  batchCalcPercent.value = latestPrefs.percent;
+  batchCalcRounding.value = latestPrefs.roundingStep;
+  batchCalcOpen.value = false;
+  addUnitDraft.value = {
     unit_id: "",
     conversion_value: "",
-    barcode: "",
-    cost: 0,
-    default_price: 0,
+    variants: props.activeVariants.map((variant) => {
+      const base = variant.units.find((u) => u.is_base);
+      return {
+        variant_id: variant.id,
+        sku: variant.sku,
+        name: variant.name ?? null,
+        base_cost: Number(base?.cost ?? 0),
+        base_price: Number(base?.default_price ?? 0),
+        cost: 0,
+        default_price: 0,
+        barcode: "",
+      };
+    }),
   };
+  addUnitDialogOpen.value = true;
 }
 
-function cancelAddingVariantUnit(variantId: number) {
-  delete unitDrafts.value[variantId];
+function applyBatchMarginOrMarkup() {
+  const pct = batchCalcPercent.value === "" ? NaN : Number(batchCalcPercent.value);
+  if (Number.isNaN(pct) || pct < 0) {
+    toast.error("Masukkan persentase 0 atau lebih.");
+    return;
+  }
+  if (batchCalcMethod.value === "margin" && pct >= 100) {
+    toast.error("Target margin harus kurang dari 100%.");
+    return;
+  }
+  const conv = Number(addUnitDraft.value.conversion_value) || 0;
+  let updatedCount = 0;
+  for (const row of addUnitDraft.value.variants) {
+    let rowCost = Number(row.cost || 0);
+    if (rowCost <= 0 && row.base_cost > 0 && conv > 0) {
+      rowCost = Math.round(row.base_cost * conv * 100) / 100;
+      row.cost = rowCost;
+    }
+    const nextPrice = calculateSellingPriceFromCost(
+      rowCost,
+      pct,
+      batchCalcMethod.value,
+      batchCalcRounding.value,
+    );
+    if (nextPrice !== null) {
+      row.default_price = nextPrice;
+      updatedCount++;
+    }
+  }
+  if (updatedCount === 0) {
+    toast.error("Isi HPP atau rasio konversi terlebih dahulu agar harga jual dapat dihitung.");
+    return;
+  }
+  savePricingCalcPrefs({
+    method: batchCalcMethod.value,
+    percent: pct,
+    roundingStep: batchCalcRounding.value,
+  });
+  toast.success(
+    batchCalcMethod.value === "markup"
+      ? `Harga jual dihitung dengan Markup ${pct}% untuk ${updatedCount} varian.`
+      : `Harga jual dihitung dengan Target Margin ${pct}% untuk ${updatedCount} varian.`,
+  );
 }
 
-async function saveVariantUnit(variantId: number) {
-  if (!props.managedProduct) return;
-  const draft = unitDrafts.value[variantId];
-  if (!draft || draft.unit_id === "" || Number(draft.conversion_value) <= 0) {
+function autoCalculateAddUnitPrices() {
+  const conv = Number(addUnitDraft.value.conversion_value) || 0;
+  if (conv <= 0) {
+    toast.error("Isi rasio konversi terlebih dahulu untuk menghitung otomatis.");
+    return;
+  }
+  for (const row of addUnitDraft.value.variants) {
+    row.cost = Math.round(row.base_cost * conv * 100) / 100;
+    row.default_price = Math.round(row.base_price * conv * 100) / 100;
+  }
+  toast.success("HPP dan harga jual dihitung otomatis dari satuan dasar × konversi.");
+}
+
+function copyFirstVariantUnitPrices() {
+  const first = addUnitDraft.value.variants[0];
+  if (!first) return;
+  for (const row of addUnitDraft.value.variants.slice(1)) {
+    row.cost = first.cost;
+    row.default_price = first.default_price;
+  }
+  toast.success("HPP dan harga jual disamakan dari varian pertama.");
+}
+
+async function submitNewProductUnit() {
+  const target = defaultVariant.value;
+  if (!props.managedProduct || !target) return;
+  const draft = addUnitDraft.value;
+  if (draft.unit_id === "" || Number(draft.conversion_value) <= 0) {
     toast.error("Pilih satuan dan isi konversi lebih besar dari nol.");
     return;
   }
-  savingNewVariantId.value = variantId;
+  emit("update:errors", {});
+  savingNewUnit.value = true;
   try {
-    await productService.addVariantUnit(variantId, {
+    const defaultRow = draft.variants.find((row) => row.variant_id === target.id);
+    await productService.addVariantUnit(target.id, {
       unit_id: Number(draft.unit_id),
       conversion_value: Number(draft.conversion_value),
-      barcode: draft.barcode.trim() || undefined,
-      cost: Number(draft.cost || 0),
-      default_price: Number(draft.default_price || 0),
+      barcode: defaultRow?.barcode.trim() || undefined,
+      cost: Number(defaultRow?.cost || 0),
+      default_price: Number(defaultRow?.default_price || 0),
+      variant_prices: draft.variants.map((row) => ({
+        variant_id: row.variant_id,
+        cost: Number(row.cost || 0),
+        default_price: Number(row.default_price || 0),
+        barcode: row.barcode.trim() || null,
+      })),
     });
 
-    delete unitDrafts.value[variantId];
+    addUnitDialogOpen.value = false;
     emit("refreshProduct");
-    toast.success("Satuan konversi berhasil ditambahkan.");
+    toast.success(
+      props.activeVariants.length > 1
+        ? `Satuan konversi berhasil ditambahkan ke ${props.activeVariants.length} varian.`
+        : "Satuan konversi berhasil ditambahkan.",
+    );
   } catch (error) {
     const normalized = normalizeError(error);
-    if (normalized.status === 422) emit("update:errors", normalized.errors);
-    else toast.error(normalized.message);
+    if (normalized.status === 422) {
+      emit("update:errors", normalized.errors);
+      const firstErr = Object.values(normalized.errors)[0];
+      if (firstErr) toast.error(firstErr);
+    } else {
+      toast.error(normalized.message);
+    }
   } finally {
-    savingNewVariantId.value = null;
+    savingNewUnit.value = false;
   }
 }
 
@@ -937,7 +1115,13 @@ async function reactivateVariant(variantId: number) {
                 <MoneyInput v-model="variant.cost" />
               </Field>
               <Field>
-                <FieldLabel>Harga Jual Dasar</FieldLabel>
+                <div class="flex items-center justify-between gap-2">
+                  <FieldLabel>Harga Jual Dasar</FieldLabel>
+                  <PriceMarginPopover
+                    :cost="variant.cost"
+                    @apply="variant.default_price = $event"
+                  />
+                </div>
                 <MoneyInput v-model="variant.default_price" />
               </Field>
             </div>
@@ -975,7 +1159,13 @@ async function reactivateVariant(variantId: number) {
                   <MoneyInput v-model="extra.cost" />
                 </Field>
                 <Field>
-                  <FieldLabel>Harga Jual</FieldLabel>
+                  <div class="flex items-center justify-between gap-2">
+                    <FieldLabel>Harga Jual</FieldLabel>
+                    <PriceMarginPopover
+                      :cost="extra.cost"
+                      @apply="extra.default_price = $event"
+                    />
+                  </div>
                   <MoneyInput v-model="extra.default_price" />
                 </Field>
                 <Field
@@ -1058,6 +1248,151 @@ async function reactivateVariant(variantId: number) {
     </template>
 
     <template v-else>
+      <!-- SATUAN & KONVERSI PRODUK TERPUSAT (Product-Level, Edit Mode) -->
+      <section
+        v-if="isEdit && defaultVariant"
+        class="space-y-4 rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <h3 class="flex flex-wrap items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="RulerIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Satuan &amp; Konversi Produk
+              <Badge
+                v-if="activeVariants.length > 1"
+                variant="secondary"
+                class="h-5 px-2 text-[11px] font-medium tabular-nums"
+              >
+                Berlaku untuk {{ activeVariants.length }} varian
+              </Badge>
+            </h3>
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+              Atur satuan dasar dan rasio konversi sekali di sini — otomatis diterapkan ke seluruh varian. Harga dan barcode tetap diatur per varian.
+            </p>
+          </div>
+          <Button
+            v-if="
+              form.type !== 'service' &&
+              can('product.create') &&
+              availableAdditionalUnits.length > 0
+            "
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="openAddUnitDialog"
+          >
+            <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" aria-hidden="true" />
+            Tambah Satuan
+          </Button>
+        </div>
+
+        <div class="divide-y divide-border/60 rounded-xl border border-border/75 bg-muted/20">
+          <div
+            v-for="productUnit in defaultVariant.units"
+            :key="productUnit.id"
+            class="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          >
+            <div class="flex min-w-0 items-center gap-2.5">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="truncate text-sm font-medium text-foreground">
+                    {{ productUnit.unit.name }}
+                    <span class="font-normal text-muted-foreground">
+                      ({{ productUnit.unit.code }})
+                    </span>
+                  </span>
+                  <Badge
+                    v-if="productUnit.is_base"
+                    variant="secondary"
+                    class="h-5 px-1.5 text-[10px] font-medium"
+                  >
+                    Satuan Dasar
+                  </Badge>
+                </div>
+              </div>
+            </div>
+
+            <div
+              v-if="productUnit.is_base"
+              class="text-xs font-medium text-muted-foreground tabular-nums"
+            >
+              1 {{ productUnit.unit.code }} = 1 {{ productUnit.unit.code }}
+            </div>
+
+            <div v-else class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="shrink-0 text-xs text-muted-foreground">
+                  1 {{ productUnit.unit.code }} =
+                </span>
+                <NumberField
+                  class="w-28 shrink-0"
+                  :model-value="Number(productUnit.conversion_value) || undefined"
+                  :min="0"
+                  :step="1"
+                  :format-options="{ maximumFractionDigits: 4 }"
+                  locale="id-ID"
+                  :disabled="!can('product.update') || savingUnitId === productUnit.id"
+                  @update:model-value="
+                    (val) => {
+                      productUnit.conversion_value =
+                        val === undefined || Number.isNaN(val) ? 0 : val;
+                    }
+                  "
+                >
+                  <NumberFieldContent class="bg-card">
+                    <NumberFieldDecrement />
+                    <NumberFieldInput placeholder="1" class="tabular-nums" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+                <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-card px-2 text-xs font-medium text-muted-foreground">
+                  {{ baseUnitCode(defaultVariant) }}
+                </span>
+              </div>
+
+              <Button
+                v-if="can('product.update') && isConversionDirty(productUnit)"
+                type="button"
+                size="sm"
+                :disabled="
+                  savingUnitId === productUnit.id ||
+                  Number(productUnit.conversion_value) <= 0
+                "
+                @click="updateSavedVariantUnit(defaultVariant, productUnit)"
+              >
+                <Spinner v-if="savingUnitId === productUnit.id" data-icon="inline-start" />
+                Simpan Rasio
+              </Button>
+
+              <Button
+                v-if="can('product.delete')"
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                :aria-label="`Hapus satuan ${productUnit.unit.name}`"
+                :disabled="savingUnitId === productUnit.id"
+                @click="
+                  deleteSavedVariantUnit(
+                    productUnit.id,
+                    `${productUnit.unit.name} (${productUnit.unit.code})`,
+                  )
+                "
+              >
+                <HugeiconsIcon :icon="Delete02Icon" class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <p
+          v-if="defaultVariant.units.length <= 1 && form.type !== 'service'"
+          class="text-xs text-muted-foreground"
+        >
+          Belum ada satuan tambahan. Klik <strong class="font-medium text-foreground">Tambah Satuan</strong> jika produk dijual atau dibeli dalam kemasan lain (mis. Lusin, Dus, Karton).
+        </p>
+      </section>
+
       <section
         v-if="isEdit && activeVariants.length"
         class="space-y-4 rounded-2xl border border-border/75 bg-card p-5 shadow-2xs sm:p-6"
@@ -1195,28 +1530,13 @@ async function reactivateVariant(variantId: number) {
 
           <div class="space-y-3 rounded-xl border border-border/80 bg-card p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p class="flex items-center gap-2 text-sm font-semibold leading-snug text-foreground">
-                  <HugeiconsIcon :icon="RulerIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />Satuan dan Konversi Produk
-                </p>
-                <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  Konversi diatur sekali dan berlaku sama untuk semua varian
-                  produk.
-                </p>
-              </div>
-              <Button
-                v-if="
-                  variant.is_default &&
-                  can('product.create') &&
-                  !unitDrafts[variant.id]
-                "
-                type="button"
-                size="sm"
-                variant="outline"
-                @click="startAddingVariantUnit(variant.id)"
-              >
-                Tambah satuan produk
-              </Button>
+              <p class="flex items-center gap-2 text-sm font-semibold leading-snug text-foreground">
+                <HugeiconsIcon :icon="DollarCircleIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+                Harga &amp; Barcode per Satuan
+              </p>
+              <span class="text-xs text-muted-foreground tabular-nums">
+                {{ variant.units.length }} satuan
+              </span>
             </div>
 
             <div
@@ -1225,68 +1545,52 @@ async function reactivateVariant(variantId: number) {
               class="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/30 p-3.5"
             >
               <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="min-w-0">
-                  <p class="truncate text-sm font-medium">
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <p class="truncate text-sm font-medium text-foreground">
                     {{ variantUnit.unit.name }}
-                    <span class="text-muted-foreground">
+                    <span class="font-normal text-muted-foreground">
                       ({{ variantUnit.unit.code }})
                     </span>
                   </p>
-                  <p class="text-xs text-muted-foreground">
-                    {{ variantUnit.is_base ? "Satuan dasar" : "Satuan tambahan" }}
-                  </p>
+                  <Badge
+                    v-if="variantUnit.is_base"
+                    variant="secondary"
+                    class="h-5 px-1.5 text-[10px] font-medium"
+                  >
+                    Dasar
+                  </Badge>
+                  <Badge
+                    v-else
+                    variant="outline"
+                    class="h-5 bg-card px-1.5 text-[10px] font-medium text-muted-foreground tabular-nums"
+                  >
+                    1 {{ variantUnit.unit.code }} = {{ formatConversion(variantUnit.conversion_value) }} {{ baseUnitCode(variant) }}
+                  </Badge>
+                  <Badge
+                    v-if="
+                      !variantUnit.is_base &&
+                      Number(variantUnit.default_price) <= 0 &&
+                      form.type !== 'raw_material' &&
+                      form.type !== 'semi_finished'
+                    "
+                    variant="outline"
+                    class="h-5 border-amber-200/80 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400"
+                  >
+                    Harga belum diatur
+                  </Badge>
                 </div>
 
-                <div
-                  v-if="variantUnit.is_base"
-                  class="flex items-center gap-2 text-xs text-muted-foreground tabular-nums"
+                <Button
+                  v-if="variantUnit.is_base && largestAdditionalUnit(variant) && can('product.update')"
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  class="text-primary hover:text-primary"
+                  :disabled="savingUnitId === variantUnit.id"
+                  @click="syncBaseUnitFromUnit(variant, largestAdditionalUnit(variant)!)"
                 >
-                  <span>1 {{ variantUnit.unit.code }} = 1 {{ variantUnit.unit.code }}</span>
-                  <Button
-                    v-if="largestAdditionalUnit(variant) && can('product.update')"
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    class="text-primary hover:text-primary"
-                    :disabled="savingUnitId === variantUnit.id"
-                    @click="syncBaseUnitFromUnit(variant, largestAdditionalUnit(variant)!)"
-                  >
-                    Hitung dari {{ largestAdditionalUnit(variant)?.unit.code }}
-                  </Button>
-                </div>
-                <div v-else-if="variant.is_default" class="flex flex-wrap items-center gap-1.5">
-                  <span class="shrink-0 text-xs text-muted-foreground">
-                    1 {{ variantUnit.unit.code }} =
-                  </span>
-                  <NumberField
-                    class="w-32 shrink-0"
-                    :model-value="Number(variantUnit.conversion_value) || undefined"
-                    :min="0"
-                    :step="1"
-                    :format-options="{ maximumFractionDigits: 4 }"
-                    locale="id-ID"
-                    @update:model-value="
-                      (val) => {
-                        variantUnit.conversion_value =
-                          val === undefined || Number.isNaN(val) ? 0 : val;
-                      }
-                    "
-                  >
-                    <NumberFieldContent class="bg-card">
-                      <NumberFieldDecrement />
-                      <NumberFieldInput placeholder="1" class="tabular-nums" />
-                      <NumberFieldIncrement />
-                    </NumberFieldContent>
-                  </NumberField>
-                  <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-card px-2 text-xs font-medium text-muted-foreground">
-                    {{ baseUnitCode(variant) }}
-                  </span>
-                </div>
-                <div v-else class="text-xs text-muted-foreground tabular-nums">
-                  1 {{ variantUnit.unit.code }} =
-                  {{ formatConversion(variantUnit.conversion_value) }}
-                  {{ baseUnitCode(variant) }}
-                </div>
+                  Hitung dari {{ largestAdditionalUnit(variant)?.unit.code }}
+                </Button>
               </div>
 
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1305,7 +1609,15 @@ async function reactivateVariant(variantId: number) {
                   />
                 </Field>
                 <Field class="min-w-0">
-                  <FieldLabel>Harga Jual</FieldLabel>
+                  <div class="flex items-center justify-between gap-2">
+                    <FieldLabel>Harga Jual</FieldLabel>
+                    <PriceMarginPopover
+                      v-if="can('product.update')"
+                      :cost="variantUnit.cost"
+                      :disabled="savingUnitId === variantUnit.id"
+                      @apply="variantUnit.default_price = $event"
+                    />
+                  </div>
                   <MoneyInput
                     :model-value="variantUnit.default_price"
                     class="bg-card"
@@ -1333,20 +1645,35 @@ async function reactivateVariant(variantId: number) {
                 </Field>
               </div>
 
-              <div class="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-2.5">
+              <div
+                v-if="can('product.update')"
+                class="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5"
+              >
+                <div class="min-w-0">
+                  <template
+                    v-if="
+                      form.type !== 'raw_material' &&
+                      form.type !== 'semi_finished' &&
+                      computeProfitSummary(variantUnit.cost, variantUnit.default_price)
+                    "
+                  >
+                    <span
+                      v-for="summary in [computeProfitSummary(variantUnit.cost, variantUnit.default_price)!]"
+                      :key="variantUnit.id"
+                      class="inline-flex items-center gap-1.5 text-xs tabular-nums"
+                      :class="
+                        summary.isNegative
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      "
+                    >
+                      <span>Profit {{ formatRupiah(summary.profit) }}</span>
+                      <span class="text-muted-foreground">·</span>
+                      <span class="font-medium">Margin {{ summary.marginPercent.toFixed(1) }}%</span>
+                    </span>
+                  </template>
+                </div>
                 <Button
-                  v-if="!variantUnit.is_base && variant.is_default && can('product.delete')"
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  class="text-destructive hover:bg-destructive/10"
-                  :disabled="savingUnitId === variantUnit.id"
-                  @click="deleteSavedVariantUnit(variantUnit.id, `${variantUnit.unit.name} (${variantUnit.unit.code})`)"
-                >
-                  Hapus
-                </Button>
-                <Button
-                  v-if="can('product.update')"
                   type="button"
                   size="sm"
                   variant="outline"
@@ -1361,120 +1688,6 @@ async function reactivateVariant(variantId: number) {
                 </Button>
               </div>
             </div>
-
-            <template v-if="variant.is_default && unitDrafts[variant.id]">
-              <div
-                v-for="draft in [unitDrafts[variant.id]!]"
-                :key="variant.id"
-                class="grid grid-cols-1 gap-3.5 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 sm:grid-cols-2"
-              >
-                <Field class="min-w-0">
-                  <FieldLabel required>Satuan Tambahan</FieldLabel>
-                  <ComboboxSelect
-                    v-model="draft.unit_id"
-                    :options="
-                      units
-                        .filter(
-                          (unit) =>
-                            !variant.units.some(
-                              (item) => item.unit.id === unit.id,
-                            ) &&
-                            !variant.units.some(
-                              (item) =>
-                                item.is_base && item.unit.id === unit.id,
-                            ),
-                        )
-                        .map((unit) => ({
-                          value: unit.id,
-                          label: `${unit.name} (${unit.code})`,
-                        }))
-                    "
-                    placeholder="Pilih satuan"
-                    search-placeholder="Cari satuan..."
-                  />
-                </Field>
-                <Field class="min-w-0">
-                  <FieldLabel required>Konversi ke Satuan Dasar</FieldLabel>
-                  <div class="flex items-center gap-1.5">
-                    <span class="shrink-0 text-xs text-muted-foreground">
-                      1
-                      {{
-                        units.find((unit) => unit.id === draft.unit_id)?.code ||
-                        "satuan"
-                      }}
-                      =
-                    </span>
-                    <NumberField
-                      class="min-w-0 flex-1"
-                      :model-value="
-                        draft.conversion_value === ''
-                          ? undefined
-                          : Number(draft.conversion_value)
-                      "
-                      :min="0"
-                      :step="1"
-                      :format-options="{ maximumFractionDigits: 4 }"
-                      locale="id-ID"
-                      @update:model-value="
-                        (val) => {
-                          draft.conversion_value =
-                            val === undefined || Number.isNaN(val) ? '' : val;
-                        }
-                      "
-                    >
-                      <NumberFieldContent class="bg-card">
-                        <NumberFieldDecrement />
-                        <NumberFieldInput placeholder="12" class="tabular-nums" />
-                        <NumberFieldIncrement />
-                      </NumberFieldContent>
-                    </NumberField>
-                    <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/40 px-2 text-xs font-medium text-muted-foreground">
-                      {{ baseUnitCode(variant) }}
-                    </span>
-                  </div>
-                </Field>
-                <Field class="min-w-0">
-                  <FieldLabel>Harga Modal (HPP)</FieldLabel>
-                  <MoneyInput v-model="draft.cost" class="bg-card" />
-                </Field>
-                <Field class="min-w-0">
-                  <FieldLabel>Harga Jual</FieldLabel>
-                  <MoneyInput v-model="draft.default_price" class="bg-card" />
-                </Field>
-                <Field class="min-w-0 sm:col-span-2">
-                  <FieldLabel optional>Barcode</FieldLabel>
-                  <Input
-                    v-model="draft.barcode"
-                    placeholder="Scan atau ketik kode barcode"
-                    class="bg-card"
-                  />
-                </Field>
-                <div class="flex items-center justify-end gap-2 border-t border-border/60 pt-2.5 sm:col-span-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    :disabled="savingNewVariantId === variant.id"
-                    @click="cancelAddingVariantUnit(variant.id)"
-                  >
-                    Batal
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    :disabled="
-                      savingNewVariantId === variant.id ||
-                      draft.unit_id === '' ||
-                      Number(draft.conversion_value) <= 0
-                    "
-                    @click="saveVariantUnit(variant.id)"
-                  >
-                    <Spinner v-if="savingNewVariantId === variant.id" data-icon="inline-start" />
-                    Simpan Satuan
-                  </Button>
-                </div>
-              </div>
-            </template>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
@@ -1780,6 +1993,358 @@ async function reactivateVariant(variantId: number) {
         </DialogContent>
       </Dialog>
 
+      <!-- DIALOG TAMBAH SATUAN PRODUK (Atomic Multi-Variant Matrix) -->
+      <Dialog v-model:open="addUnitDialogOpen">
+        <DialogContent
+          class="flex max-h-[88vh] w-[calc(100vw-2rem)] min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        >
+          <DialogHeader class="shrink-0 border-b bg-muted/20 px-6 py-4 pr-10">
+            <DialogTitle class="flex items-center gap-2 text-base font-semibold leading-snug tracking-tight text-foreground">
+              <HugeiconsIcon :icon="RulerIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Tambah Satuan Produk
+            </DialogTitle>
+            <DialogDescription class="text-sm leading-relaxed text-muted-foreground">
+              {{
+                activeVariants.length > 1
+                  ? `Tentukan rasio konversi bersama serta HPP, harga jual, dan barcode untuk seluruh ${activeVariants.length} varian sekaligus.`
+                  : "Tentukan satuan tambahan, rasio konversi, HPP, harga jual, dan barcode produk."
+              }}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+            <!-- Bagian 1: Definisi Satuan Bersama -->
+            <div class="space-y-3 rounded-xl border border-primary/20 bg-primary/[0.03] p-4">
+              <div>
+                <p class="text-sm font-semibold leading-snug text-foreground">
+                  1. Definisi Satuan &amp; Konversi
+                </p>
+                <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  Rasio ini berlaku seragam untuk semua varian produk.
+                </p>
+              </div>
+              <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <Field :data-invalid="!!messageFor('unit_id')" class="min-w-0">
+                  <FieldLabel required>Satuan Tambahan</FieldLabel>
+                  <ComboboxSelect
+                    v-model="addUnitDraft.unit_id"
+                    :options="availableAdditionalUnits"
+                    placeholder="Pilih satuan (Lusin, Dus...)"
+                    search-placeholder="Cari satuan..."
+                    :aria-invalid="!!messageFor('unit_id')"
+                  />
+                  <FieldError v-if="messageFor('unit_id')">
+                    {{ messageFor("unit_id") }}
+                  </FieldError>
+                </Field>
+                <Field :data-invalid="!!messageFor('conversion_value')" class="min-w-0">
+                  <FieldLabel required>Konversi ke Satuan Dasar</FieldLabel>
+                  <div class="flex items-center gap-1.5">
+                    <span class="shrink-0 text-xs text-muted-foreground">
+                      1
+                      {{
+                        units.find((u) => u.id === Number(addUnitDraft.unit_id))?.code ||
+                        "satuan"
+                      }}
+                      =
+                    </span>
+                    <NumberField
+                      class="min-w-0 flex-1"
+                      :model-value="
+                        addUnitDraft.conversion_value === ''
+                          ? undefined
+                          : Number(addUnitDraft.conversion_value)
+                      "
+                      :min="0"
+                      :step="1"
+                      :format-options="{ maximumFractionDigits: 4 }"
+                      locale="id-ID"
+                      @update:model-value="
+                        (val) => {
+                          addUnitDraft.conversion_value =
+                            val === undefined || Number.isNaN(val) ? '' : val;
+                        }
+                      "
+                    >
+                      <NumberFieldContent class="bg-card">
+                        <NumberFieldDecrement />
+                        <NumberFieldInput placeholder="12" class="tabular-nums" />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
+                    <span class="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-card px-2 text-xs font-medium text-muted-foreground">
+                      {{ defaultVariant ? baseUnitCode(defaultVariant) : "dasar" }}
+                    </span>
+                  </div>
+                  <FieldError v-if="messageFor('conversion_value')">
+                    {{ messageFor("conversion_value") }}
+                  </FieldError>
+                </Field>
+              </div>
+            </div>
+
+            <!-- Bagian 2: Harga & Barcode per Varian -->
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p class="text-sm font-semibold leading-snug text-foreground">
+                    2. Harga &amp; Barcode {{ addUnitDraft.variants.length > 1 ? "per Varian" : "Satuan" }}
+                  </p>
+                  <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                    Isi langsung agar semua varian siap dipakai tanpa harga Rp 0.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    :disabled="Number(addUnitDraft.conversion_value) <= 0"
+                    @click="autoCalculateAddUnitPrices"
+                  >
+                    <HugeiconsIcon :icon="SparklesIcon" data-icon="inline-start" aria-hidden="true" />
+                    × Konversi
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    :variant="batchCalcOpen ? 'secondary' : 'outline'"
+                    @click="batchCalcOpen = !batchCalcOpen"
+                  >
+                    Dari HPP (Markup / Margin)
+                  </Button>
+                  <Button
+                    v-if="addUnitDraft.variants.length > 1"
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    @click="copyFirstVariantUnitPrices"
+                  >
+                    Samakan dari #1
+                  </Button>
+                </div>
+              </div>
+
+              <!-- Panel Kalkulator Markup / Margin Massal -->
+              <div
+                v-if="batchCalcOpen"
+                class="space-y-3 rounded-xl border border-border/80 bg-muted/30 p-3.5"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="inline-flex rounded-lg border border-border/75 bg-background p-0.5">
+                    <button
+                      type="button"
+                      class="rounded-md px-2.5 py-1 text-xs font-medium transition-all"
+                      :class="
+                        batchCalcMethod === 'markup'
+                          ? 'bg-primary text-primary-foreground shadow-2xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      "
+                      @click="batchCalcMethod = 'markup'"
+                    >
+                      Markup (% HPP)
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md px-2.5 py-1 text-xs font-medium transition-all"
+                      :class="
+                        batchCalcMethod === 'margin'
+                          ? 'bg-primary text-primary-foreground shadow-2xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      "
+                      @click="batchCalcMethod = 'margin'"
+                    >
+                      Target Margin (% Jual)
+                    </button>
+                  </div>
+                  <span class="text-[11px] text-muted-foreground">
+                    {{
+                      batchCalcMethod === "markup"
+                        ? "Rumus: HPP × (1 + %)"
+                        : "Rumus: HPP ÷ (1 - %)"
+                    }}
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-end">
+                  <div class="space-y-1">
+                    <label class="text-xs font-medium text-foreground">
+                      {{ batchCalcMethod === "markup" ? "Markup (%)" : "Target Margin (%)" }}
+                    </label>
+                    <div class="relative">
+                      <Input
+                        :model-value="batchCalcPercent === '' ? '' : String(batchCalcPercent)"
+                        type="number"
+                        min="0"
+                        :max="batchCalcMethod === 'margin' ? '99.9' : undefined"
+                        step="0.5"
+                        placeholder="25"
+                        class="h-8 bg-card pr-7 text-xs tabular-nums"
+                        @update:model-value="
+                          (val) => {
+                            batchCalcPercent = val === '' ? '' : Number(val);
+                          }
+                        "
+                      />
+                      <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                        %
+                      </span>
+                    </div>
+                  </div>
+                  <div class="space-y-1">
+                    <label class="text-xs font-medium text-foreground">Pembulatan</label>
+                    <Select
+                      :model-value="String(batchCalcRounding)"
+                      @update:model-value="
+                        (val) => {
+                          batchCalcRounding = Number(val) as RoundingStep;
+                        }
+                      "
+                    >
+                      <SelectTrigger class="h-8 bg-card text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem
+                          v-for="opt in ROUNDING_STEP_OPTIONS"
+                          :key="opt.value"
+                          :value="String(opt.value)"
+                          class="text-xs"
+                        >
+                          {{ opt.label }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    class="h-8"
+                    @click="applyBatchMarginOrMarkup"
+                  >
+                    {{
+                      addUnitDraft.variants.length > 1
+                        ? "Terapkan ke Semua"
+                        : "Terapkan"
+                    }}
+                  </Button>
+                </div>
+              </div>
+
+              <div class="space-y-2.5">
+                <div
+                  v-for="(row, rowIndex) in addUnitDraft.variants"
+                  :key="row.variant_id"
+                  class="space-y-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-semibold text-foreground">
+                        {{ row.sku }}<span v-if="row.name" class="font-normal text-muted-foreground"> · {{ row.name }}</span>
+                      </span>
+                      <Badge
+                        v-if="rowIndex === 0 && addUnitDraft.variants.length > 1"
+                        variant="secondary"
+                        class="h-5 px-1.5 text-[10px] font-medium"
+                      >
+                        Default
+                      </Badge>
+                    </div>
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                      Dasar: HPP {{ formatRupiah(row.base_cost) }} · Jual {{ formatRupiah(row.base_price) }}
+                    </span>
+                  </div>
+
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Field :data-invalid="!!messageFor(`variant_prices.${rowIndex}.cost`)" class="min-w-0">
+                      <FieldLabel>Harga Modal (HPP)</FieldLabel>
+                      <MoneyInput v-model="row.cost" allow-decimal class="bg-card" />
+                      <FieldError v-if="messageFor(`variant_prices.${rowIndex}.cost`)">
+                        {{ messageFor(`variant_prices.${rowIndex}.cost`) }}
+                      </FieldError>
+                    </Field>
+                    <Field :data-invalid="!!messageFor(`variant_prices.${rowIndex}.default_price`)" class="min-w-0">
+                      <div class="flex items-center justify-between gap-2">
+                        <FieldLabel>Harga Jual</FieldLabel>
+                        <PriceMarginPopover
+                          :cost="row.cost"
+                          label="Hitung"
+                          @apply="row.default_price = $event"
+                        />
+                      </div>
+                      <MoneyInput v-model="row.default_price" class="bg-card" />
+                      <FieldError v-if="messageFor(`variant_prices.${rowIndex}.default_price`)">
+                        {{ messageFor(`variant_prices.${rowIndex}.default_price`) }}
+                      </FieldError>
+                    </Field>
+                    <Field :data-invalid="!!messageFor(`variant_prices.${rowIndex}.barcode`)" class="min-w-0">
+                      <FieldLabel optional>Barcode</FieldLabel>
+                      <Input
+                        v-model="row.barcode"
+                        placeholder="Scan / ketik barcode"
+                        class="bg-card"
+                        :aria-invalid="!!messageFor(`variant_prices.${rowIndex}.barcode`)"
+                      />
+                      <FieldError v-if="messageFor(`variant_prices.${rowIndex}.barcode`)">
+                        {{ messageFor(`variant_prices.${rowIndex}.barcode`) }}
+                      </FieldError>
+                    </Field>
+                  </div>
+                  <div
+                    v-if="computeProfitSummary(row.cost, row.default_price)"
+                    class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums"
+                    :class="
+                      computeProfitSummary(row.cost, row.default_price)!.isNegative
+                        ? 'border-rose-200/80 bg-rose-50/70 text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-400'
+                        : 'border-emerald-200/80 bg-emerald-50/70 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-400'
+                    "
+                  >
+                    <span>
+                      Profit
+                      <strong>{{ formatRupiah(computeProfitSummary(row.cost, row.default_price)!.profit) }}</strong>
+                    </span>
+                    <span class="font-medium">
+                      Margin {{ computeProfitSummary(row.cost, row.default_price)!.marginPercent.toFixed(1) }}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/25 px-6 py-3.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="savingNewUnit"
+              @click="addUnitDialogOpen = false"
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              :disabled="
+                savingNewUnit ||
+                addUnitDraft.unit_id === '' ||
+                Number(addUnitDraft.conversion_value) <= 0
+              "
+              @click="submitNewProductUnit"
+            >
+              <Spinner v-if="savingNewUnit" data-icon="inline-start" />
+              {{
+                savingNewUnit
+                  ? "Menyimpan…"
+                  : addUnitDraft.variants.length > 1
+                    ? `Simpan untuk ${addUnitDraft.variants.length} Varian`
+                    : "Simpan Satuan"
+              }}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <AlertDialog v-model:open="confirmActionDialogOpen">
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1793,7 +2358,9 @@ async function reactivateVariant(variantId: number) {
             <AlertDialogDescription>
               {{
                 pendingConfirmAction?.kind === "deleteUnit"
-                  ? `Satuan tambahan ${pendingConfirmAction.label} akan dihapus dari varian ini. Riwayat stok yang sudah tercatat tetap menggunakan konversi saat transaksi.`
+                  ? activeVariants.length > 1
+                    ? `Satuan tambahan ${pendingConfirmAction.label} akan dihapus dari seluruh ${activeVariants.length} varian produk ini. Riwayat stok yang sudah tercatat tetap menggunakan konversi saat transaksi.`
+                    : `Satuan tambahan ${pendingConfirmAction.label} akan dihapus dari produk ini. Riwayat stok yang sudah tercatat tetap menggunakan konversi saat transaksi.`
                   : `Varian ${pendingConfirmAction?.label ?? ""} tidak akan dapat dipilih untuk transaksi baru.`
               }}
             </AlertDialogDescription>

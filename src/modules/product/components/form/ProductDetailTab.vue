@@ -54,6 +54,7 @@ import { supplierService } from "@/modules/partner/services/supplier.service";
 import { taxService } from "@/modules/settings/services/tax.service";
 import type { TaxItem } from "@/modules/settings/types/tax.types";
 import ProductVariantsTab, { type VariantDraft } from "./ProductVariantsTab.vue";
+import PriceMarginPopover from "./PriceMarginPopover.vue";
 
 export interface ProductDetailFormState {
   type: "product" | "raw_material" | "semi_finished" | "service";
@@ -519,7 +520,13 @@ function onDropImages(event: DragEvent) {
           </Field>
 
           <Field>
-            <FieldLabel for="default-price">Harga Jual Dasar</FieldLabel>
+            <div class="flex items-center justify-between gap-2">
+              <FieldLabel for="default-price">Harga Jual Dasar</FieldLabel>
+              <PriceMarginPopover
+                :cost="form.cost"
+                @apply="form.default_price = $event"
+              />
+            </div>
             <MoneyInput id="default-price" v-model="form.default_price" />
           </Field>
         </div>
@@ -684,7 +691,13 @@ function onDropImages(event: DragEvent) {
                   <MoneyInput v-model="extra.cost" />
                 </Field>
                 <Field>
-                  <FieldLabel>Harga Jual</FieldLabel>
+                  <div class="flex items-center justify-between gap-2">
+                    <FieldLabel>Harga Jual</FieldLabel>
+                    <PriceMarginPopover
+                      :cost="extra.cost"
+                      @apply="extra.default_price = $event"
+                    />
+                  </div>
                   <MoneyInput v-model="extra.default_price" />
                 </Field>
                 <Field :data-invalid="!!messageFor(`variants.0.additional_units.${idx}.barcode`)">

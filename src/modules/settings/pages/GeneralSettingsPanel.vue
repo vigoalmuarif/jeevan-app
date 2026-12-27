@@ -43,12 +43,20 @@ import { normalizeError } from '@/lib/errors'
 import DocumentSeriesFormDialog from '../components/DocumentSeriesFormDialog.vue'
 import { generalSettingService } from '../services/general-setting.service'
 import type {
+  DefaultPriceRoundingStep,
+  DefaultPricingMethod,
   DocumentNumberSeriesItem,
   DocumentSeriesModule,
   GeneralDateFormat,
   GeneralRoundingMode,
   GeneralSettingData,
 } from '../types/general-setting.types'
+import {
+  ROUNDING_STEP_OPTIONS,
+  calculateSellingPriceFromCost,
+  computeProfitSummary,
+  setMerchantPricingDefaults,
+} from '@/modules/product/utils/pricingCalculator'
 
 type SectionKey = 'profile' | 'document-series'
 
@@ -108,6 +116,9 @@ const profileForm = reactive<{
   fiscal_year_start_month: number
   currency_decimal_places: 0 | 2
   rounding_mode: GeneralRoundingMode
+  default_pricing_method: DefaultPricingMethod
+  default_pricing_percent: number
+  default_price_rounding_step: DefaultPriceRoundingStep
 }>({
   name: '',
   legal_name: '',
@@ -124,6 +135,9 @@ const profileForm = reactive<{
   fiscal_year_start_month: 1,
   currency_decimal_places: 0,
   rounding_mode: 'nearest',
+  default_pricing_method: 'markup',
+  default_pricing_percent: 25,
+  default_price_rounding_step: 500,
 })
 
 const timezoneOptions = [
@@ -179,6 +193,30 @@ const roundingOptions = [
   { value: 'up', label: 'Pembulatan ke Atas (Ceil)' },
   { value: 'down', label: 'Pembulatan ke Bawah (Floor)' },
 ] as const
+
+const pricingMethodOptions = [
+  { value: 'markup', label: 'Markup (% dari HPP) — Direkomendasikan' },
+  { value: 'margin', label: 'Target Gross Margin (% dari Harga Jual)' },
+] as const
+
+const pricingSimulation = computed(() => {
+  const sampleCost = 10000
+  const price = calculateSellingPriceFromCost(
+    sampleCost,
+    Number(profileForm.default_pricing_percent),
+    profileForm.default_pricing_method,
+    profileForm.default_price_rounding_step,
+  )
+  if (price === null) return null
+  const summary = computeProfitSummary(sampleCost, price)
+  return { sampleCost, price, summary }
+})
+
+const idrFormatter = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 0,
+})
 
 // Document Series state
 const seriesLoading = ref(true)
@@ -241,6 +279,16 @@ function hydrateProfile(data: GeneralSettingData) {
   profileForm.fiscal_year_start_month = Number(data.fiscal_year_start_month || 1)
   profileForm.currency_decimal_places = data.currency_decimal_places === 2 ? 2 : 0
   profileForm.rounding_mode = data.rounding_mode || 'nearest'
+  profileForm.default_pricing_method = data.default_pricing_method === 'margin' ? 'margin' : 'markup'
+  profileForm.default_pricing_percent = Number(data.default_pricing_percent ?? 25)
+  profileForm.default_price_rounding_step = ([0, 100, 500, 1000].includes(Number(data.default_price_rounding_step))
+    ? Number(data.default_price_rounding_step)
+    : 500) as DefaultPriceRoundingStep
+  setMerchantPricingDefaults({
+    method: profileForm.default_pricing_method,
+    percent: profileForm.default_pricing_percent,
+    roundingStep: profileForm.default_price_rounding_step,
+  })
 }
 
 async function fetchProfile() {
@@ -268,6 +316,13 @@ async function saveProfile() {
     formErrors.value.email = 'Email merchant wajib diisi.'
     return
   }
+  if (
+    profileForm.default_pricing_method === 'margin' &&
+    Number(profileForm.default_pricing_percent) >= 100
+  ) {
+    formErrors.value.default_pricing_percent = 'Target margin default harus kurang dari 100%.'
+    return
+  }
 
   profileSaving.value = true
   try {
@@ -287,6 +342,9 @@ async function saveProfile() {
       fiscal_year_start_month: profileForm.fiscal_year_start_month,
       currency_decimal_places: profileForm.currency_decimal_places,
       rounding_mode: profileForm.rounding_mode,
+      default_pricing_method: profileForm.default_pricing_method,
+      default_pricing_percent: Number(profileForm.default_pricing_percent || 0),
+      default_price_rounding_step: profileForm.default_price_rounding_step,
     })
     hydrateProfile(updated)
     toast.success('Pengaturan umum merchant berhasil disimpan.')
@@ -722,6 +780,90 @@ onMounted(() => {
                 </Select>
                 <FieldError v-if="formErrors.rounding_mode">{{ formErrors.rounding_mode }}</FieldError>
               </Field>
+            </div>
+          </section>
+
+          <!-- Subsection: Standar Perhitungan Harga Jual Produk -->
+          <section class="space-y-4 border-t pt-6">
+            <div>
+              <h3 class="text-sm font-semibold text-foreground">Standar Perhitungan Harga Jual Produk</h3>
+              <p class="text-xs text-muted-foreground">
+                Menjadi nilai awal kalkulator harga jual pada form produk &amp; satuan tambahan untuk seluruh staf merchant ini. Harga tetap dapat diedit manual per produk.
+              </p>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-3">
+              <Field :data-invalid="!!formErrors.default_pricing_method" class="sm:col-span-3 md:col-span-1">
+                <FieldLabel required>Metode Default</FieldLabel>
+                <Select
+                  :model-value="profileForm.default_pricing_method"
+                  :disabled="!canUpdate || profileSaving"
+                  @update:model-value="(val) => { profileForm.default_pricing_method = String(val) as DefaultPricingMethod }"
+                >
+                  <SelectTrigger class="w-full" :aria-invalid="!!formErrors.default_pricing_method">
+                    <SelectValue placeholder="Pilih metode..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="opt in pricingMethodOptions" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldError v-if="formErrors.default_pricing_method">{{ formErrors.default_pricing_method }}</FieldError>
+              </Field>
+
+              <Field :data-invalid="!!formErrors.default_pricing_percent">
+                <FieldLabel required>
+                  {{ profileForm.default_pricing_method === 'markup' ? 'Markup Default (%)' : 'Target Margin Default (%)' }}
+                </FieldLabel>
+                <div class="relative">
+                  <Input
+                    :model-value="String(profileForm.default_pricing_percent)"
+                    type="number"
+                    min="0"
+                    :max="profileForm.default_pricing_method === 'margin' ? '99.9' : '1000'"
+                    step="0.5"
+                    class="pr-8 tabular-nums"
+                    :disabled="!canUpdate || profileSaving"
+                    :aria-invalid="!!formErrors.default_pricing_percent"
+                    @update:model-value="(val) => { profileForm.default_pricing_percent = val === '' ? 0 : Number(val) }"
+                  />
+                  <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                </div>
+                <FieldError v-if="formErrors.default_pricing_percent">{{ formErrors.default_pricing_percent }}</FieldError>
+              </Field>
+
+              <Field :data-invalid="!!formErrors.default_price_rounding_step">
+                <FieldLabel required>Pembulatan Harga Default</FieldLabel>
+                <Select
+                  :model-value="String(profileForm.default_price_rounding_step)"
+                  :disabled="!canUpdate || profileSaving"
+                  @update:model-value="(val) => { profileForm.default_price_rounding_step = Number(val) as DefaultPriceRoundingStep }"
+                >
+                  <SelectTrigger class="w-full" :aria-invalid="!!formErrors.default_price_rounding_step">
+                    <SelectValue placeholder="Pilih pembulatan..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="opt in ROUNDING_STEP_OPTIONS" :key="opt.value" :value="String(opt.value)">
+                      {{ opt.label }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldError v-if="formErrors.default_price_rounding_step">{{ formErrors.default_price_rounding_step }}</FieldError>
+              </Field>
+            </div>
+
+            <div
+              v-if="pricingSimulation && pricingSimulation.summary"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"
+            >
+              <span>
+                Simulasi: HPP <strong class="tabular-nums">{{ idrFormatter.format(pricingSimulation.sampleCost) }}</strong>
+                → Harga Jual <strong class="tabular-nums">{{ idrFormatter.format(pricingSimulation.price) }}</strong>
+              </span>
+              <span class="tabular-nums text-emerald-700 dark:text-emerald-400">
+                Profit {{ idrFormatter.format(pricingSimulation.summary.profit) }} · Margin {{ pricingSimulation.summary.marginPercent.toFixed(1) }}%
+              </span>
             </div>
           </section>
         </form>
