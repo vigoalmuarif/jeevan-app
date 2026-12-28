@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRightLeft } from '@lucide/vue'
+import {
+  ArrowDataTransferHorizontalIcon,
+  ArrowLeftRightIcon,
+  InformationCircleIcon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldError, FieldLabel } from '@/components/ui/field'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
   NumberField,
@@ -13,7 +18,14 @@ import {
   NumberFieldIncrement,
   NumberFieldInput,
 } from '@/components/ui/number-field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import ServerComboBox from '@/components/server-combobox/ServerComboBox.vue'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
 import type {
@@ -79,7 +91,6 @@ const itemBranchIds = computed(() => {
   return selectedBranchId.value ? [Number(selectedBranchId.value)] : []
 })
 
-// Hanya lokasi yang berbagi cabang yang sama
 const branchWarehouses = computed(() => {
   const bIds = itemBranchIds.value
   if (bIds.length === 0) return []
@@ -107,7 +118,7 @@ const estimatedBaseQty = computed(() => {
 
 function roleLabel(wh: WarehouseStockOptionWarehouse): string {
   const role = wh.warehouse_role ?? 'backroom'
-  return WAREHOUSE_ROLE_META[role]?.label ?? 'Gudang Cabang'
+  return WAREHOUSE_ROLE_META[role]?.shortLabel ?? 'Gudang'
 }
 
 function swapDirection() {
@@ -181,7 +192,6 @@ async function initForm() {
 
   const item = props.stockItem
   if (!item) {
-    // Mode standalone (dari tombol header Isi Ulang Outlet)
     const eligible = multiLocationBranches.value
     const preferred = props.defaultBranchId && eligible.some(b => String(b.id) === props.defaultBranchId)
       ? props.defaultBranchId
@@ -197,8 +207,6 @@ async function initForm() {
   const currentId = String(item.warehouse_id)
   const other = siblings.find(w => String(w.id) !== currentId)
 
-  // Default cerdas: jika dibuka dari Stok Outlet (POS) -> isi dari Gudang Cabang ke Outlet.
-  // Jika dibuka dari Gudang Cabang -> kirim dari Gudang Cabang ke Stok Outlet (POS).
   if (item.warehouse_role === 'pos_primary') {
     const backroom = siblings.find(w => String(w.id) !== currentId && w.warehouse_role === 'backroom') ?? other
     fromWarehouseId.value = backroom ? String(backroom.id) : ''
@@ -292,176 +300,241 @@ async function handleSubmit() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
-      <DialogHeader class="shrink-0 border-b px-6 py-4 pr-12">
-        <DialogTitle class="flex items-center gap-2 text-base font-semibold">
-          <ArrowRightLeft class="size-4 text-primary" />
-          Isi Ulang Outlet (Dalam Cabang)
-        </DialogTitle>
-        <DialogDescription v-if="stockItem" class="text-xs">
-          <strong>{{ stockItem.product_name }}</strong>
-          <span v-if="stockItem.variant_name"> · {{ stockItem.variant_name }}</span>
-          <span class="tabular-nums"> ({{ stockItem.sku }})</span>
-        </DialogDescription>
-        <DialogDescription v-else class="text-xs">
-          Pindahkan stok cepat 1-langkah dari Gudang Cabang ke Stok Outlet (POS) dalam cabang yang sama.
-        </DialogDescription>
+    <DialogContent class="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <DialogHeader class="shrink-0 border-b bg-muted/20 px-6 py-4 pr-12">
+        <div class="flex items-center gap-3">
+          <div class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/10 text-primary">
+            <HugeiconsIcon :icon="ArrowDataTransferHorizontalIcon" class="size-4" aria-hidden="true" />
+          </div>
+          <div class="flex flex-col gap-0.5 text-left">
+            <DialogTitle class="text-base font-semibold leading-tight">
+              Isi Ulang Outlet
+            </DialogTitle>
+            <DialogDescription class="text-xs">
+              Pindahkan stok 1-langkah antar lokasi dalam cabang yang sama.
+            </DialogDescription>
+          </div>
+        </div>
       </DialogHeader>
 
       <form class="flex min-h-0 flex-1 flex-col overflow-hidden" @submit.prevent="handleSubmit">
-        <div class="flex-1 space-y-4 overflow-y-auto px-6 py-4">
-          <Field v-if="isStandaloneMode">
-            <FieldLabel required>Cabang</FieldLabel>
-            <Select v-model="selectedBranchId">
-              <SelectTrigger class="h-9 w-full text-xs">
-                <SelectValue placeholder="Pilih cabang..." />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="b in multiLocationBranches" :key="b.id" :value="String(b.id)">
-                  {{ b.name }}{{ b.code ? ` (${b.code})` : '' }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-            <Field>
-              <FieldLabel required>Dari Lokasi (Asal)</FieldLabel>
-              <Select v-model="fromWarehouseId">
-                <SelectTrigger class="h-9 w-full text-xs">
-                  <SelectValue placeholder="Pilih asal" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="w in branchWarehouses" :key="w.id" :value="String(w.id)">
-                    {{ w.name }} — {{ roleLabel(w) }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              class="size-9 shrink-0"
-              title="Tukar arah asal & tujuan"
-              @click="swapDirection"
-            >
-              <ArrowRightLeft class="size-4" />
-            </Button>
-
-            <Field>
-              <FieldLabel required>Ke Lokasi (Tujuan)</FieldLabel>
-              <Select v-model="toWarehouseId">
-                <SelectTrigger class="h-9 w-full text-xs">
-                  <SelectValue placeholder="Pilih tujuan" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="w in branchWarehouses" :key="w.id" :value="String(w.id)">
-                    {{ w.name }} — {{ roleLabel(w) }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-
-          <Field v-if="isStandaloneMode">
-            <FieldLabel required>Produk / Varian</FieldLabel>
-            <ServerComboBox
-              :key="`qr-prod-${fromWarehouseId}-${toWarehouseId}`"
-              v-model="selectedVariantSelection"
-              :fetcher="searchProductOptions"
-              value-key="product_variant_id"
-              label-key="label"
-              :disabled="!fromWarehouseId"
-              class="w-full"
-              placeholder="Cari nama produk atau SKU di lokasi asal..."
-              search-placeholder="Ketik nama produk atau SKU..."
-              @select="(opt) => onProductSelected(opt as StockTransferProductOption | null)"
-            />
-            <div v-if="selectedProductOption" class="mt-1 flex flex-wrap gap-2 text-[11px] text-muted-foreground tabular-nums">
-              <span>
-                Stok Asal: <strong class="text-foreground">{{ qtyFormat.format(Number(selectedProductOption.source_stock_quantity ?? 0)) }}</strong>
-              </span>
-              <span v-if="selectedProductOption.destination_stock_quantity !== null">
-                · Stok Tujuan: <strong class="text-foreground">{{ qtyFormat.format(Number(selectedProductOption.destination_stock_quantity ?? 0)) }}</strong>
+        <div class="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          <!-- Context Product Banner (when triggered from a specific row) -->
+          <div
+            v-if="stockItem"
+            class="flex items-center justify-between gap-3 rounded-xl border bg-muted/25 px-4 py-3"
+          >
+            <div class="flex min-w-0 flex-col gap-0.5">
+              <div class="flex items-center gap-1.5">
+                <span class="truncate text-sm font-semibold text-foreground">{{ stockItem.product_name }}</span>
+                <Badge v-if="stockItem.variant_name" variant="secondary" class="shrink-0 text-[10px]">
+                  {{ stockItem.variant_name }}
+                </Badge>
+              </div>
+              <span class="text-xs text-muted-foreground tabular-nums">
+                SKU {{ stockItem.sku }} · {{ stockItem.warehouse_name }}
               </span>
             </div>
-          </Field>
+            <div class="shrink-0 text-right tabular-nums">
+              <p class="text-[11px] text-muted-foreground">Stok saat ini</p>
+              <p class="text-sm font-semibold text-foreground">
+                {{ qtyFormat.format(stockItem.quantity) }}
+                <span class="text-xs font-normal text-muted-foreground">{{ baseUnitLabel }}</span>
+              </p>
+            </div>
+          </div>
 
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel required>Satuan</FieldLabel>
-              <Select v-if="units.length > 0" v-model="selectedUnitId" :disabled="loadingUnits || !activeVariantId">
-                <SelectTrigger class="h-9 w-full text-xs">
-                  <SelectValue placeholder="Pilih satuan" />
+          <FieldGroup class="gap-4">
+            <!-- Branch Selector (Standalone Mode) -->
+            <Field v-if="isStandaloneMode">
+              <FieldLabel required>Cabang</FieldLabel>
+              <Select v-model="selectedBranchId">
+                <SelectTrigger class="h-9 w-full text-sm">
+                  <SelectValue placeholder="Pilih cabang..." />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem v-for="u in units" :key="u.unit_id" :value="String(u.unit_id)">
-                    {{ u.unit_name }} ({{ u.unit_code }})
-                    <span v-if="!u.is_base"> · {{ qtyFormat.format(u.conversion_value) }} {{ baseUnitLabel }}</span>
-                  </SelectItem>
+                  <SelectGroup>
+                    <SelectItem v-for="b in multiLocationBranches" :key="b.id" :value="String(b.id)">
+                      {{ b.name }}{{ b.code ? ` (${b.code})` : '' }}
+                    </SelectItem>
+                  </SelectGroup>
                 </SelectContent>
               </Select>
-              <Input v-else :model-value="baseUnitLabel" class="h-9 text-xs" disabled />
             </Field>
 
-            <Field>
-              <FieldLabel required for="quick-restock-qty">Jumlah</FieldLabel>
-              <NumberField
-                id="quick-restock-qty"
-                :model-value="unitQuantity"
-                :min="0.0001"
-                :step="1"
-                :step-snapping="false"
-                :format-options="{ maximumFractionDigits: 4 }"
-                locale="id-ID"
-                :disabled="!activeVariantId"
+            <!-- Structured Transfer Route Card -->
+            <div class="flex flex-col gap-3 rounded-xl border bg-muted/20 p-4">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-foreground">Rute Perpindahan</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-7 gap-1.5 bg-background px-2.5 text-xs"
+                  :disabled="branchWarehouses.length < 2"
+                  @click="swapDirection"
+                >
+                  <HugeiconsIcon :icon="ArrowLeftRightIcon" class="size-3.5" aria-hidden="true" />
+                  <span>Tukar Arah</span>
+                </Button>
+              </div>
+
+              <Field>
+                <FieldLabel required class="text-xs">Dari Lokasi (Asal)</FieldLabel>
+                <Select v-model="fromWarehouseId">
+                  <SelectTrigger class="h-9 w-full bg-background text-sm">
+                    <SelectValue placeholder="Pilih lokasi asal" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="w in branchWarehouses" :key="w.id" :value="String(w.id)">
+                        {{ w.name }} ({{ roleLabel(w) }})
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel required class="text-xs">Ke Lokasi (Tujuan)</FieldLabel>
+                <Select v-model="toWarehouseId">
+                  <SelectTrigger class="h-9 w-full bg-background text-sm">
+                    <SelectValue placeholder="Pilih lokasi tujuan" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="w in branchWarehouses" :key="w.id" :value="String(w.id)">
+                        {{ w.name }} ({{ roleLabel(w) }})
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+
+            <!-- Product Picker (Standalone Mode) -->
+            <Field v-if="isStandaloneMode">
+              <FieldLabel required>Produk / Varian</FieldLabel>
+              <ServerComboBox
+                :key="`qr-prod-${fromWarehouseId}-${toWarehouseId}`"
+                v-model="selectedVariantSelection"
+                :fetcher="searchProductOptions"
+                value-key="product_variant_id"
+                label-key="label"
+                :disabled="!fromWarehouseId"
                 class="w-full"
-                @update:model-value="(val) => { unitQuantity = val === undefined || Number.isNaN(val) ? undefined : val }"
+                placeholder="Cari nama produk atau SKU di lokasi asal..."
+                search-placeholder="Ketik nama produk atau SKU..."
+                @select="(opt) => onProductSelected(opt as StockTransferProductOption | null)"
+              />
+              <div
+                v-if="selectedProductOption"
+                class="mt-1.5 grid grid-cols-2 gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-xs tabular-nums"
               >
-                <NumberFieldContent class="bg-background">
-                  <NumberFieldDecrement />
-                  <NumberFieldInput placeholder="0" class="h-9 text-xs font-medium tabular-nums" />
-                  <NumberFieldIncrement />
-                </NumberFieldContent>
-              </NumberField>
+                <div class="flex flex-col gap-0.5">
+                  <span class="text-[11px] text-muted-foreground">Stok di Asal</span>
+                  <span class="font-semibold text-foreground">
+                    {{ qtyFormat.format(Number(selectedProductOption.source_stock_quantity ?? 0)) }} {{ baseUnitLabel }}
+                  </span>
+                </div>
+                <div class="flex flex-col gap-0.5 border-l pl-3">
+                  <span class="text-[11px] text-muted-foreground">Stok di Tujuan</span>
+                  <span class="font-semibold text-foreground">
+                    {{ selectedProductOption.destination_stock_quantity !== null
+                      ? `${qtyFormat.format(Number(selectedProductOption.destination_stock_quantity ?? 0))} ${baseUnitLabel}`
+                      : '—' }}
+                  </span>
+                </div>
+              </div>
             </Field>
+
+            <!-- Unit & Quantity Grid -->
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel required>Satuan</FieldLabel>
+                <Select v-if="units.length > 0" v-model="selectedUnitId" :disabled="loadingUnits || !activeVariantId">
+                  <SelectTrigger class="h-9 w-full text-sm">
+                    <SelectValue placeholder="Pilih satuan" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="u in units" :key="u.unit_id" :value="String(u.unit_id)">
+                        {{ u.unit_name }} ({{ u.unit_code }})
+                        <span v-if="!u.is_base"> · {{ qtyFormat.format(u.conversion_value) }} {{ baseUnitLabel }}</span>
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <Input v-else :model-value="baseUnitLabel" class="h-9 text-sm" disabled />
+              </Field>
+
+              <Field>
+                <FieldLabel required for="quick-restock-qty">Jumlah</FieldLabel>
+                <NumberField
+                  id="quick-restock-qty"
+                  :model-value="unitQuantity"
+                  :min="0.0001"
+                  :step="1"
+                  :step-snapping="false"
+                  :format-options="{ maximumFractionDigits: 4 }"
+                  locale="id-ID"
+                  :disabled="!activeVariantId"
+                  class="w-full"
+                  @update:model-value="(val) => { unitQuantity = val === undefined || Number.isNaN(val) ? undefined : val }"
+                >
+                  <NumberFieldContent class="bg-background">
+                    <NumberFieldDecrement />
+                    <NumberFieldInput placeholder="0" class="h-9 text-sm font-medium tabular-nums" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+              </Field>
+            </div>
+
+            <!-- Conversion Summary Strip -->
+            <div class="flex items-center justify-between gap-2 rounded-lg border bg-primary/5 px-3.5 py-2.5 text-xs">
+              <span class="text-muted-foreground">Total dipindahkan (satuan dasar)</span>
+              <span class="font-semibold text-primary tabular-nums">
+                {{ qtyFormat.format(estimatedBaseQty) }} {{ baseUnitLabel }}
+              </span>
+            </div>
+
+            <!-- Notes -->
+            <Field>
+              <FieldLabel for="quick-restock-notes">Catatan (opsional)</FieldLabel>
+              <Input
+                id="quick-restock-notes"
+                v-model="notes"
+                placeholder="Mis. Isi ulang stok outlet shift pagi"
+                maxlength="255"
+                class="h-9 text-sm"
+              />
+            </Field>
+          </FieldGroup>
+
+          <div class="flex items-start gap-2 rounded-lg bg-muted/35 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+            <HugeiconsIcon :icon="InformationCircleIcon" class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>
+              Langsung mencatat <strong>Transfer Stok (Diterima)</strong> beserta mutasi keluar &amp; masuk dengan HPP Moving Average otomatis.
+            </span>
           </div>
-
-          <div class="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2 text-xs">
-            <span class="text-muted-foreground">Total dipindahkan (satuan dasar):</span>
-            <Badge variant="secondary" class="tabular-nums">
-              {{ qtyFormat.format(estimatedBaseQty) }} {{ baseUnitLabel }}
-            </Badge>
-          </div>
-
-          <Field>
-            <FieldLabel for="quick-restock-notes">Catatan (opsional)</FieldLabel>
-            <Input
-              id="quick-restock-notes"
-              v-model="notes"
-              placeholder="Mis. Isi ulang stok outlet dari gudang cabang shift pagi"
-              maxlength="255"
-              class="h-9 text-xs"
-            />
-          </Field>
-
-          <p class="text-[11px] leading-relaxed text-muted-foreground">
-            Perpindahan 1-langkah ini langsung mencatat dokumen <strong>Transfer Stok (Diterima)</strong> beserta mutasi keluar &amp; masuk dengan HPP Moving Average terbawa otomatis. Untuk pengiriman antar-cabang atau dari Gudang Pusat, gunakan <strong>Permintaan Stok</strong> / <strong>Transfer Stok</strong>.
-          </p>
 
           <FieldError v-if="errorMessage">{{ errorMessage }}</FieldError>
         </div>
 
-        <DialogFooter class="mx-0 mb-0 shrink-0 border-t bg-muted/20 px-6 py-4">
-          <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="open = false">
+        <div class="flex shrink-0 items-center justify-end gap-2.5 border-t bg-muted/25 px-6 py-3.5">
+          <Button type="button" variant="outline" size="sm" class="h-9 px-4" :disabled="submitting" @click="open = false">
             Batal
           </Button>
-          <Button type="submit" size="sm" :disabled="submitting || branchWarehouses.length < 2 || !activeVariantId">
+          <Button
+            type="submit"
+            size="sm"
+            class="h-9 px-4"
+            :disabled="submitting || branchWarehouses.length < 2 || !activeVariantId"
+          >
             {{ submitting ? 'Memproses...' : 'Pindahkan Sekarang' }}
           </Button>
-        </DialogFooter>
+        </div>
       </form>
     </DialogContent>
   </Dialog>

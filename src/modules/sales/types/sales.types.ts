@@ -461,6 +461,16 @@ export interface SalesChannelSummaryItem {
   total: number
 }
 
+export interface SalesTransactionSummary {
+  total_transactions: number
+  completed_count: number
+  voided_count: number
+  total_sales: number
+  average_transaction: number
+  total_discount: number
+  voided_amount: number
+}
+
 export interface CashierShiftSummary {
   completed_transactions: number
   voided_transactions: number
@@ -690,6 +700,17 @@ export interface PaginatedMeta {
 export type SalesReturnStatus = 'completed' | 'voided'
 export type SalesReturnType = 'refund' | 'exchange'
 export type ReturnFeeBearer = 'customer' | 'merchant'
+
+export interface SalesReturnSummary {
+  total_returns: number
+  completed_count: number
+  voided_count: number
+  refund_count: number
+  exchange_count: number
+  total_refund: number
+  total_exchange: number
+  voided_amount: number
+}
 
 export interface SalesReturnExchangeItem {
   id: number

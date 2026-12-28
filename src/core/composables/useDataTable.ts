@@ -17,6 +17,7 @@ interface UseDataTableOptions<T> {
   endpoint: string
   columns: MaybeRefOrGetter<ColumnDef<T, any>[]>
   initialPerPage?: number
+  initialColumnVisibility?: VisibilityState
   filters?: DataTableFilterDef[]
   extraParams?: MaybeRefOrGetter<Record<string, unknown>>
   onResponse?: (response: ServerTableResponse<T> & Record<string, unknown>) => void
@@ -35,7 +36,7 @@ export function useDataTable<T>(options: UseDataTableOptions<T>) {
     pageSize: options.initialPerPage ?? 15,
   })
   const sorting = ref<SortingState>([])
-  const columnVisibility = ref<VisibilityState>({})
+  const columnVisibility = ref<VisibilityState>({ ...(options.initialColumnVisibility ?? {}) })
 
   let activeController: AbortController | null = null
   let requestSeq = 0

@@ -1,12 +1,34 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Alert02Icon, WarehouseIcon } from '@hugeicons/core-free-icons'
+import type { Table } from '@tanstack/vue-table'
+import {
+  Alert02Icon,
+  ArrowDataTransferHorizontalIcon,
+  Download04Icon,
+  FilterHorizontalIcon,
+  Layers01Icon,
+  PackageIcon,
+  PackageOutOfStockIcon,
+  Store01Icon,
+  TradeDownIcon,
+  Wallet01Icon,
+  WarehouseIcon,
+} from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
-import { AlertTriangle, ArrowRightLeft, Boxes, Download, Layers, PackageX, Store, TrendingDown, Wallet } from '@lucide/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import DataTable from '@/components/data-table/DataTable.vue'
 import DataTablePagination from '@/components/data-table/DataTablePagination.vue'
@@ -22,6 +44,7 @@ import type {
   WarehouseStockSummary,
 } from '@/core/types/warehouse-stock.types'
 import { normalizeError } from '@/lib/errors'
+import { cn } from '@/lib/utils'
 import { toast } from 'vue-sonner'
 import { createConsolidatedStockColumns, createWarehouseStockColumns } from '../../config/warehouse-stock-columns'
 import { warehouseStockService } from '../../services/warehouse-stock.service'
@@ -148,6 +171,22 @@ const filters: DataTableFilterDef[] = [
   },
 ]
 
+const advancedFilterCount = computed(() => {
+  let count = 0
+  if (productTypeFilter.value) count += 1
+  if (warehouseRoleFilter.value) count += 1
+  if (categoryFilter.value) count += 1
+  if (viewMode.value === 'per_warehouse' && includeUnstocked.value) count += 1
+  return count
+})
+
+function resetAdvancedFilters() {
+  productTypeFilter.value = undefined
+  warehouseRoleFilter.value = undefined
+  categoryFilter.value = undefined
+  includeUnstocked.value = false
+}
+
 function hasSiblingInBranch(row: WarehouseStockListItem): boolean {
   const rowBranchIds = row.branches?.length
     ? row.branches.map(b => b.id)
@@ -216,6 +255,7 @@ const {
 } = useDataTable<WarehouseStockListItem>({
   endpoint: '/warehouse-stocks',
   columns: perWarehouseColumns,
+  initialColumnVisibility: { last_mutated_at: false },
   filters,
   extraParams: computed(() => (includeUnstocked.value ? { include_unstocked: 1 } : {})),
 })
@@ -233,14 +273,15 @@ const {
   filters,
 })
 
-// Sinkronkan search antara kedua mode tampilan
 watch(search, (val) => {
   if (consolidatedSearch.value !== val) {
     consolidatedSearch.value = val
   }
 })
 
-const activeTable = computed(() => (viewMode.value === 'consolidated' ? consolidatedTable : perWarehouseTable))
+const activeTable = computed<Table<unknown>>(() =>
+  (viewMode.value === 'consolidated' ? consolidatedTable : perWarehouseTable) as Table<unknown>,
+)
 const activeLoading = computed(() => (viewMode.value === 'consolidated' ? consolidatedLoading.value : perWarehouseLoading.value))
 const activeTotal = computed(() => (viewMode.value === 'consolidated' ? consolidatedTotal.value : perWarehouseTotal.value))
 const activeFailed = computed(() => (viewMode.value === 'consolidated' ? consolidatedFailed.value : perWarehouseFailed.value))
@@ -280,6 +321,11 @@ function handleBranchChange(value: unknown) {
       warehouseFilter.value = undefined
     }
   }
+}
+
+function handleClearAll() {
+  clearAllFilters()
+  includeUnstocked.value = false
 }
 
 function toggleStatusCard(status?: string) {
@@ -372,181 +418,251 @@ onMounted(() => {
 
 <template>
   <main class="flex flex-col gap-6">
-    <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div class="flex items-start gap-3">
-        <div class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <HugeiconsIcon :icon="WarehouseIcon" aria-hidden="true" />
+    <!-- Page Header -->
+    <header class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex items-start gap-3.5">
+        <div class="flex size-11 shrink-0 items-center justify-center rounded-xl border border-primary/15 bg-primary/10 text-primary shadow-2xs">
+          <HugeiconsIcon :icon="WarehouseIcon" class="size-5" aria-hidden="true" />
         </div>
-        <div class="flex flex-col gap-1">
-          <h1 class="text-2xl font-semibold tracking-tight">Stok Produk</h1>
+        <div class="flex flex-col gap-0.5">
+          <h1 class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+            Stok Produk
+          </h1>
           <p class="text-sm text-muted-foreground">
-            Pantau saldo Stok Outlet (POS), Gudang Cabang, Gudang Pusat (DC), barang in-transit, PO terbuka, dan batas reorder.
+            Pantau posisi stok outlet, gudang cabang, barang masuk, dan valuasi persediaan secara real-time.
           </p>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2.5">
-        <Button
-          v-if="canQuickRestock && hasMultiLocationBranch"
-          variant="default"
-          size="sm"
-          class="h-8 gap-1.5"
-          @click="openStandaloneQuickRestock"
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Segmented View Mode Switcher -->
+        <div
+          role="group"
+          aria-label="Mode tampilan stok"
+          class="inline-flex items-center rounded-lg border bg-muted/50 p-0.5"
         >
-          <ArrowRightLeft class="size-3.5" /> Isi Ulang Outlet
-        </Button>
-
-        <div class="inline-flex items-center rounded-lg border bg-muted/40 p-0.5">
-          <Button
-            :variant="viewMode === 'per_warehouse' ? 'default' : 'ghost'"
-            size="sm"
-            class="h-7 px-2.5 text-xs gap-1.5"
+          <button
+            type="button"
+            :class="cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all cursor-pointer',
+              viewMode === 'per_warehouse'
+                ? 'bg-background text-foreground shadow-2xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )"
             @click="viewMode = 'per_warehouse'"
           >
-            <Store class="size-3.5" /> Per Lokasi
-          </Button>
-          <Button
-            :variant="viewMode === 'consolidated' ? 'default' : 'ghost'"
-            size="sm"
-            class="h-7 px-2.5 text-xs gap-1.5"
+            <HugeiconsIcon :icon="Store01Icon" class="size-3.5" aria-hidden="true" />
+            <span>Per Lokasi</span>
+          </button>
+          <button
+            type="button"
+            :class="cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all cursor-pointer',
+              viewMode === 'consolidated'
+                ? 'bg-background text-foreground shadow-2xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )"
             @click="viewMode = 'consolidated'"
           >
-            <Layers class="size-3.5" /> Ringkasan Produk
-          </Button>
+            <HugeiconsIcon :icon="Layers01Icon" class="size-3.5" aria-hidden="true" />
+            <span>Ringkasan</span>
+          </button>
         </div>
 
         <Button
           variant="outline"
           size="sm"
-          class="h-8 gap-1.5"
+          class="h-9 gap-1.5"
           :disabled="exporting || activeLoading"
           @click="handleExportCsv"
         >
-          <Download class="size-3.5" />
-          {{ exporting ? 'Mengekspor...' : 'Export CSV' }}
+          <HugeiconsIcon :icon="Download04Icon" class="size-4" aria-hidden="true" />
+          <span>{{ exporting ? 'Mengekspor...' : 'Export CSV' }}</span>
+        </Button>
+
+        <Button
+          v-if="canQuickRestock && hasMultiLocationBranch"
+          variant="default"
+          size="sm"
+          class="h-9 gap-1.5 shadow-2xs"
+          @click="openStandaloneQuickRestock"
+        >
+          <HugeiconsIcon :icon="ArrowDataTransferHorizontalIcon" class="size-4" aria-hidden="true" />
+          <span>Isi Ulang Outlet</span>
         </Button>
       </div>
     </header>
 
-    <!-- KPI Summary Cards -->
+    <!-- KPI Summary Strip -->
     <section
       aria-label="Ringkasan kesehatan stok"
-      class="grid gap-3 sm:grid-cols-2"
-      :class="canViewCost ? 'lg:grid-cols-5' : 'lg:grid-cols-4'"
+      :class="cn('grid gap-3.5 sm:grid-cols-2', canViewCost ? 'xl:grid-cols-5' : 'lg:grid-cols-4')"
     >
       <button
         type="button"
-        class="rounded-xl border bg-card p-4 text-left transition hover:border-primary/50"
-        :class="!stockStatusFilter ? 'ring-1 ring-primary/40 border-primary/50' : ''"
+        :class="cn(
+          'group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all cursor-pointer hover:border-primary/40 hover:bg-accent/25',
+          !stockStatusFilter && 'border-primary/40 ring-1 ring-primary/20',
+        )"
         @click="toggleStatusCard(undefined)"
       >
-        <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{{ viewMode === 'consolidated' ? 'Total Varian' : 'Total Baris Stok' }}</span>
-          <Boxes class="size-4 text-primary" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">
+            {{ viewMode === 'consolidated' ? 'Total Varian' : 'Total Item Stok' }}
+          </span>
+          <span class="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <HugeiconsIcon :icon="PackageIcon" class="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p class="mt-2 text-2xl font-bold tabular-nums">
-          {{ viewMode === 'consolidated'
-            ? formattedTotal
-            : (summary ? numberFormat.format(summary.total_records) : (summaryLoading ? '…' : formattedTotal)) }}
-        </p>
-        <p class="mt-0.5 text-[11px] text-muted-foreground">Klik untuk tampilkan semua</p>
+        <div class="mt-3 flex flex-col gap-0.5">
+          <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+            {{ viewMode === 'consolidated'
+              ? formattedTotal
+              : (summary ? numberFormat.format(summary.total_records) : (summaryLoading ? '…' : formattedTotal)) }}
+          </p>
+          <p class="text-[11px] text-muted-foreground">
+            Tampilkan semua baris
+          </p>
+        </div>
       </button>
 
       <div
         v-if="canViewCost"
-        class="rounded-xl border bg-card p-4 text-left"
+        class="flex flex-col justify-between rounded-xl border bg-card p-4 text-left"
       >
-        <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>Total Nilai Persediaan</span>
-          <Wallet class="size-4 text-emerald-600" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">Nilai Persediaan</span>
+          <span class="flex size-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <HugeiconsIcon :icon="Wallet01Icon" class="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p class="mt-2 text-xl font-bold tabular-nums text-foreground truncate">
-          {{ summary?.total_stock_value !== null && summary?.total_stock_value !== undefined
-            ? currencyFormat.format(summary.total_stock_value)
-            : (summaryLoading ? '…' : '—') }}
-        </p>
-        <p class="mt-0.5 text-[11px] text-muted-foreground">Valuasi HPP Moving Average</p>
+        <div class="mt-3 flex flex-col gap-0.5">
+          <p class="truncate text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl">
+            {{ summary?.total_stock_value !== null && summary?.total_stock_value !== undefined
+              ? currencyFormat.format(summary.total_stock_value)
+              : (summaryLoading ? '…' : '—') }}
+          </p>
+          <p class="text-[11px] text-muted-foreground">
+            Valuasi HPP rata-rata
+          </p>
+        </div>
       </div>
 
       <button
         type="button"
-        class="rounded-xl border bg-card p-4 text-left transition hover:border-amber-400/70"
-        :class="stockStatusFilter === 'low_stock' ? 'ring-1 ring-amber-500 border-amber-500 bg-amber-500/5' : ''"
+        :class="cn(
+          'group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all cursor-pointer hover:border-amber-500/40 hover:bg-amber-500/5',
+          stockStatusFilter === 'low_stock' && 'border-amber-500/60 bg-amber-500/5 ring-1 ring-amber-500/30',
+        )"
         @click="toggleStatusCard('low_stock')"
       >
-        <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>Stok Menipis</span>
-          <TrendingDown class="size-4 text-amber-600" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">Stok Menipis</span>
+          <span class="flex size-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <HugeiconsIcon :icon="TradeDownIcon" class="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p class="mt-2 text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
-          {{ summary ? numberFormat.format(summary.low_stock_count) : (summaryLoading ? '…' : '0') }}
-        </p>
-        <p class="mt-0.5 text-[11px] text-muted-foreground">Di bawah batas minimum</p>
+        <div class="mt-3 flex flex-col gap-0.5">
+          <p class="text-2xl font-semibold tracking-tight text-amber-600 tabular-nums dark:text-amber-400">
+            {{ summary ? numberFormat.format(summary.low_stock_count) : (summaryLoading ? '…' : '0') }}
+          </p>
+          <p class="text-[11px] text-muted-foreground">
+            Di bawah batas minimum
+          </p>
+        </div>
       </button>
 
       <button
         type="button"
-        class="rounded-xl border bg-card p-4 text-left transition hover:border-rose-400/70"
-        :class="stockStatusFilter === 'out_of_stock' ? 'ring-1 ring-rose-500 border-rose-500 bg-rose-500/5' : ''"
+        :class="cn(
+          'group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all cursor-pointer hover:border-rose-500/40 hover:bg-rose-500/5',
+          stockStatusFilter === 'out_of_stock' && 'border-rose-500/60 bg-rose-500/5 ring-1 ring-rose-500/30',
+        )"
         @click="toggleStatusCard('out_of_stock')"
       >
-        <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>Stok Habis</span>
-          <PackageX class="size-4 text-rose-600" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">Stok Habis</span>
+          <span class="flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
+            <HugeiconsIcon :icon="PackageOutOfStockIcon" class="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p class="mt-2 text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
-          {{ summary ? numberFormat.format(summary.out_of_stock_count) : (summaryLoading ? '…' : '0') }}
-        </p>
-        <p class="mt-0.5 text-[11px] text-muted-foreground">Saldo 0 unit di lokasi</p>
+        <div class="mt-3 flex flex-col gap-0.5">
+          <p class="text-2xl font-semibold tracking-tight text-rose-600 tabular-nums dark:text-rose-400">
+            {{ summary ? numberFormat.format(summary.out_of_stock_count) : (summaryLoading ? '…' : '0') }}
+          </p>
+          <p class="text-[11px] text-muted-foreground">
+            Saldo 0 unit di lokasi
+          </p>
+        </div>
       </button>
 
       <button
         type="button"
-        class="rounded-xl border bg-card p-4 text-left transition hover:border-destructive/70"
-        :class="stockStatusFilter === 'negative' ? 'ring-1 ring-destructive border-destructive bg-destructive/5' : ''"
+        :class="cn(
+          'group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all cursor-pointer hover:border-destructive/40 hover:bg-destructive/5',
+          stockStatusFilter === 'negative' && 'border-destructive/60 bg-destructive/5 ring-1 ring-destructive/30',
+        )"
         @click="toggleStatusCard('negative')"
       >
-        <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>Stok Negatif</span>
-          <AlertTriangle class="size-4 text-destructive" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">Stok Negatif</span>
+          <span class="flex size-8 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+            <HugeiconsIcon :icon="Alert02Icon" class="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p class="mt-2 text-2xl font-bold tabular-nums text-destructive">
-          {{ summary ? numberFormat.format(summary.negative_stock_count) : (summaryLoading ? '…' : '0') }}
-        </p>
-        <p class="mt-0.5 text-[11px] text-muted-foreground">Perlu rekonsiliasi segera</p>
+        <div class="mt-3 flex flex-col gap-0.5">
+          <p class="text-2xl font-semibold tracking-tight text-destructive tabular-nums">
+            {{ summary ? numberFormat.format(summary.negative_stock_count) : (summaryLoading ? '…' : '0') }}
+          </p>
+          <p class="text-[11px] text-muted-foreground">
+            Perlu rekonsiliasi segera
+          </p>
+        </div>
       </button>
     </section>
 
-    <section aria-label="Daftar stok produk" class="flex flex-col gap-4">
+    <!-- Main Data Workspace -->
+    <section
+      aria-label="Daftar stok produk"
+      class="flex flex-col gap-4"
+    >
       <DataTableToolbar
         v-model:search="search"
         :table="activeTable"
         :filters="filters"
         :on-clear-filter="clearFilter"
-        :on-clear-all="clearAllFilters"
+        :on-clear-all="handleClearAll"
         :refresh="refreshStocks"
         :loading="activeLoading || optionsLoading"
       >
         <template #filters>
-          <Select v-model="productTypeFilter">
-            <SelectTrigger class="h-8 w-[140px]" aria-label="Filter jenis item">
-              <SelectValue placeholder="Semua jenis" />
+          <Select
+            :model-value="branchFilter"
+            :disabled="optionsLoading || optionsFailed"
+            @update:model-value="handleBranchChange"
+          >
+            <SelectTrigger class="h-8 w-[155px]" aria-label="Filter cabang">
+              <SelectValue placeholder="Semua cabang" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="product">Produk Jadi</SelectItem>
-              <SelectItem value="raw_material">Bahan Baku</SelectItem>
-              <SelectItem value="semi_finished">Setengah Jadi</SelectItem>
+              <SelectGroup>
+                <SelectItem v-for="branch in filterOptions.branches" :key="branch.id" :value="String(branch.id)">
+                  {{ branch.name }}
+                </SelectItem>
+              </SelectGroup>
             </SelectContent>
           </Select>
 
-          <Select v-if="hasPhysicalWarehouses" v-model="warehouseRoleFilter">
-            <SelectTrigger class="h-8 w-[165px]" aria-label="Filter peran lokasi">
-              <SelectValue placeholder="Semua peran lokasi" />
+          <Select v-model="warehouseFilter" :disabled="optionsLoading || optionsFailed">
+            <SelectTrigger class="h-8 w-[165px]" aria-label="Filter gudang">
+              <SelectValue placeholder="Semua lokasi" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="pos_primary">Stok Outlet (POS)</SelectItem>
-              <SelectItem value="backroom">Gudang Cabang</SelectItem>
-              <SelectItem value="distribution_center">Gudang Pusat (DC)</SelectItem>
+              <SelectGroup>
+                <SelectItem v-for="warehouse in visibleWarehouses" :key="warehouse.id" :value="String(warehouse.id)">
+                  {{ warehouse.name }}
+                </SelectItem>
+              </SelectGroup>
             </SelectContent>
           </Select>
 
@@ -555,73 +671,120 @@ onMounted(() => {
               <SelectValue placeholder="Semua status" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="in_stock">Aman / Tersedia</SelectItem>
-              <SelectItem value="low_stock">Menipis</SelectItem>
-              <SelectItem value="out_of_stock">Habis</SelectItem>
-              <SelectItem value="negative">Negatif</SelectItem>
-              <SelectItem value="overstock">Overstock</SelectItem>
-              <SelectItem value="unstocked">Belum Pernah Masuk</SelectItem>
+              <SelectGroup>
+                <SelectItem value="in_stock">Aman / Tersedia</SelectItem>
+                <SelectItem value="low_stock">Menipis</SelectItem>
+                <SelectItem value="out_of_stock">Habis</SelectItem>
+                <SelectItem value="negative">Negatif</SelectItem>
+                <SelectItem value="overstock">Overstock</SelectItem>
+                <SelectItem value="unstocked">Belum Pernah Masuk</SelectItem>
+              </SelectGroup>
             </SelectContent>
           </Select>
 
-          <Select
-            v-if="filterOptions.categories && filterOptions.categories.length > 0"
-            v-model="categoryFilter"
-            :disabled="optionsLoading || optionsFailed"
-          >
-            <SelectTrigger class="h-8 w-[155px]" aria-label="Filter kategori">
-              <SelectValue placeholder="Semua kategori" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="cat in filterOptions.categories" :key="cat.id" :value="String(cat.id)">
-                {{ cat.name }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+          <!-- Secondary Filters in Popover -->
+          <Popover>
+            <PopoverTrigger as-child>
+              <Button variant="outline" size="sm" class="h-8 gap-1.5">
+                <HugeiconsIcon :icon="FilterHorizontalIcon" class="size-3.5" aria-hidden="true" />
+                <span>Filter Lanjutan</span>
+                <Badge
+                  v-if="advancedFilterCount > 0"
+                  variant="secondary"
+                  class="h-4 min-w-4 rounded-full px-1 text-[10px] tabular-nums"
+                >
+                  {{ advancedFilterCount }}
+                </Badge>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" class="w-80 p-4">
+              <div class="flex flex-col gap-3.5">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-xs font-semibold text-foreground">Filter Lanjutan</h2>
+                  <Button
+                    v-if="advancedFilterCount > 0"
+                    variant="ghost"
+                    size="sm"
+                    class="h-6 px-2 text-[11px] text-muted-foreground"
+                    @click="resetAdvancedFilters"
+                  >
+                    Reset
+                  </Button>
+                </div>
 
-          <Select
-            :model-value="branchFilter"
-            :disabled="optionsLoading || optionsFailed"
-            @update:model-value="handleBranchChange"
-          >
-            <SelectTrigger class="h-8 w-[160px]" aria-label="Filter cabang">
-              <SelectValue placeholder="Semua cabang" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="branch in filterOptions.branches" :key="branch.id" :value="String(branch.id)">
-                {{ branch.name }} ({{ branch.code }})
-              </SelectItem>
-            </SelectContent>
-          </Select>
+                <div class="flex flex-col gap-3">
+                  <div class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium text-muted-foreground">Jenis Item</span>
+                    <Select v-model="productTypeFilter">
+                      <SelectTrigger class="h-8 w-full" aria-label="Filter jenis item">
+                        <SelectValue placeholder="Semua jenis item" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="product">Produk Jadi</SelectItem>
+                          <SelectItem value="raw_material">Bahan Baku</SelectItem>
+                          <SelectItem value="semi_finished">Setengah Jadi</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-          <Select v-model="warehouseFilter" :disabled="optionsLoading || optionsFailed">
-            <SelectTrigger class="h-8 w-[175px]" aria-label="Filter gudang">
-              <SelectValue placeholder="Semua lokasi" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="warehouse in visibleWarehouses" :key="warehouse.id" :value="String(warehouse.id)">
-                {{ warehouse.name }} ({{ warehouse.code }})
-              </SelectItem>
-            </SelectContent>
-          </Select>
+                  <div v-if="hasPhysicalWarehouses" class="flex flex-col gap-1.5">
+                    <span class="text-xs font-medium text-muted-foreground">Peran Lokasi</span>
+                    <Select v-model="warehouseRoleFilter">
+                      <SelectTrigger class="h-8 w-full" aria-label="Filter peran lokasi">
+                        <SelectValue placeholder="Semua peran lokasi" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="pos_primary">Stok Outlet (POS)</SelectItem>
+                          <SelectItem value="backroom">Gudang Cabang</SelectItem>
+                          <SelectItem value="distribution_center">Gudang Pusat (DC)</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div
+                    v-if="filterOptions.categories && filterOptions.categories.length > 0"
+                    class="flex flex-col gap-1.5"
+                  >
+                    <span class="text-xs font-medium text-muted-foreground">Kategori</span>
+                    <Select v-model="categoryFilter" :disabled="optionsLoading || optionsFailed">
+                      <SelectTrigger class="h-8 w-full" aria-label="Filter kategori">
+                        <SelectValue placeholder="Semua kategori" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem v-for="cat in filterOptions.categories" :key="cat.id" :value="String(cat.id)">
+                            {{ cat.name }}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <template v-if="viewMode === 'per_warehouse'">
+                  <Separator />
+                  <label class="flex items-start justify-between gap-3 cursor-pointer">
+                    <div class="flex flex-col gap-0.5">
+                      <span class="text-xs font-medium text-foreground">Tampilkan produk belum berstok</span>
+                      <span class="text-[11px] leading-snug text-muted-foreground">
+                        Sertakan produk katalog yang belum pernah memiliki mutasi masuk di lokasi terkait.
+                      </span>
+                    </div>
+                    <Switch v-model="includeUnstocked" class="mt-0.5 shrink-0" />
+                  </label>
+                </template>
+              </div>
+            </PopoverContent>
+          </Popover>
         </template>
       </DataTableToolbar>
 
-      <div
-        v-if="viewMode === 'per_warehouse'"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
-      >
-        <label class="flex items-center gap-2.5 cursor-pointer text-foreground font-medium">
-          <Switch v-model="includeUnstocked" />
-          <span>Tampilkan produk katalog belum berstok</span>
-        </label>
-        <span>
-          Menampilkan produk yang sudah di-assign ke cabang/lokasi namun belum pernah memiliki mutasi masuk (tanpa membuat baris kosong di database).
-        </span>
-      </div>
-
       <Alert v-if="optionsFailed" variant="destructive">
-        <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+        <HugeiconsIcon :icon="Alert02Icon" class="size-4" aria-hidden="true" />
         <AlertTitle>Filter cabang dan gudang gagal dimuat</AlertTitle>
         <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
           <span>Coba muat ulang pilihan filter.</span>
@@ -630,7 +793,7 @@ onMounted(() => {
       </Alert>
 
       <Alert v-if="activeFailed" variant="destructive">
-        <HugeiconsIcon :icon="Alert02Icon" aria-hidden="true" />
+        <HugeiconsIcon :icon="Alert02Icon" class="size-4" aria-hidden="true" />
         <AlertTitle>Daftar stok gagal dimuat</AlertTitle>
         <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
           <span>Periksa koneksi lalu coba muat ulang data.</span>

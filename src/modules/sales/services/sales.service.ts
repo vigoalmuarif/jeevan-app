@@ -27,6 +27,7 @@ import type {
   SalesReturn,
   SalesTransaction,
   SalesTransactionItemPayload,
+  SalesTransactionSummary,
   StoreSalesReturnPayload,
   StoreSalesTransactionPayload,
   TableMapResponse,
@@ -223,10 +224,16 @@ export const salesService = {
     date_to?: string
     page?: number
     per_page?: number
-  }): Promise<{ data: SalesTransaction[]; meta: PaginatedMeta; channel_summary?: SalesChannelSummaryItem[] }> {
+  }): Promise<{
+    data: SalesTransaction[]
+    meta: PaginatedMeta
+    summary?: SalesTransactionSummary
+    channel_summary?: SalesChannelSummaryItem[]
+  }> {
     const { data } = await api.get<{
       data: SalesTransaction[]
       meta: PaginatedMeta
+      summary?: SalesTransactionSummary
       channel_summary?: SalesChannelSummaryItem[]
     }>('/sales/transactions', {
       params,

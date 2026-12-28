@@ -363,82 +363,83 @@ onMounted(() => {
     </div>
 
     <!-- Filter Bar & Table -->
-    <div class="rounded-xl border bg-card shadow-xs">
-      <div class="p-4 border-b space-y-3">
-        <DataTableToolbar
-          v-model:search="search"
-          :table="table"
-          :filters="filters"
-          :on-clear-filter="clearFilter"
-          :on-clear-all="clearAllFilters"
-          :refresh="refreshAll"
-          :loading="loading || optionsLoading"
-        >
-          <template #filters>
-            <DateRangePicker
-              v-model:date-from="dateFromFilter"
-              v-model:date-to="dateToFilter"
-              placeholder="Rentang tanggal"
-              :presets="datePresets"
-              class="h-9 w-full md:w-[230px]"
-            />
+    <section aria-label="Daftar Stock Opname" class="flex flex-col gap-4">
+      <DataTableToolbar
+        v-model:search="search"
+        :table="table"
+        :filters="filters"
+        :on-clear-filter="clearFilter"
+        :on-clear-all="clearAllFilters"
+        :refresh="refreshAll"
+        :loading="loading || optionsLoading"
+      >
+        <template #filters>
+          <DateRangePicker
+            v-model:date-from="dateFromFilter"
+            v-model:date-to="dateToFilter"
+            placeholder="Rentang tanggal"
+            :presets="datePresets"
+            class="h-9 w-full md:w-[230px]"
+          />
 
-            <Select :model-value="statusFilter ?? '__all__'" @update:model-value="statusFilter = $event === '__all__' ? undefined : String($event)">
-              <SelectTrigger class="w-[155px] h-9">
-                <SelectValue placeholder="Semua Status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">Semua Status</SelectItem>
-                <SelectItem v-for="(meta, key) in OPNAME_STATUS_META" :key="key" :value="key">
-                  {{ meta.label }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+          <Select :model-value="statusFilter ?? '__all__'" @update:model-value="statusFilter = $event === '__all__' ? undefined : String($event)">
+            <SelectTrigger class="w-[155px] h-9">
+              <SelectValue placeholder="Semua Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Semua Status</SelectItem>
+              <SelectItem v-for="(meta, key) in OPNAME_STATUS_META" :key="key" :value="key">
+                {{ meta.label }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select :model-value="warehouseRoleFilter ?? '__all__'" @update:model-value="warehouseRoleFilter = $event === '__all__' ? undefined : String($event)">
-              <SelectTrigger class="w-[175px] h-9">
-                <SelectValue placeholder="Etalase / Gudang" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">Semua Peran Lokasi</SelectItem>
-                <SelectItem v-for="(meta, key) in WAREHOUSE_ROLE_META" :key="key" :value="key">
-                  {{ meta.label }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+          <Select :model-value="warehouseRoleFilter ?? '__all__'" @update:model-value="warehouseRoleFilter = $event === '__all__' ? undefined : String($event)">
+            <SelectTrigger class="w-[175px] h-9">
+              <SelectValue placeholder="Etalase / Gudang" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Semua Peran Lokasi</SelectItem>
+              <SelectItem v-for="(meta, key) in WAREHOUSE_ROLE_META" :key="key" :value="key">
+                {{ meta.label }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select v-if="options.branches.length > 0" :model-value="branchFilter ?? '__all__'" @update:model-value="branchFilter = $event === '__all__' ? undefined : String($event)">
-              <SelectTrigger class="w-[160px] h-9">
-                <SelectValue placeholder="Semua Cabang" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">Semua Cabang</SelectItem>
-                <SelectItem v-for="b in options.branches" :key="b.id" :value="String(b.id)">
-                  {{ b.name }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+          <Select v-if="options.branches.length > 0" :model-value="branchFilter ?? '__all__'" @update:model-value="branchFilter = $event === '__all__' ? undefined : String($event)">
+            <SelectTrigger class="w-[160px] h-9">
+              <SelectValue placeholder="Semua Cabang" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Semua Cabang</SelectItem>
+              <SelectItem v-for="b in options.branches" :key="b.id" :value="String(b.id)">
+                {{ b.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select :model-value="warehouseFilter ?? '__all__'" @update:model-value="warehouseFilter = $event === '__all__' ? undefined : String($event)">
-              <SelectTrigger class="w-[175px] h-9">
-                <SelectValue placeholder="Semua Lokasi" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">Semua Lokasi</SelectItem>
-                <SelectItem v-for="w in visibleWarehouses" :key="w.id" :value="String(w.id)">
-                  {{ w.name }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </template>
-        </DataTableToolbar>
-      </div>
+          <Select :model-value="warehouseFilter ?? '__all__'" @update:model-value="warehouseFilter = $event === '__all__' ? undefined : String($event)">
+            <SelectTrigger class="w-[175px] h-9">
+              <SelectValue placeholder="Semua Lokasi" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Semua Lokasi</SelectItem>
+              <SelectItem v-for="w in visibleWarehouses" :key="w.id" :value="String(w.id)">
+                {{ w.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </template>
+      </DataTableToolbar>
 
-      <div v-if="failedFetch" class="p-8 text-center space-y-3">
-        <HugeiconsIcon :icon="Alert02Icon" class="size-8 text-destructive mx-auto" />
-        <p class="text-sm font-medium">Gagal memuat data Stock Opname.</p>
-        <Button type="button" variant="outline" size="sm" @click="refreshAll">Muat Ulang</Button>
-      </div>
+      <Alert v-if="failedFetch" variant="destructive">
+        <HugeiconsIcon :icon="Alert02Icon" class="size-4" />
+        <AlertTitle>Gagal memuat data Stock Opname</AlertTitle>
+        <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+          <span>Periksa koneksi lalu coba muat ulang data.</span>
+          <Button type="button" variant="outline" size="sm" @click="refreshAll">Muat Ulang</Button>
+        </AlertDescription>
+      </Alert>
 
       <DataTable
         v-else
@@ -447,10 +448,8 @@ onMounted(() => {
         empty-text="Belum ada sesi Stock Opname. Buat sesi baru untuk menghitung stok fisik pada Etalase Outlet maupun Gudang."
       />
 
-      <div class="p-3 border-t">
-        <DataTablePagination :table="table" :total="total" />
-      </div>
-    </div>
+      <DataTablePagination :table="table" :total="total" />
+    </section>
 
     <StockOpnameCreateDialog
       v-model:open="showCreateDialog"
