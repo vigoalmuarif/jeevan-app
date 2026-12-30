@@ -7,8 +7,15 @@ import { productGroupRoutes } from "@/modules/product/routes/index.route";
 import { setupWizardRoutes } from "@/modules/setup-wizard/routes/setup-wizard.route";
 import { inventoryRoutes } from "@/modules/inventory/routes/inventory.route";
 import { purchaseRoutes } from "@/modules/purchase/routes/purchase.route";
+import { financeRoutes } from "@/modules/finance/routes/finance.route";
 import { teamGroupRoutes } from "@/modules/team/routes/team.route";
-import { salesKdsRoute, salesPosRoute, salesQueueDisplayRoute, salesRoutes } from "@/modules/sales/routes/sales.route";
+import {
+  publicQrMenuRoute,
+  salesKdsRoute,
+  salesPosRoute,
+  salesQueueDisplayRoute,
+  salesRoutes,
+} from "@/modules/sales/routes/sales.route";
 import { createWebHistory, createRouter } from "vue-router";
 
 const routes = [
@@ -32,6 +39,7 @@ const routes = [
     component: () => import('@/core/layouts/DashboardLayout.vue'),
     children: purchaseRoutes,
   },
+  publicQrMenuRoute,
   salesPosRoute,
   salesKdsRoute,
   salesQueueDisplayRoute,
@@ -40,6 +48,12 @@ const routes = [
     meta: { requiresAuth: true, module: 'sales' },
     component: () => import('@/core/layouts/DashboardLayout.vue'),
     children: salesRoutes,
+  },
+  {
+    path: "/finance",
+    meta: { requiresAuth: true },
+    component: () => import('@/core/layouts/DashboardLayout.vue'),
+    children: financeRoutes,
   },
   {
     path: "/settings",

@@ -210,16 +210,28 @@ const baseUnitError = computed(
   () => messageFor("base_unit_id") || messageFor("variants.0.base_unit_id"),
 );
 
+const canChangeType = computed(
+  () => !props.isEdit || Boolean(props.managedProduct?.can_change_type),
+);
+
+const typeLockReason = computed(
+  () =>
+    props.managedProduct?.type_lock_reason ||
+    "Jenis produk tidak dapat diubah karena sudah digunakan pada stok, resep, paket, atau transaksi.",
+);
+
 function selectProductType(
   type: "product" | "raw_material" | "semi_finished" | "service",
 ) {
-  if (props.isEdit) return;
+  if (!canChangeType.value) return;
   props.form.type = type;
   if (type === "service") {
     props.form.track_stock = false;
     props.form.can_be_sold = true;
     props.form.can_be_purchased = false;
-    emit("update:mode", "simple");
+    if (!props.isEdit) {
+      emit("update:mode", "simple");
+    }
   } else if (type === "raw_material") {
     props.form.can_be_sold = false;
     props.form.can_be_purchased = true;
@@ -369,20 +381,31 @@ function onDropImages(event: DragEvent) {
         </div>
 
         <div class="space-y-5">
-          <!-- Jenis Produk Segmented Cards (Create mode) -->
-          <div v-if="!isEdit" class="space-y-2">
-            <FieldLabel>Jenis Produk</FieldLabel>
+          <!-- Jenis Produk Segmented Cards (Create & Edit mode; terkunci otomatis jika sudah pernah dipakai) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <FieldLabel>Jenis Produk</FieldLabel>
+              <span
+                v-if="isEdit && !canChangeType"
+                class="text-[11px] font-medium text-muted-foreground"
+              >
+                Terkunci
+              </span>
+            </div>
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
               <button
                 v-for="item in productTypes"
                 :key="item.value"
                 type="button"
+                :disabled="!canChangeType"
                 :aria-pressed="form.type === item.value"
-                class="flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition-all"
+                class="flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition-all disabled:cursor-not-allowed"
                 :class="
                   form.type === item.value
                     ? 'border-primary/70 bg-primary/[0.06] ring-1 ring-primary/20 dark:bg-primary/15'
-                    : 'border-border/80 bg-muted/35 hover:border-border hover:bg-muted/60'
+                    : canChangeType
+                      ? 'border-border/80 bg-muted/35 hover:border-border hover:bg-muted/60'
+                      : 'border-border/60 bg-muted/20 opacity-55'
                 "
                 @click="selectProductType(item.value)"
               >
@@ -394,6 +417,19 @@ function onDropImages(event: DragEvent) {
                 </span>
               </button>
             </div>
+            <p
+              v-if="isEdit"
+              class="text-xs leading-relaxed text-muted-foreground"
+            >
+              {{
+                canChangeType
+                  ? "Jenis produk masih dapat diubah karena belum digunakan pada stok, resep, paket, atau transaksi."
+                  : typeLockReason
+              }}
+            </p>
+            <FieldError v-if="messageFor('type')">
+              {{ messageFor("type") }}
+            </FieldError>
           </div>
 
           <Field :data-invalid="!!messageFor('name')">

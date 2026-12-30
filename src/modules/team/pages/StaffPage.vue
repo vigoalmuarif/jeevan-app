@@ -123,6 +123,12 @@ const columns = computed(() =>
         showPosPinDialog.value = true
       })
     },
+    onForceLogout: (staff) => {
+      if (!canUpdate.value) {
+        return toast.warning('Anda tidak memiliki izin untuk memutus sesi staf.')
+      }
+      void handleForceLogout(staff)
+    },
     onDelete: (staff) => {
       if (!canDelete.value) {
         return toast.warning('Anda tidak memiliki izin untuk menghapus staf.')
@@ -250,6 +256,16 @@ function openEditFromDetail() {
 function handleSaved() {
   refetch()
   fetchQuota()
+}
+
+async function handleForceLogout(staff: StaffItem) {
+  try {
+    await staffService.forceLogout(staff.id)
+    toast.success(`Sesi aktif ${staff.name} berhasil diputus.`)
+    refetch()
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal memutus sesi staf.')
+  }
 }
 
 async function handleDelete() {

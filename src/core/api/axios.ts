@@ -17,16 +17,73 @@ export async function ensureCsrfCookie() {
   )
 }
 
+const POS_DEVICE_BLOCK_CODES = new Set([
+  'POS_DEVICE_NOT_REGISTERED',
+  'POS_DEVICE_SUSPENDED',
+  'POS_DEVICE_REVOKED',
+  'POS_DEVICE_BRANCH_MISMATCH',
+  'POS_DEVICE_BRANCH_UNAUTHORIZED',
+  'POS_DEVICE_SESSION_CONFLICT',
+  'POS_DEVICE_FINGERPRINT_MISMATCH',
+])
+
+const SESSION_TERMINATION_CODES = new Set([
+  'SESSION_REPLACED',
+  'SESSION_FORCE_LOGGED_OUT',
+  'ACCOUNT_DISABLED',
+])
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // biarkan komponen/store yang handle redirect,
-      // hindari side-effect global di sini agar tidak bentrok dgn router guard
+    const status = error.response?.status as number | undefined
+    const errorCode = error.response?.data?.error?.code as string | undefined
+    const errorMessage = (error.response?.data?.error?.message ?? error.response?.data?.message) as string | undefined
+    const reqUrl = String(error.config?.url ?? '')
+
+    if (status === 401 && typeof window !== 'undefined') {
+      const isPublicAuthCall =
+        reqUrl.includes('/auth/login') ||
+        reqUrl.includes('/auth/register') ||
+        reqUrl.includes('/auth/logout')
+
+      if (!isPublicAuthCall) {
+        const isExplicitTermination = Boolean(errorCode && SESSION_TERMINATION_CODES.has(errorCode))
+        const isHydrateCheck = reqUrl.includes('/auth/me')
+
+        if (isExplicitTermination || !isHydrateCheck) {
+          window.dispatchEvent(
+            new CustomEvent('jeevan:session-terminated', {
+              detail: {
+                code: errorCode ?? 'UNAUTHENTICATED',
+                message: errorMessage ?? 'Sesi Anda telah berakhir. Silakan login kembali.',
+              },
+            }),
+          )
+        }
+      }
     }
+
     if (
-      error.response?.status === 423 &&
-      error.response?.data?.error?.code === 'POS_PIN_LOCKED' &&
+      status === 403 &&
+      errorCode &&
+      POS_DEVICE_BLOCK_CODES.has(errorCode) &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('jeevan:pos-device-blocked', {
+          detail: {
+            code: errorCode,
+            message: errorMessage ?? 'Perangkat kasir belum terdaftar atau akses dibatasi.',
+            device: error.response?.data?.error?.details?.device ?? null,
+          },
+        }),
+      )
+    }
+
+    if (
+      status === 423 &&
+      errorCode === 'POS_PIN_LOCKED' &&
       typeof window !== 'undefined'
     ) {
       window.dispatchEvent(new CustomEvent('jeevan:pos-pin-locked'))

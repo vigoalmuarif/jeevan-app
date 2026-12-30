@@ -205,6 +205,7 @@ onMounted(() => {
           <TableRow>
             <TableHead>Menu & Varian</TableHead>
             <TableHead class="text-center">Bahan</TableHead>
+            <TableHead class="text-center">Est. Porsi</TableHead>
             <TableHead class="text-right">Harga Jual</TableHead>
             <TableHead class="text-right">Estimasi HPP</TableHead>
             <TableHead class="text-center">Food Cost</TableHead>
@@ -215,14 +216,14 @@ onMounted(() => {
         <TableBody>
           <template v-if="loading">
             <TableRow v-for="n in 5" :key="n">
-              <TableCell v-for="c in 7" :key="c">
+              <TableCell v-for="c in 8" :key="c">
                 <Skeleton class="h-4 w-full" />
               </TableCell>
             </TableRow>
           </template>
 
           <TableRow v-else-if="rows.length === 0">
-            <TableCell colspan="7" class="py-12 text-center">
+            <TableCell colspan="8" class="py-12 text-center">
               <div class="flex flex-col items-center gap-2 max-w-sm mx-auto">
                 <div class="size-10 rounded-full bg-muted flex items-center justify-center">
                   <BookOpenText class="size-5 text-muted-foreground" />
@@ -270,6 +271,26 @@ onMounted(() => {
               <Badge v-else variant="outline" class="text-muted-foreground">
                 Belum diatur
               </Badge>
+            </TableCell>
+
+            <TableCell class="text-center tabular-nums">
+              <Badge
+                v-if="row.has_recipe && row.estimated_available_portions !== null && row.estimated_available_portions !== undefined"
+                variant="outline"
+                :class="
+                  cn(
+                    row.estimated_available_portions > 5
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : row.estimated_available_portions > 0
+                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                        : 'border-destructive/30 bg-destructive/10 text-destructive',
+                  )
+                "
+                title="Estimasi porsi yang dapat dibuat berdasarkan total stok bahan baku aktif"
+              >
+                {{ row.estimated_available_portions > 0 ? `${row.estimated_available_portions} ${row.unit_name}` : 'Habis (0)' }}
+              </Badge>
+              <span v-else class="text-muted-foreground">—</span>
             </TableCell>
 
             <TableCell class="text-right font-medium tabular-nums">

@@ -51,6 +51,8 @@ export interface CartLine {
   notes: string
   show_notes: boolean
   track_stock: boolean
+  has_recipe?: boolean
+  recipe_available_stock?: number | null
   on_hand_stock: number | null
   pricing_source?: string
   course_number?: number

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Check, Pencil, Plus, Trash2, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { normalizeError } from '@/lib/errors'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -72,6 +73,19 @@ const purchaseUnitCost = ref<number | ''>(0)
 const minStock = ref<number | undefined>(undefined)
 const isActive = ref(true)
 
+// Edit-mode detail state (freshest units + authoritative conversion lock status)
+const detailProduct = ref<Product | null>(null)
+const unitActionSaving = ref(false)
+const unitActionError = ref('')
+const editingUnitId = ref<number | null>(null)
+const editingUnitConversion = ref<number | undefined>(undefined)
+const editingUnitCost = ref<number | ''>(0)
+const addingEditUnit = ref(false)
+const newEditUnitId = ref<number | null>(null)
+const newEditUnitObj = ref<Pick<Unit, 'id' | 'name' | 'code'> | null>(null)
+const newEditUnitConversion = ref<number | undefined>(1000)
+const newEditUnitCost = ref<number | ''>(0)
+
 const unitFetcher: ComboboxFetcher = async (search, params, options) => {
   const list = await unitService.search(search, { filter: { is_active: 1 }, ...params }, options)
   return list.map((u) => ({
@@ -86,11 +100,44 @@ const categoryFetcher: ComboboxFetcher = async (search, params, options) =>
 const supplierFetcher: ComboboxFetcher = async (search, params, options) =>
   (await supplierService.search(search, { filter: { is_active: 1 }, ...params }, options)) as unknown as Record<string, unknown>[]
 
+const activeProduct = computed(() => detailProduct.value ?? props.product ?? null)
+
+const defaultVariant = computed(() => activeProduct.value?.variants?.[0] ?? null)
+
 const existingAdditionalUnits = computed(() => {
-  if (!props.product) return []
-  const defaultVariant = props.product.variants?.[0]
-  return (defaultVariant?.units ?? []).filter((u) => !u.is_base)
+  return (defaultVariant.value?.units ?? []).filter((u) => !u.is_base)
 })
+
+const excludedNewUnitIds = computed(() => {
+  const ids: number[] = []
+  if (baseUnitId.value) ids.push(Number(baseUnitId.value))
+  for (const au of existingAdditionalUnits.value) {
+    if (au.unit?.id) ids.push(Number(au.unit.id))
+  }
+  return ids
+})
+
+const canEditUnitConversion = computed(() => {
+  if (!isEdit.value) return true
+  if (activeProduct.value?.can_edit_unit_conversion !== undefined) {
+    return Boolean(activeProduct.value.can_edit_unit_conversion)
+  }
+  return true
+})
+
+const unitConversionLockReason = computed(
+  () =>
+    activeProduct.value?.unit_conversion_lock_reason ||
+    'Rasio konversi satuan terkunci karena bahan baku sudah memiliki riwayat transaksi atau mutasi stok.',
+)
+
+function formatConversion(value: number | string | null | undefined): string {
+  const num = Number(value ?? 0)
+  if (!Number.isFinite(num)) return '0'
+  return new Intl.NumberFormat('id-ID', {
+    maximumFractionDigits: 4,
+  }).format(num)
+}
 
 function formatRupiah(value: number | ''): string {
   return new Intl.NumberFormat('id-ID', {
@@ -149,8 +196,26 @@ watch(
     formSessionKey.value += 1
     errors.value = {}
     generalError.value = ''
+    unitActionError.value = ''
+    editingUnitId.value = null
+    addingEditUnit.value = false
+    newEditUnitId.value = null
+    newEditUnitObj.value = null
+    newEditUnitConversion.value = 1000
+    newEditUnitCost.value = 0
 
     if (target) {
+      detailProduct.value = target
+      void productService
+        .show(target.id)
+        .then((fresh) => {
+          if (props.open && props.product?.id === target.id) {
+            detailProduct.value = fresh
+          }
+        })
+        .catch(() => {
+          // fallback to props.product
+        })
       const defaultVariant = target.variants?.[0]
       const baseVu = defaultVariant?.units?.find((u) => u.is_base) ?? defaultVariant?.units?.[0]
       const firstCat = target.categories?.[0] ?? null
@@ -177,6 +242,7 @@ watch(
       purchaseConversion.value = 1000
       purchaseUnitCost.value = 0
     } else {
+      detailProduct.value = null
       name.value = ''
       sku.value = ''
       description.value = ''
@@ -198,6 +264,122 @@ watch(
   },
   { immediate: true },
 )
+
+function startEditAdditionalUnit(au: { id: number; conversion_value: number; cost: number }) {
+  unitActionError.value = ''
+  addingEditUnit.value = false
+  editingUnitId.value = au.id
+  editingUnitConversion.value = Number(au.conversion_value)
+  editingUnitCost.value = Number(au.cost ?? 0)
+}
+
+function cancelEditAdditionalUnit() {
+  editingUnitId.value = null
+  unitActionError.value = ''
+}
+
+async function saveEditAdditionalUnit(au: { id: number; conversion_value: number; unit: { name: string } }) {
+  if (unitActionSaving.value || !activeProduct.value) return
+  unitActionError.value = ''
+  const nextConv = canEditUnitConversion.value
+    ? Number(editingUnitConversion.value ?? 0)
+    : Number(au.conversion_value)
+  if (!Number.isFinite(nextConv) || nextConv <= 0) {
+    unitActionError.value = 'Nilai konversi harus lebih dari 0.'
+    return
+  }
+  const nextCost = editingUnitCost.value === '' ? 0 : Math.max(0, Number(editingUnitCost.value) || 0)
+
+  unitActionSaving.value = true
+  try {
+    await productService.updateVariantUnit(au.id, {
+      conversion_value: nextConv,
+      cost: nextCost,
+      default_price: 0,
+    })
+    detailProduct.value = await productService.show(activeProduct.value.id)
+    editingUnitId.value = null
+    toast.success(`Satuan beli "${au.unit.name}" berhasil diperbarui.`)
+    emit('saved')
+  } catch (err) {
+    const normalized = normalizeError(err)
+    unitActionError.value = normalized.errors.conversion_value || normalized.message || 'Gagal memperbarui satuan beli.'
+    toast.error(unitActionError.value)
+  } finally {
+    unitActionSaving.value = false
+  }
+}
+
+async function deleteAdditionalUnit(au: { id: number; unit: { name: string } }) {
+  if (unitActionSaving.value || !activeProduct.value) return
+  unitActionError.value = ''
+  unitActionSaving.value = true
+  try {
+    await productService.deleteVariantUnit(au.id)
+    detailProduct.value = await productService.show(activeProduct.value.id)
+    if (editingUnitId.value === au.id) editingUnitId.value = null
+    toast.success(`Satuan beli "${au.unit.name}" berhasil dihapus.`)
+    emit('saved')
+  } catch (err) {
+    const normalized = normalizeError(err)
+    unitActionError.value = normalized.errors.unit || normalized.message || 'Gagal menghapus satuan beli.'
+    toast.error(unitActionError.value)
+  } finally {
+    unitActionSaving.value = false
+  }
+}
+
+function openAddEditUnit() {
+  unitActionError.value = ''
+  editingUnitId.value = null
+  newEditUnitId.value = null
+  newEditUnitObj.value = null
+  newEditUnitConversion.value = 1000
+  const baseCost = cost.value === '' ? 0 : Math.max(0, Number(cost.value) || 0)
+  newEditUnitCost.value = baseCost > 0 ? Math.round(baseCost * 1000) : 0
+  addingEditUnit.value = true
+}
+
+async function saveNewEditUnit() {
+  if (unitActionSaving.value || !activeProduct.value || !defaultVariant.value) return
+  unitActionError.value = ''
+  if (!newEditUnitId.value) {
+    unitActionError.value = 'Pilih satuan beli terlebih dahulu.'
+    return
+  }
+  const nextConv = Number(newEditUnitConversion.value ?? 0)
+  if (!Number.isFinite(nextConv) || nextConv <= 0) {
+    unitActionError.value = 'Nilai konversi harus lebih dari 0.'
+    return
+  }
+  const nextCost = newEditUnitCost.value === '' ? 0 : Math.max(0, Number(newEditUnitCost.value) || 0)
+
+  unitActionSaving.value = true
+  try {
+    await productService.addVariantUnit(defaultVariant.value.id, {
+      unit_id: Number(newEditUnitId.value),
+      conversion_value: nextConv,
+      cost: nextCost,
+      default_price: 0,
+    })
+    detailProduct.value = await productService.show(activeProduct.value.id)
+    addingEditUnit.value = false
+    newEditUnitId.value = null
+    newEditUnitObj.value = null
+    toast.success('Satuan beli berhasil ditambahkan.')
+    emit('saved')
+  } catch (err) {
+    const normalized = normalizeError(err)
+    unitActionError.value =
+      normalized.errors.unit_id ||
+      normalized.errors.conversion_value ||
+      normalized.message ||
+      'Gagal menambahkan satuan beli.'
+    toast.error(unitActionError.value)
+  } finally {
+    unitActionSaving.value = false
+  }
+}
 
 async function handleSubmit() {
   if (saving.value) return
@@ -520,25 +702,224 @@ async function handleSubmit() {
                 v-if="selectedPurchaseUnit && selectedBaseUnit"
                 class="sm:col-span-3 text-[11px] text-muted-foreground tabular-nums"
               >
-                1 {{ selectedPurchaseUnit.name }} = {{ purchaseConversion ?? 0 }} {{ selectedBaseUnit.name }} · HPP otomatis:
+                1 {{ selectedPurchaseUnit.name }} = {{ formatConversion(purchaseConversion ?? 0) }} {{ selectedBaseUnit.name }} · HPP otomatis:
                 <strong class="text-foreground">{{ formatRupiah(cost) }}</strong> / {{ selectedBaseUnit.name }}
               </p>
             </div>
           </div>
 
-          <!-- Read-only Conversion Summary on Edit Mode -->
+          <!-- Editable Conversion Panel on Edit Mode -->
           <div
-            v-else-if="existingAdditionalUnits.length > 0"
-            class="rounded-xl border border-border/70 bg-muted/15 px-3.5 py-2.5 flex flex-col gap-1"
+            v-else
+            class="rounded-xl border border-border/75 bg-muted/15 p-3.5 flex flex-col gap-2.5"
           >
-            <span class="text-xs font-medium text-foreground">Konversi Satuan Beli Terdaftar</span>
-            <p
-              v-for="au in existingAdditionalUnits"
-              :key="au.id"
-              class="text-[11px] text-muted-foreground tabular-nums"
-            >
-              1 {{ au.unit.name }} = {{ au.conversion_value }} {{ selectedBaseUnit?.name || 'unit' }} ({{ formatRupiah(au.cost) }})
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-xs font-medium text-foreground">Konversi Satuan Beli Terdaftar</span>
+                <span class="text-[11px] text-muted-foreground">
+                  {{
+                    canEditUnitConversion
+                      ? 'Rasio konversi & harga beli masih dapat diubah karena belum ada transaksi.'
+                      : unitConversionLockReason
+                  }}
+                </span>
+              </div>
+              <Button
+                v-if="!addingEditUnit"
+                type="button"
+                variant="outline"
+                size="xs"
+                :disabled="unitActionSaving || !defaultVariant"
+                @click="openAddEditUnit"
+              >
+                <Plus class="size-3.5 mr-1" />
+                Tambah
+              </Button>
+            </div>
+
+            <p v-if="unitActionError" class="text-xs text-destructive">
+              {{ unitActionError }}
             </p>
+
+            <div v-if="existingAdditionalUnits.length > 0" class="flex flex-col gap-2">
+              <div
+                v-for="au in existingAdditionalUnits"
+                :key="au.id"
+                class="rounded-lg border border-border/70 bg-background px-3 py-2"
+              >
+                <!-- Display row -->
+                <div
+                  v-if="editingUnitId !== au.id"
+                  class="flex items-center justify-between gap-2"
+                >
+                  <p class="text-xs text-foreground tabular-nums">
+                    1 {{ au.unit.name }} =
+                    <strong>{{ formatConversion(au.conversion_value) }}</strong>
+                    {{ selectedBaseUnit?.name || 'unit' }}
+                    <span class="text-muted-foreground">({{ formatRupiah(au.cost) }})</span>
+                  </p>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      class="size-7 text-muted-foreground hover:text-foreground"
+                      :disabled="unitActionSaving"
+                      title="Ubah satuan beli"
+                      @click="startEditAdditionalUnit(au)"
+                    >
+                      <Pencil class="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      class="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      :disabled="unitActionSaving || !canEditUnitConversion"
+                      :title="canEditUnitConversion ? 'Hapus satuan beli' : 'Tidak dapat dihapus setelah ada transaksi'"
+                      @click="deleteAdditionalUnit(au)"
+                    >
+                      <Trash2 class="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                <!-- Inline edit row -->
+                <div v-else class="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] items-end gap-2.5">
+                  <Field>
+                    <FieldLabel class="text-[11px]">
+                      1 {{ au.unit.name }} = ... {{ selectedBaseUnit?.name || 'unit' }}
+                    </FieldLabel>
+                    <NumberField
+                      :model-value="editingUnitConversion"
+                      :min="0"
+                      :step="1"
+                      :step-snapping="false"
+                      :disabled="!canEditUnitConversion || unitActionSaving"
+                      :format-options="{ maximumFractionDigits: 4 }"
+                      locale="id-ID"
+                      @update:model-value="(val) => (editingUnitConversion = val === undefined || Number.isNaN(val) ? undefined : val)"
+                    >
+                      <NumberFieldContent class="bg-background">
+                        <NumberFieldDecrement />
+                        <NumberFieldInput class="tabular-nums" />
+                        <NumberFieldIncrement />
+                      </NumberFieldContent>
+                    </NumberField>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel class="text-[11px]">Harga Beli / {{ au.unit.name }}</FieldLabel>
+                    <MoneyInput
+                      v-model="editingUnitCost"
+                      class="bg-background"
+                      :disabled="unitActionSaving"
+                    />
+                  </Field>
+
+                  <div class="flex items-center gap-1 pb-0.5">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      class="size-8"
+                      :disabled="unitActionSaving"
+                      title="Simpan perubahan"
+                      @click="saveEditAdditionalUnit(au)"
+                    >
+                      <Spinner v-if="unitActionSaving" class="size-3.5" />
+                      <Check v-else class="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      class="size-8"
+                      :disabled="unitActionSaving"
+                      title="Batal"
+                      @click="cancelEditAdditionalUnit"
+                    >
+                      <X class="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <p v-else-if="!addingEditUnit" class="text-[11px] text-muted-foreground">
+              Belum ada satuan beli tambahan. Klik <strong>Tambah</strong> jika bahan ini dibeli dalam satuan lebih besar (mis. Kg, Dus, Galon).
+            </p>
+
+            <!-- Inline Add Unit Row -->
+            <div
+              v-if="addingEditUnit"
+              class="rounded-lg border border-primary/30 bg-background p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+            >
+              <Field>
+                <FieldLabel class="text-[11px]" required>Satuan Beli</FieldLabel>
+                <ServerComboBox
+                  :key="`edit-add-unit-${formSessionKey}`"
+                  v-model="newEditUnitId"
+                  :fetcher="unitFetcher"
+                  label-key="display_label"
+                  :exclude-values="excludedNewUnitIds"
+                  placeholder="Mis. Kg, Dus"
+                  search-placeholder="Cari satuan..."
+                  empty-text="Satuan tidak ditemukan."
+                  @select="(opt) => { newEditUnitObj = opt ? { id: Number(opt.id), name: String(opt.name), code: String(opt.code ?? '') } : null }"
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel class="text-[11px]" required>
+                  Isi ({{ selectedBaseUnit?.name || 'unit' }})
+                </FieldLabel>
+                <NumberField
+                  :model-value="newEditUnitConversion"
+                  :min="0"
+                  :step="1"
+                  :step-snapping="false"
+                  :format-options="{ maximumFractionDigits: 4 }"
+                  locale="id-ID"
+                  @update:model-value="(val) => (newEditUnitConversion = val === undefined || Number.isNaN(val) ? undefined : val)"
+                >
+                  <NumberFieldContent class="bg-background">
+                    <NumberFieldDecrement />
+                    <NumberFieldInput placeholder="1.000" class="tabular-nums" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+              </Field>
+
+              <Field>
+                <FieldLabel class="text-[11px]">Harga Beli / {{ newEditUnitObj?.name || 'Satuan' }}</FieldLabel>
+                <MoneyInput
+                  v-model="newEditUnitCost"
+                  class="bg-background"
+                  placeholder="150.000"
+                />
+              </Field>
+
+              <div class="sm:col-span-3 flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="unitActionSaving"
+                  @click="addingEditUnit = false; unitActionError = ''"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  :disabled="unitActionSaving"
+                  @click="saveNewEditUnit"
+                >
+                  <Spinner v-if="unitActionSaving" class="size-3 mr-1" />
+                  Simpan Satuan
+                </Button>
+              </div>
+            </div>
           </div>
         </FieldGroup>
 

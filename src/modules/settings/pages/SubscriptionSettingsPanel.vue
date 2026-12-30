@@ -465,7 +465,7 @@ onMounted(fetchAll)
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <div
               v-for="item in overview.usage"
               :key="item.key"
@@ -618,6 +618,10 @@ onMounted(fetchAll)
                   <div class="flex justify-between">
                     <span class="text-muted-foreground">Gudang Fisik</span>
                     <span class="font-medium tabular-nums">{{ formatLimitValue(plan.limits.max_warehouses) }}</span>
+                  </div>
+                  <div class="flex justify-between">
+                    <span class="text-muted-foreground">Perangkat Kasir</span>
+                    <span class="font-medium tabular-nums">{{ formatLimitValue(plan.limits.max_pos_devices) }}</span>
                   </div>
                   <div class="flex justify-between">
                     <span class="text-muted-foreground">Produk</span>

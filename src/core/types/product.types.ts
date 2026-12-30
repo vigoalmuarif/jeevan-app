@@ -128,6 +128,10 @@ export interface Product {
     track_stock: boolean
     can_be_sold: boolean
     can_be_purchased?: boolean
+    can_change_type?: boolean
+    type_lock_reason?: string | null
+    can_edit_unit_conversion?: boolean
+    unit_conversion_lock_reason?: string | null
     is_taxable: boolean
     tax_id?: number | null
     tax?: {
@@ -204,6 +208,7 @@ export interface ProductVariantRecipeSummary {
     yield_qty: number
     notes: string | null
     ingredient_count: number
+    estimated_available_portions?: number | null
     estimated_food_cost: number
     food_cost_percent: number
     estimated_margin: number

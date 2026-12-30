@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Eye, KeyRound, LockKeyhole, MoreHorizontal } from '@lucide/vue'
-import { Delete03Icon, Edit01Icon } from '@hugeicons/core-free-icons'
+import { Delete03Icon, Edit01Icon, Logout01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,6 +25,7 @@ const emit = defineEmits<{
   edit: [data: StaffItem]
   resetPassword: [data: StaffItem]
   posPin: [data: StaffItem]
+  forceLogout: [data: StaffItem]
   delete: [data: StaffItem]
 }>()
 
@@ -62,6 +63,13 @@ const isSelf = computed(() => Number(auth.user?.id) === Number(props.row.id))
       <DropdownMenuItem v-if="canUpdate && row.can_use_pos" @click="emit('posPin', props.row)">
         <LockKeyhole class="mr-1.5 size-4 text-muted-foreground" />
         Atur PIN POS
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="canUpdate && !isSelf && row.has_active_session"
+        @click="emit('forceLogout', props.row)"
+      >
+        <HugeiconsIcon :icon="Logout01Icon" class="mr-1.5 size-4" aria-hidden="true" />
+        Paksa Logout
       </DropdownMenuItem>
       <template v-if="canDelete && !isSelf">
         <DropdownMenuSeparator />

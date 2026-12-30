@@ -6,8 +6,8 @@ export const authGuard: NavigationGuardWithThis<undefined> = async (to) => {
   const authStore = useAuthStore();
   const merchantStore = useMerchantStore();
 
-  // 1. Route tidak ditemukan → biarkan render NotFoundPage
-  if (to.name === 'not-found') return true
+  // 1. Route tidak ditemukan atau route publik (misal QR Self-Order Tamu) → langsung izinkan tanpa cek auth
+  if (to.name === 'not-found' || to.meta.public === true) return true
 
   // Hydrate session sekali saat page pertama kali dibuka / refresh
   if (!authStore.isHydrated) {

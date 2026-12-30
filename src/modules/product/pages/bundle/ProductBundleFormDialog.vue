@@ -471,7 +471,7 @@ async function handleSubmit() {
             <p v-if="fieldErrors.barcode" class="text-[11px] text-destructive">{{ fieldErrors.barcode }}</p>
           </div>
 
-          <div class="space-y-1.5">
+          <div class="space-y-1.5 sm:col-span-2">
             <Label class="text-xs font-medium">Jenis Paket</Label>
             <Select v-model="bundleType">
               <SelectTrigger class="w-full data-[size=default]:h-9 text-xs">
@@ -482,76 +482,6 @@ async function handleSubmit() {
                 <SelectItem value="configurable">Paket Pilihan / Combo (Kasir pilih isi)</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-
-          <div class="space-y-1.5">
-            <Label class="text-xs font-medium">Cara Penentuan Harga</Label>
-            <Select v-model="pricingMode">
-              <SelectTrigger class="w-full data-[size=default]:h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="fixed_price">Harga Paket Tetap</SelectItem>
-                <SelectItem value="sum_minus_discount">Diskon dari Total Harga Komponen</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <!-- Pengaturan Harga -->
-        <div class="rounded-xl border bg-muted/20 p-4 space-y-3">
-          <div v-if="pricingMode === 'fixed_price'" class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-            <div class="space-y-1.5">
-              <Label class="text-xs font-medium">
-                Harga Jual Paket <span class="text-destructive">*</span>
-              </Label>
-              <MoneyInput v-model="price" class="h-9 w-full" input-class="text-xs" placeholder="0" />
-              <p v-if="fieldErrors.price" class="text-[11px] text-destructive">{{ fieldErrors.price }}</p>
-            </div>
-            <div class="rounded-lg border border-dashed bg-background/70 px-3 py-2 text-xs text-muted-foreground">
-              <p class="text-[11px]">Estimasi total harga satuan komponen</p>
-              <p class="text-sm font-semibold text-foreground tabular-nums mt-0.5">
-                {{ formatRupiah(estimatedNormalTotal) }}
-              </p>
-            </div>
-          </div>
-
-          <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-            <div class="space-y-1.5">
-              <Label class="text-xs font-medium">Jenis Potongan Paket</Label>
-              <Select v-model="discountType">
-                <SelectTrigger class="w-full data-[size=default]:h-9 text-xs bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="percentage">Persentase (%)</SelectItem>
-                  <SelectItem value="fixed">Nominal Potongan (Rp)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div class="space-y-1.5">
-              <Label class="text-xs font-medium">
-                {{ discountType === 'percentage' ? 'Persentase Diskon (%)' : 'Nominal Diskon (Rp)' }}
-              </Label>
-              <NumberField
-                v-if="discountType === 'percentage'"
-                v-model="discountValue"
-                class="w-full"
-                :min="0"
-                :max="100"
-                :step="1"
-              >
-                <NumberFieldContent>
-                  <NumberFieldDecrement />
-                  <NumberFieldInput class="h-9 text-xs tabular-nums" />
-                  <NumberFieldIncrement />
-                </NumberFieldContent>
-              </NumberField>
-              <MoneyInput v-else v-model="discountValue" class="h-9 w-full" input-class="text-xs" placeholder="0" />
-              <p v-if="fieldErrors.discount_value" class="text-[11px] text-destructive">
-                {{ fieldErrors.discount_value }}
-              </p>
-            </div>
           </div>
         </div>
 
@@ -787,6 +717,100 @@ async function handleSubmit() {
                   </TableRow>
                 </TableBody>
               </Table>
+            </div>
+          </div>
+        </div>
+
+        <Separator />
+
+        <!-- Pengaturan Harga Paket (ditempatkan di bawah isi produk agar estimasi harga normal terlihat dahulu) -->
+        <div class="rounded-xl border bg-muted/20 p-4 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <Label class="text-xs font-semibold text-foreground">Pengaturan Harga Paket</Label>
+              <p class="text-[11px] text-muted-foreground">
+                Tentukan harga jual atau potongan paket berdasarkan isi produk di atas.
+              </p>
+            </div>
+            <div class="rounded-lg border border-dashed bg-background/80 px-3 py-1.5 text-right">
+              <p class="text-[10px] text-muted-foreground">Estimasi total harga normal</p>
+              <p class="text-sm font-semibold text-foreground tabular-nums">
+                {{ formatRupiah(estimatedNormalTotal) }}
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            <div class="space-y-1.5">
+              <Label class="text-xs font-medium">Cara Penentuan Harga</Label>
+              <Select v-model="pricingMode">
+                <SelectTrigger class="w-full data-[size=default]:h-9 text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="fixed_price">Harga Paket Tetap</SelectItem>
+                  <SelectItem value="sum_minus_discount">Diskon dari Total Harga Komponen</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div v-if="pricingMode === 'fixed_price'" class="space-y-1.5">
+              <Label class="text-xs font-medium">
+                Harga Jual Paket <span class="text-destructive">*</span>
+              </Label>
+              <MoneyInput v-model="price" class="h-9 w-full bg-background" input-class="text-xs" placeholder="0" />
+              <p v-if="fieldErrors.price" class="text-[11px] text-destructive">{{ fieldErrors.price }}</p>
+              <p
+                v-else-if="estimatedNormalTotal > 0 && price > 0 && price < estimatedNormalTotal"
+                class="text-[11px] text-emerald-600 tabular-nums"
+              >
+                Hemat {{ formatRupiah(estimatedNormalTotal - price) }} dari harga normal
+              </p>
+            </div>
+
+            <div v-else class="space-y-1.5">
+              <Label class="text-xs font-medium">Jenis Potongan Paket</Label>
+              <Select v-model="discountType">
+                <SelectTrigger class="w-full data-[size=default]:h-9 text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="percentage">Persentase (%)</SelectItem>
+                  <SelectItem value="fixed">Nominal Potongan (Rp)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div v-if="pricingMode === 'sum_minus_discount'" class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            <div class="space-y-1.5">
+              <Label class="text-xs font-medium">
+                {{ discountType === 'percentage' ? 'Persentase Diskon (%)' : 'Nominal Diskon (Rp)' }}
+              </Label>
+              <NumberField
+                v-if="discountType === 'percentage'"
+                v-model="discountValue"
+                class="w-full"
+                :min="0"
+                :max="100"
+                :step="1"
+              >
+                <NumberFieldContent>
+                  <NumberFieldDecrement />
+                  <NumberFieldInput class="h-9 text-xs tabular-nums bg-background" />
+                  <NumberFieldIncrement />
+                </NumberFieldContent>
+              </NumberField>
+              <MoneyInput
+                v-else
+                v-model="discountValue"
+                class="h-9 w-full bg-background"
+                input-class="text-xs"
+                placeholder="0"
+              />
+              <p v-if="fieldErrors.discount_value" class="text-[11px] text-destructive">
+                {{ fieldErrors.discount_value }}
+              </p>
             </div>
           </div>
         </div>

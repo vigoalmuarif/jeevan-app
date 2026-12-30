@@ -1,6 +1,3 @@
-import type { BranchInfo } from "./branch.types"
-import type { MerchantInfo } from "./merchant.types"
-
 export interface AuthUser {
   id: number
   name: string
@@ -42,6 +39,25 @@ export interface AuthSubrcription {
   grace_period_ends_at?: string | null
 }
 
+export interface AuthPosDevice {
+  is_registered: boolean
+  status: string
+  error_code: string | null
+  message: string | null
+  enforcement_enabled: boolean
+  id: number | null
+  code: string | null
+  name: string | null
+  branch_id: number | null
+  branch_name: string | null
+}
+
+export interface SessionCheckResponse {
+  authenticated: boolean
+  user_id: number
+  pos_device: AuthPosDevice
+}
+
 export interface SessionResponse {
   needs_setup_wizard: boolean
   user: AuthUser
@@ -53,6 +69,7 @@ export interface SessionResponse {
   roles: string[]
   permissions: string[]
   modules: string[]
+  pos_device?: AuthPosDevice
 }
 
 export interface LoginPayload {

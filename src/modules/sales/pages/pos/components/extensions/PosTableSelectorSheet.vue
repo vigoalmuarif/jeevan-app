@@ -419,6 +419,18 @@ function cancelAction() {
                 Klik untuk tambah pesanan
               </p>
 
+              <!-- Upcoming Reservation Pill -->
+              <div v-if="table.upcoming_reservation" class="pt-0.5">
+                <span
+                  class="inline-flex max-w-full items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums"
+                  :title="`${table.upcoming_reservation.reservation_code} — ${table.upcoming_reservation.guest_name} (${table.upcoming_reservation.guest_count} pax)`"
+                >
+                  <span class="truncate">
+                    RSV {{ new Date(table.upcoming_reservation.reserved_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) }} · {{ table.upcoming_reservation.guest_count }} pax
+                  </span>
+                </span>
+              </div>
+
               <!-- Live KDS Status Pill -->
               <div v-if="kdsBadgeText(table)" class="pt-0.5">
                 <span

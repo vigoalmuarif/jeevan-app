@@ -44,6 +44,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useLoadingStore } from "@/core/stores/loading.store";
 import { useMerchantStore } from "../stores/merchant.store";
+import { useSessionWatcher } from "@/core/composables/useSessionWatcher";
+
+useSessionWatcher({ intervalMs: 60_000 });
 
 const loadingStore = useLoadingStore();
 const merchantStore = useMerchantStore();

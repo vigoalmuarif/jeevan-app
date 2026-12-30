@@ -89,6 +89,9 @@ function getEffectiveStock(item: PosCatalogItem): number | null {
     }
     return null
   }
+  if (item.has_recipe && item.available_stock !== null && item.available_stock !== undefined) {
+    return item.available_stock
+  }
   if (!item.track_stock) return null
   return item.on_hand_stock
 }
@@ -404,9 +407,10 @@ defineExpose({ focusSearch })
                 <span
                   v-if="getStockStatus(item) === 'ok'"
                   class="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums"
+                  :title="item.has_recipe ? 'Estimasi porsi tersedia dari stok bahan baku' : undefined"
                 >
                   <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {{ getEffectiveStock(item) }}
+                  {{ item.has_recipe ? `Est. ${getEffectiveStock(item)}` : getEffectiveStock(item) }}
                 </span>
                 <span
                   v-else-if="getStockStatus(item) === 'low'"
@@ -441,9 +445,10 @@ defineExpose({ focusSearch })
             <span
               v-if="getStockStatus(item) === 'ok'"
               class="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
+              :title="item.has_recipe ? 'Estimasi porsi tersedia dari stok bahan baku' : undefined"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-              {{ getEffectiveStock(item) }}
+              {{ item.has_recipe ? `Est. ${getEffectiveStock(item)}` : getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'low'"
@@ -534,9 +539,10 @@ defineExpose({ focusSearch })
             <span
               v-if="getStockStatus(item) === 'ok'"
               class="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-background/90 backdrop-blur-xs px-2 py-0.5 text-[10px] font-semibold text-foreground shadow-xs ring-1 ring-black/5 dark:ring-white/10 tabular-nums"
+              :title="item.has_recipe ? 'Estimasi porsi tersedia dari stok bahan baku' : undefined"
             >
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {{ getEffectiveStock(item) }}
+              {{ item.has_recipe ? `Est. ${getEffectiveStock(item)}` : getEffectiveStock(item) }}
             </span>
             <span
               v-else-if="getStockStatus(item) === 'low'"

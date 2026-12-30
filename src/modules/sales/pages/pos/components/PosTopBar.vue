@@ -40,6 +40,9 @@ import {
   Store,
   Sun,
 } from '@lucide/vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { ComputerCheckIcon } from '@hugeicons/core-free-icons'
+import type { AuthPosDevice } from '@/core/types/auth.types'
 import type {
   CashierShift,
   CashierShiftSummary,
@@ -61,6 +64,8 @@ const props = defineProps<{
   isDarkMode: boolean
   isFullscreen: boolean
   posPinEnabled?: boolean
+  currentDevice?: AuthPosDevice | null
+  branchLocked?: boolean
   userName: string
   userRole: string
   userSubtitle: string
@@ -111,8 +116,11 @@ const branchSelectValue = computed({
       <Separator orientation="vertical" class="hidden sm:block h-6" />
 
       <Skeleton v-if="loadingOptions" class="h-8 w-[210px] rounded-md" />
-      <Select v-else v-model="branchSelectValue">
-        <SelectTrigger class="h-8 w-[210px] text-xs bg-background">
+      <Select v-else v-model="branchSelectValue" :disabled="Boolean(branchLocked)">
+        <SelectTrigger
+          class="h-8 w-[210px] text-xs bg-background"
+          :title="branchLocked ? 'Cabang dikunci mengikuti perangkat kasir terdaftar' : 'Pilih Cabang'"
+        >
           <Store class="w-3.5 h-3.5 mr-1.5 text-muted-foreground shrink-0" />
           <SelectValue placeholder="Pilih Cabang" />
         </SelectTrigger>
@@ -122,6 +130,17 @@ const branchSelectValue = computed({
           </SelectItem>
         </SelectContent>
       </Select>
+
+      <Badge
+        v-if="currentDevice?.is_registered && currentDevice.name"
+        variant="secondary"
+        class="h-7 gap-1.5 px-2.5 text-xs font-medium tabular-nums"
+        :title="`Terminal terdaftar: ${currentDevice.name} (${currentDevice.code ?? '-'})`"
+      >
+        <HugeiconsIcon :icon="ComputerCheckIcon" class="size-3.5 text-primary" aria-hidden="true" />
+        <span>{{ currentDevice.name }}</span>
+        <span v-if="currentDevice.code" class="text-[10px] text-muted-foreground">({{ currentDevice.code }})</span>
+      </Badge>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">

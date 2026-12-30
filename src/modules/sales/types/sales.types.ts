@@ -1,3 +1,4 @@
+import type { AuthPosDevice } from '@/core/types/auth.types'
 import type { VoucherFeedback } from './voucher.types'
 
 export type CashierShiftStatus = 'open' | 'closed'
@@ -306,6 +307,7 @@ export interface PosOptions {
   price_lists?: PosPriceListOption[]
   pos_config?: PosConfig
   branch_pos_configs?: Record<number, PosConfig>
+  current_device?: AuthPosDevice
 }
 
 export interface PosCatalogUnit {
@@ -370,6 +372,7 @@ export interface PosCatalogItem {
   variant_name: string | null
   sku: string | null
   track_stock: boolean
+  has_recipe?: boolean
   is_sold_out?: boolean
   is_taxable: boolean
   tax_id?: number | null
@@ -867,6 +870,15 @@ export interface DiningTableKdsSummary {
   total_active: number
 }
 
+export interface DiningTableUpcomingReservation {
+  id: number
+  reservation_code: string
+  guest_name: string
+  guest_count: number
+  reserved_at: string
+  status: string
+}
+
 export interface DiningTable {
   id: number
   branch_id: number
@@ -883,6 +895,7 @@ export interface DiningTable {
   is_active: boolean
   active_transaction: DiningTableActiveTx | null
   kds_summary?: DiningTableKdsSummary | null
+  upcoming_reservation?: DiningTableUpcomingReservation | null
 }
 
 export interface TableMapResponse {

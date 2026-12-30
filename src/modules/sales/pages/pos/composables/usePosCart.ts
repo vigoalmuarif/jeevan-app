@@ -125,6 +125,10 @@ export function usePosCart(options: {
       const avail = catalogItem?.available_stock ?? line.bundle_available_stock ?? null
       return avail !== null && avail !== undefined ? avail : null
     }
+    if (line.has_recipe || catalogItem?.has_recipe) {
+      const avail = catalogItem?.available_stock ?? line.recipe_available_stock ?? null
+      return avail !== null && avail !== undefined ? avail : null
+    }
     if (!line.track_stock) return null
     if (catalogItem) {
       return catalogItem.on_hand_stock
@@ -423,6 +427,9 @@ export function usePosCart(options: {
       existing.on_hand_stock = item.on_hand_stock
       if (item.available_stock !== undefined) {
         existing.bundle_available_stock = item.available_stock
+        if (item.has_recipe) {
+          existing.recipe_available_stock = item.available_stock
+        }
       }
       scheduleResolveLinePrice(existing)
     } else {
@@ -449,6 +456,8 @@ export function usePosCart(options: {
         notes: trimmedNotes,
         show_notes: false,
         track_stock: item.track_stock,
+        has_recipe: item.has_recipe ?? false,
+        recipe_available_stock: item.has_recipe ? (item.available_stock ?? null) : null,
         on_hand_stock: item.on_hand_stock,
         pricing_source: unit.pricing_source,
         available_units: item.units,
@@ -460,7 +469,14 @@ export function usePosCart(options: {
       })
     }
 
-    const effStock = item.bundle?.bundle_type === 'fixed' ? (item.available_stock ?? null) : (item.track_stock ? item.on_hand_stock : null)
+    const effStock =
+      item.bundle?.bundle_type === 'fixed'
+        ? (item.available_stock ?? null)
+        : item.has_recipe
+          ? (item.available_stock ?? null)
+          : item.track_stock
+            ? item.on_hand_stock
+            : null
     if (effStock !== null && nextBaseQty > effStock) {
       toast.warning(`Stok "${item.product_name}" tidak mencukupi (tersedia ${effStock}).`)
     }

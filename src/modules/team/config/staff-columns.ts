@@ -12,6 +12,7 @@ type StaffActions = {
   onEdit: (staff: StaffItem) => void
   onResetPassword: (staff: StaffItem) => void
   onPosPin: (staff: StaffItem) => void
+  onForceLogout: (staff: StaffItem) => void
   onDelete: (staff: StaffItem) => void
 }
 
@@ -171,12 +172,27 @@ export const staffColumns = (action: StaffActions): ColumnDef<StaffItem, any>[] 
     }),
 
     sortableColumn<StaffItem>('last_login_at', 'Login Terakhir', {
-      cell: ({ row }) =>
-        h(
-          'span',
-          { class: 'text-xs text-muted-foreground tabular-nums' },
-          formatDateTime(row.original.last_login_at),
-        ),
+      cell: ({ row }) => {
+        const staff = row.original
+        return h('div', { class: 'flex flex-col gap-1' }, [
+          h(
+            'span',
+            { class: 'text-xs text-muted-foreground tabular-nums' },
+            formatDateTime(staff.last_login_at),
+          ),
+          staff.has_active_session
+            ? h(
+                Badge,
+                {
+                  variant: 'outline',
+                  class:
+                    'w-fit px-1.5 py-0 text-[10px] font-medium bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300',
+                },
+                () => 'Sesi Aktif',
+              )
+            : null,
+        ])
+      },
     }),
 
     actionColumn<StaffItem>(StaffTableAction, {
@@ -184,6 +200,7 @@ export const staffColumns = (action: StaffActions): ColumnDef<StaffItem, any>[] 
       onEdit: (val) => action.onEdit(val),
       onResetPassword: (val) => action.onResetPassword(val),
       onPosPin: (val) => action.onPosPin(val),
+      onForceLogout: (val) => action.onForceLogout(val),
       onDelete: (val) => action.onDelete(val),
     }),
   ]

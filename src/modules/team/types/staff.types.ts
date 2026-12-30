@@ -45,6 +45,9 @@ export interface StaffItem {
   role: StaffRoleInfo | null
   branches: StaffBranchRef[]
   warehouses: StaffWarehouseRef[]
+  has_active_session?: boolean
+  active_session_started_at?: string | null
+  active_session_ip?: string | null
   last_login_at?: string | null
   created_at?: string | null
   updated_at?: string | null

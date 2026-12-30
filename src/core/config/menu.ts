@@ -5,8 +5,10 @@ import { purchaseMenu } from '@/modules/purchase/config/purchase.menu'
 import { operationalMenu } from '@/modules/operational/config/operational.menu'
 import { partnerMenu } from '@/modules/partner/config/partner.menu'
 import { inventoryMenu } from '@/modules/inventory/menus/inventory.menu'
+import { financeMenu } from '@/modules/finance/menus/finance.menu'
 import { teamMenu } from '@/modules/team/config/team.menu'
 import {
+  salesDeviceMenuItem,
   salesDisplayMenu,
   salesMenu,
   salesPosMenuItem,
@@ -17,6 +19,7 @@ const outletMenu: MenuNode = {
   ...operationalMenu,
   children: [
     ...(operationalMenu.children ?? []),
+    salesDeviceMenuItem,
     salesTableMenuItem,
   ],
 }
@@ -50,6 +53,7 @@ export const appMenuSections: MenuSection[] = [
       salesMenu,
       purchaseMenu,
       inventoryMenu,
+      financeMenu,
     ],
   },
   {

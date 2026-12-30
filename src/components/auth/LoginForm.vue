@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { useRoute } from "vue-router";
-import { ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { authService } from "../../modules/auth/services/auth.service";
 import type { LoginPayload } from "@/core/types/auth.types";
 import { normalizeError } from "@/lib/errors";
@@ -21,7 +21,6 @@ import { useAuthStore } from "@/core/stores/auth.store";
 import { Spinner } from "../ui/spinner";
 import { router } from "@/core/router/route";
 import { useLoadingStore } from "@/core/stores/loading.store";
-import { onMounted } from "vue";
 
 const props = defineProps<{
   class?: HTMLAttributes["class"];
@@ -32,6 +31,30 @@ const loadingStore = useLoadingStore();
 const authStore = useAuthStore();
 
 const isRegistered = ref(route.query.isRegistered);
+const sessionNotice = computed(() => {
+  const reason = String(route.query.reason ?? "");
+  if (reason === "session_replaced") {
+    return {
+      title: "Sesi Diakhiri Otomatis",
+      description:
+        "Akun Anda terdeteksi login di perangkat lain sehingga perangkat ini otomatis keluar demi keamanan.",
+    };
+  }
+  if (reason === "force_logged_out") {
+    return {
+      title: "Sesi Diputus Administrator",
+      description:
+        "Sesi login Anda telah diakhiri oleh administrator toko. Silakan login kembali.",
+    };
+  }
+  if (reason === "account_disabled") {
+    return {
+      title: "Akun Nonaktif",
+      description: "Akun Anda saat ini dinonaktifkan. Hubungi Owner atau Manager toko.",
+    };
+  }
+  return null;
+});
 const loading = ref(false);
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
@@ -90,6 +113,12 @@ onMounted(() => {
               <AlertTitle>Akun berhasil dibuat</AlertTitle>
               <AlertDescription>
                 Silahkan login dengan akun yang dibuat tadi.
+              </AlertDescription>
+            </Alert>
+            <Alert variant="destructive" v-if="sessionNotice">
+              <AlertTitle>{{ sessionNotice.title }}</AlertTitle>
+              <AlertDescription>
+                {{ sessionNotice.description }}
               </AlertDescription>
             </Alert>
             <Alert class="" variant="destructive" v-if="!!generalError">

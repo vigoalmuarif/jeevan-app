@@ -26,6 +26,7 @@ import {
   FolderPlus,
   Pencil,
   Plus,
+  QrCode,
   Trash2,
   Users,
   UtensilsCrossed,
@@ -39,8 +40,16 @@ import type {
   PosBranchOption,
 } from '../../types/sales.types'
 import { extractApiError, formatRupiah } from '../../utils/format'
+import TableQrDialog from '../qr/TableQrDialog.vue'
 
 const loading = ref(true)
+const qrDialogOpen = ref(false)
+const selectedQrTable = ref<DiningTable | null>(null)
+
+function openTableQr(table: DiningTable) {
+  selectedQrTable.value = table
+  qrDialogOpen.value = true
+}
 const branches = ref<PosBranchOption[]>([])
 const selectedBranchId = ref<number | null>(null)
 const areas = ref<DiningArea[]>([])
@@ -341,9 +350,19 @@ onMounted(async () => {
             <p v-if="table.active_transaction" class="font-semibold text-foreground tabular-nums">
               Bill: {{ formatRupiah(table.active_transaction.grand_total) }}
             </p>
+            <p
+              v-if="table.upcoming_reservation"
+              class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300 tabular-nums"
+            >
+              RSV {{ new Date(table.upcoming_reservation.reserved_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) }}
+              · {{ table.upcoming_reservation.guest_name }} ({{ table.upcoming_reservation.guest_count }} pax)
+            </p>
           </div>
 
           <div class="flex items-center justify-end gap-1 pt-2 border-t">
+            <Button variant="ghost" size="icon" class="h-7 w-7 text-primary" title="QR Self-Order Meja" @click="openTableQr(table)">
+              <QrCode class="w-3.5 h-3.5" />
+            </Button>
             <Button variant="ghost" size="icon" class="h-7 w-7" title="Ubah meja" @click="openEditTable(table)">
               <Pencil class="w-3.5 h-3.5" />
             </Button>
@@ -444,5 +463,7 @@ onMounted(async () => {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <!-- QR Table Dialog -->
+    <TableQrDialog v-model:open="qrDialogOpen" :table="selectedQrTable" />
   </main>
 </template>

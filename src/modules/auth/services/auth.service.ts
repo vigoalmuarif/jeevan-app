@@ -2,6 +2,7 @@ import api, { ensureCsrfCookie } from '@/core/api/axios'
 import type {
   LoginPayload,
   RegisterPayload,
+  SessionCheckResponse,
   SessionResponse,
   IndustryPackage,
 } from '@/core/types/auth.types'
@@ -20,6 +21,11 @@ export const authService = {
 
   async me() {
     const { data } = await api.get<{ data: SessionResponse }>('/auth/me')
+    return data
+  },
+
+  async sessionCheck() {
+    const { data } = await api.get<{ data: SessionCheckResponse }>('/auth/session-check')
     return data
   },
 

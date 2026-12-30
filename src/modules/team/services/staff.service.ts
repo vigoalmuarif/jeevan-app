@@ -81,4 +81,9 @@ export const staffService = {
     const { data } = await api.patch<{ data: StaffItem }>(`/users/${id}/pos-pin`, payload)
     return data.data
   },
+
+  async forceLogout(id: number): Promise<StaffItem> {
+    const { data } = await api.post<{ data: StaffItem }>(`/users/${id}/force-logout`)
+    return data.data
+  },
 }

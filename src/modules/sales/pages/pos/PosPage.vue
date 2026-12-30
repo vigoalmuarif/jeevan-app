@@ -7,6 +7,8 @@ import { toast } from 'vue-sonner'
 import { useLoadingStore } from '@/core/stores/loading.store'
 import { useAuthStore } from '@/core/stores/auth.store'
 import { useMerchantStore } from '@/core/stores/merchant.store'
+import { broadcastSessionLogout, useSessionWatcher } from '@/core/composables/useSessionWatcher'
+import type { AuthPosDevice } from '@/core/types/auth.types'
 import { authService } from '@/modules/auth/services/auth.service'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +36,7 @@ import PosCatalogPanel from './components/PosCatalogPanel.vue'
 import PosCartSidebar from './components/PosCartSidebar.vue'
 import PosCheckoutDialog, { type CheckoutAuthorizationPayload } from './components/PosCheckoutDialog.vue'
 import PosHeldBillsDialog from './components/PosHeldBillsDialog.vue'
+import PosDeviceGate from './components/PosDeviceGate.vue'
 import PosLockOverlay from './components/PosLockOverlay.vue'
 import PosPinSettingsDialog from './components/PosPinSettingsDialog.vue'
 import { usePosCapabilities } from './composables/usePosCapabilities'
@@ -106,6 +109,65 @@ const posPinEnabled = computed(() =>
 const hasPosPin = computed(() => Boolean(authStore.user?.has_pos_pin))
 const pinSettingsDialog = ref(false)
 const posInitialized = ref(false)
+const currentPosDevice = ref<AuthPosDevice | null>(authStore.posDevice)
+const isPosDeviceBlocked = computed(() => {
+  if (!currentPosDevice.value) return false
+  if (currentPosDevice.value.enforcement_enabled === false) return false
+  return !currentPosDevice.value.is_registered
+})
+const isBranchLockedToDevice = computed(() =>
+  Boolean(currentPosDevice.value?.is_registered && currentPosDevice.value.branch_id),
+)
+
+useSessionWatcher({
+  intervalMs: 20_000,
+  onBeforeRedirect: () => {
+    allowLeavePos.value = true
+  },
+  onDeviceUpdate: (nextDevice) => {
+    const wasRegistered = currentPosDevice.value?.is_registered ?? false
+    currentPosDevice.value = nextDevice
+    if (wasRegistered && !nextDevice.is_registered && nextDevice.enforcement_enabled !== false) {
+      toast.warning(nextDevice.message || 'Akses perangkat kasir ini telah dinonaktifkan atau dicabut.')
+    }
+  },
+})
+
+function handlePosDeviceBlockedEvent(event: Event) {
+  const custom = event as CustomEvent<{ code?: string; message?: string; device?: AuthPosDevice | null }>
+  const detail = custom.detail
+  if (detail?.device) {
+    currentPosDevice.value = detail.device
+  } else {
+    currentPosDevice.value = {
+      is_registered: false,
+      status: 'unregistered',
+      error_code: detail?.code ?? 'POS_DEVICE_NOT_REGISTERED',
+      message: detail?.message ?? 'Perangkat kasir belum terdaftar.',
+      enforcement_enabled: true,
+      id: currentPosDevice.value?.id ?? null,
+      code: currentPosDevice.value?.code ?? null,
+      name: currentPosDevice.value?.name ?? null,
+      branch_id: currentPosDevice.value?.branch_id ?? null,
+      branch_name: currentPosDevice.value?.branch_name ?? null,
+    }
+  }
+  authStore.setPosDevice(currentPosDevice.value)
+}
+
+async function handlePosDeviceActivated(device: AuthPosDevice) {
+  currentPosDevice.value = device
+  authStore.setPosDevice(device)
+  if (device.branch_id) {
+    skipNextBranchWatch = true
+    selectedBranchId.value = device.branch_id
+  }
+  await initializePos()
+}
+
+async function handlePosDeviceRecheck() {
+  await initializePos()
+}
 const {
   isLocked: isPosLocked,
   lockReason: posLockReason,
@@ -139,9 +201,10 @@ async function handleLogout() {
   } catch {
     // ignore logout api error
   } finally {
+    broadcastSessionLogout('logged_out')
     authStore.clear()
     merchantStore.clear()
-    await router.push({ name: 'login' })
+    await router.push({ name: 'auth.login' })
   }
 }
 
@@ -980,8 +1043,15 @@ async function loadOptions() {
     priceLists.value = opts.price_lists ?? []
     branchPosConfigs.value = opts.branch_pos_configs ?? {}
     fallbackPosConfig.value = opts.pos_config ?? null
+    if (opts.current_device) {
+      currentPosDevice.value = opts.current_device
+      authStore.setPosDevice(opts.current_device)
+    }
 
-    if (!selectedBranchId.value && opts.branches.length > 0) {
+    if (currentPosDevice.value?.is_registered && currentPosDevice.value.branch_id) {
+      skipNextBranchWatch = true
+      selectedBranchId.value = currentPosDevice.value.branch_id
+    } else if (!selectedBranchId.value && opts.branches.length > 0) {
       skipNextBranchWatch = true
       selectedBranchId.value = opts.branches[0]!.id
     }
@@ -1106,6 +1176,12 @@ async function initializePos() {
   loadingShift.value = true
   loadingHeld.value = true
   await loadOptions()
+  if (isPosDeviceBlocked.value) {
+    loadingCatalog.value = false
+    loadingShift.value = false
+    loadingHeld.value = false
+    return
+  }
   if (selectedBranchId.value) {
     restoreCartDraftForBranch(selectedBranchId.value)
     await loadBranchState()
@@ -1280,13 +1356,21 @@ async function syncVisibleStocks(options?: { force?: boolean }) {
     for (const item of catalog.value) {
       const next = stocks[String(item.product_variant_id)]
       if (next !== undefined) {
-        item.on_hand_stock = next
+        if (item.has_recipe) {
+          item.available_stock = next
+        } else {
+          item.on_hand_stock = next
+        }
       }
     }
     for (const line of cart.value) {
       const next = stocks[String(line.product_variant_id)]
       if (next !== undefined) {
-        line.on_hand_stock = next
+        if (line.has_recipe) {
+          line.recipe_available_stock = next
+        } else {
+          line.on_hand_stock = next
+        }
       }
     }
   } catch {
@@ -1997,24 +2081,28 @@ watch(searchQuery, () => {
 
 onMounted(async () => {
   loadingStore.hide()
+  window.addEventListener('jeevan:pos-device-blocked', handlePosDeviceBlockedEvent)
   if (!posPinEnabled.value) {
     await initializePos()
   }
 
   // Silent auto-refresh stok ringan tiap 30 detik agar angka stok antar-kasir tetap sinkron tanpa reload katalog penuh
   stockPollTimer = setInterval(() => {
-    void syncVisibleStocks()
+    if (!isPosDeviceBlocked.value) {
+      void syncVisibleStocks()
+    }
   }, 30000)
 
   // Silent auto-sync katalog tiap 3 menit (saat idle di halaman 1 tanpa pencarian) agar produk baru di cabang otomatis muncul
   catalogRefreshTimer = setInterval(() => {
-    if (!isOffline.value && !document.hidden && !searchQuery.value.trim() && catalogMeta.value.current_page === 1) {
+    if (!isPosDeviceBlocked.value && !isOffline.value && !document.hidden && !searchQuery.value.trim() && catalogMeta.value.current_page === 1) {
       void loadCatalog({ silent: true })
     }
   }, 180_000)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('jeevan:pos-device-blocked', handlePosDeviceBlockedEvent)
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
   if (customerSearchTimer) clearTimeout(customerSearchTimer)
   if (cartDraftSaveTimer) clearTimeout(cartDraftSaveTimer)
@@ -2043,6 +2131,8 @@ onUnmounted(() => {
       :is-dark-mode="isDarkMode"
       :is-fullscreen="isFullscreen"
       :pos-pin-enabled="posPinEnabled"
+      :current-device="currentPosDevice"
+      :branch-locked="isBranchLockedToDevice"
       :user-name="currentUser?.name || 'Kasir'"
       :user-role="currentUserRole"
       :user-subtitle="currentUser?.email || currentUser?.username || '-'"
@@ -2076,7 +2166,7 @@ onUnmounted(() => {
 
     <!-- Shift Not Open Notice Banner -->
     <div
-      v-if="!loadingOptions && !loadingShift && selectedBranchId !== null && !activeShift && !errorMessage"
+      v-if="!loadingOptions && !loadingShift && !isPosDeviceBlocked && selectedBranchId !== null && !activeShift && !errorMessage"
       class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 shrink-0"
     >
       <div class="flex items-center gap-2">
@@ -2097,8 +2187,19 @@ onUnmounted(() => {
       <Button size="sm" variant="outline" class="h-7 text-xs" @click="handleRetry">Coba Lagi</Button>
     </div>
 
+    <!-- Unregistered / Blocked POS Device Gate -->
+    <PosDeviceGate
+      v-if="!loadingOptions && isPosDeviceBlocked"
+      :device="currentPosDevice"
+      :branches="branches"
+      :default-branch-id="selectedBranchId"
+      @activated="handlePosDeviceActivated"
+      @recheck="handlePosDeviceRecheck"
+      @logout="handleLogout"
+    />
+
     <!-- Main 2-Column Full-Screen Workspace -->
-    <div class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+    <div v-else class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
       <PosCatalogPanel
         ref="catalogPanelRef"
         v-model:search-query="searchQuery"

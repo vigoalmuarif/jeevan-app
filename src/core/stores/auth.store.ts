@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import type { AuthUser, SessionResponse } from "@/core/types/auth.types";
+import type { AuthPosDevice, AuthUser, SessionResponse } from "@/core/types/auth.types";
 import { authService } from "@/modules/auth/services/auth.service";
 import { useMerchantStore } from "@/core/stores/merchant.store";
 import { useLoadingStore } from "@/core/stores/loading.store";
@@ -12,6 +12,7 @@ export const useAuthStore = defineStore("auth", {
     isAuthenticated: false,
     isHydrated: false, // sudah pernah fetch /auth/me sejak app load
     isAllBranches: true,
+    posDevice: null as AuthPosDevice | null,
   }),
 
   getters: {
@@ -69,6 +70,7 @@ export const useAuthStore = defineStore("auth", {
         payload.roles,
         payload.permissions,
         payload.is_all_branches,
+        payload.pos_device ?? null,
       );
       merchantStore.set({
         needsSetupWizard: payload.needs_setup_wizard,
@@ -84,13 +86,19 @@ export const useAuthStore = defineStore("auth", {
       roles: string[],
       permissions: string[],
       isAllBranches: boolean,
+      posDevice: AuthPosDevice | null = null,
     ) {
       this.user = user;
       this.roles = roles;
       this.permissions = permissions;
       this.isAllBranches = isAllBranches;
+      this.posDevice = posDevice;
       this.isAuthenticated = true;
       this.isHydrated = true;
+    },
+
+    setPosDevice(posDevice: AuthPosDevice | null): void {
+      this.posDevice = posDevice;
     },
 
     clear(): void {

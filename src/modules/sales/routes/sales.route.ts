@@ -1,5 +1,16 @@
 import type { RouteRecordRaw } from 'vue-router'
 
+/** Route publik tamu QR Self-Order & Digital Menu (tanpa auth merchant). */
+export const publicQrMenuRoute: RouteRecordRaw = {
+  path: '/qr/:token',
+  name: 'public.qr_menu',
+  meta: {
+    public: true,
+    breadcrumb: 'Menu Digital',
+  },
+  component: () => import('@/modules/sales/pages/qr/PublicQrMenuPage.vue'),
+}
+
 /** Route layar penuh Kasir POS (tanpa sidebar DashboardLayout). */
 export const salesPosRoute: RouteRecordRaw = {
   path: '/sales/pos',
@@ -120,9 +131,61 @@ export const salesRoutes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/sales/reports/kitchen-voids',
+    name: 'sales.reports.kitchen_voids',
+    meta: { requiresAuth: true, module: 'sales', breadcrumb: 'Audit Void Dapur' },
+    children: [
+      {
+        path: '',
+        name: 'sales.reports.kitchen_voids.index',
+        meta: { requiresAuth: true, module: 'sales', permission: 'sales.view' },
+        component: () => import('@/modules/sales/pages/report/KitchenVoidReportPage.vue'),
+      },
+    ],
+  },
+  {
     path: '/sales/settings',
     name: 'sales.settings',
     redirect: { name: 'settings.index', query: { tab: 'pos' } },
+  },
+  {
+    path: '/sales/devices',
+    name: 'sales.devices',
+    meta: { requiresAuth: true, module: 'sales', breadcrumb: 'Perangkat Kasir' },
+    children: [
+      {
+        path: '',
+        name: 'sales.devices.index',
+        meta: { requiresAuth: true, module: 'sales', permission: 'sales.device.view' },
+        component: () => import('@/modules/sales/pages/device/PosDevicePage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/reservations',
+    name: 'sales.reservations',
+    meta: { requiresAuth: true, module: 'table_management', breadcrumb: 'Reservasi & Antrian' },
+    children: [
+      {
+        path: '',
+        name: 'sales.reservations.index',
+        meta: { requiresAuth: true, module: 'table_management', permission: 'sales.pos.access' },
+        component: () => import('@/modules/sales/pages/reservation/ReservationPage.vue'),
+      },
+    ],
+  },
+  {
+    path: '/sales/qr-orders',
+    name: 'sales.qr_orders',
+    meta: { requiresAuth: true, module: 'table_management', breadcrumb: 'Pesanan QR' },
+    children: [
+      {
+        path: '',
+        name: 'sales.qr_orders.index',
+        meta: { requiresAuth: true, module: 'table_management', permission: 'sales.pos.access' },
+        component: () => import('@/modules/sales/pages/qr/QrOrderQueuePage.vue'),
+      },
+    ],
   },
   {
     path: '/sales/tables',

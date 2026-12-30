@@ -1,10 +1,13 @@
 import {
   Calculator,
+  CalendarClock,
   ChefHat,
   Clock,
   Monitor,
+  QrCode,
   Receipt,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Tag,
@@ -107,7 +110,43 @@ export const salesMenu: MenuNode = {
       routeName: 'sales.vouchers.index',
       permission: 'sales.voucher.view',
     },
+    {
+      key: 'sales.reservations',
+      label: 'Reservasi & Antrian',
+      icon: CalendarClock,
+      routeName: 'sales.reservations.index',
+      module: 'table_management',
+      permission: 'sales.pos.access',
+    },
+    {
+      key: 'sales.qr_orders',
+      label: 'Pesanan QR',
+      icon: QrCode,
+      routeName: 'sales.qr_orders.index',
+      module: 'table_management',
+      permission: 'sales.pos.access',
+    },
+    {
+      key: 'sales.reports.kitchen_voids',
+      label: 'Audit Void Dapur',
+      icon: ShieldAlert,
+      routeName: 'sales.reports.kitchen_voids.index',
+      module: 'kitchen_display',
+      permission: 'sales.view',
+    },
   ],
+}
+
+/**
+ * Manajemen perangkat kasir POS terdaftar (digabung ke grup Outlet & Gudang).
+ */
+export const salesDeviceMenuItem: MenuNode = {
+  key: 'sales.devices',
+  label: 'Perangkat Kasir',
+  icon: Monitor,
+  routeName: 'sales.devices.index',
+  module: 'sales',
+  permission: 'sales.device.view',
 }
 
 /**
