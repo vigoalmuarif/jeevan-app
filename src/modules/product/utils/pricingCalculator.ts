@@ -2,11 +2,13 @@ import { generalSettingService } from "@/modules/settings/services/general-setti
 
 export type PricingCalcMethod = "markup" | "margin";
 export type RoundingStep = 0 | 100 | 500 | 1000;
+export type RoundingMode = "nearest" | "up" | "down";
 
 export interface PricingCalcPrefs {
   method: PricingCalcMethod;
   percent: number;
   roundingStep: RoundingStep;
+  roundingMode: RoundingMode;
 }
 
 export const ROUNDING_STEP_OPTIONS: Array<{ value: RoundingStep; label: string }> = [
@@ -22,6 +24,7 @@ const FALLBACK_PREFS: PricingCalcPrefs = {
   method: "markup",
   percent: 25,
   roundingStep: 500,
+  roundingMode: "nearest",
 };
 
 let merchantPricingDefaults: PricingCalcPrefs | null = null;
@@ -44,7 +47,11 @@ function sanitizePrefs(input: Partial<PricingCalcPrefs>): PricingCalcPrefs {
     input.roundingStep === 1000
       ? input.roundingStep
       : FALLBACK_PREFS.roundingStep;
-  return { method, percent, roundingStep };
+  const roundingMode: RoundingMode =
+    input.roundingMode === "up" || input.roundingMode === "down" || input.roundingMode === "nearest"
+      ? input.roundingMode
+      : FALLBACK_PREFS.roundingMode;
+  return { method, percent, roundingStep, roundingMode };
 }
 
 export function setMerchantPricingDefaults(prefs: Partial<PricingCalcPrefs>): void {
@@ -67,6 +74,7 @@ export async function ensureMerchantPricingDefaultsLoaded(force = false): Promis
         method: data.default_pricing_method,
         percent: Number(data.default_pricing_percent),
         roundingStep: data.default_price_rounding_step,
+        roundingMode: data.rounding_mode,
       });
       merchantPricingDefaults = normalized;
       savePricingCalcPrefs(normalized);
@@ -92,9 +100,12 @@ export function loadPricingCalcPrefs(): PricingCalcPrefs {
   }
 }
 
-export function savePricingCalcPrefs(prefs: PricingCalcPrefs): void {
+export function savePricingCalcPrefs(prefs: Partial<PricingCalcPrefs>): void {
   try {
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    const current = loadPricingCalcPrefs();
+    const merged = sanitizePrefs({ ...current, ...prefs });
+    merchantPricingDefaults = merged;
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(merged));
   } catch {
     // Ignore storage quota errors
   }
@@ -105,6 +116,7 @@ export function calculateSellingPriceFromCost(
   percent: number,
   method: PricingCalcMethod,
   roundingStep: RoundingStep = 0,
+  roundingMode?: RoundingMode,
 ): number | null {
   if (!Number.isFinite(cost) || cost <= 0) return null;
   if (!Number.isFinite(percent) || percent < 0) return null;
@@ -117,10 +129,17 @@ export function calculateSellingPriceFromCost(
     raw = cost * (1 + percent / 100);
   }
 
+  const mode = roundingMode ?? loadPricingCalcPrefs().roundingMode;
+  const roundValue = (val: number): number => {
+    if (mode === "up") return Math.ceil(val);
+    if (mode === "down") return Math.floor(val);
+    return Math.round(val);
+  };
+
   if (roundingStep > 0) {
-    return Math.max(0, Math.round(raw / roundingStep) * roundingStep);
+    return Math.max(0, roundValue(raw / roundingStep) * roundingStep);
   }
-  return Math.max(0, Math.round(raw));
+  return Math.max(0, roundValue(raw));
 }
 
 export interface ProfitSummary {

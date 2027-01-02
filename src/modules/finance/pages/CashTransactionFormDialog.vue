@@ -16,14 +16,18 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
 import Spinner from '@/components/ui/spinner/Spinner.vue'
 import { extractApiError, formatRupiah } from '@/modules/sales/utils/format'
 import { cashLedgerService } from '../services/cash-ledger.service'
+import { cashCategoryService } from '../services/cash-category.service'
 import type { CashBankAccountBalance } from '../types/cash-ledger.types'
+import type { CashCategory } from '../types/finance-reporting.types'
 
 const props = defineProps<{
   open: boolean
@@ -37,8 +41,12 @@ const emit = defineEmits<{
 }>()
 
 const submitting = ref(false)
+const loadingCategories = ref(false)
+const categories = ref<CashCategory[]>([])
+
 const accountId = ref<string>('')
-const category = ref('')
+const cashCategoryId = ref<string>('')
+const fallbackCategory = ref('')
 const amount = ref<number>(0)
 const referenceNumber = ref('')
 const description = ref('')
@@ -49,15 +57,36 @@ const dialogTitle = computed(() => {
   return 'Catat Kas Masuk'
 })
 
-const categoryPresets = computed(() => {
-  if (props.mode === 'cash_out') {
-    return ['Operasional', 'Listrik & Air', 'Belanja Harian', 'Gaji & Upah', 'Sewa Tempat', 'Lainnya']
-  }
+const operationalCategories = computed(() =>
+  categories.value.filter((c) => c.affects_profit_loss),
+)
+
+const nonOperationalCategories = computed(() =>
+  categories.value.filter((c) => !c.affects_profit_loss),
+)
+
+const settlementPresets = ['Setoran Shift Kasir', 'Setoran Harian Outlet']
+
+async function loadCategoryOptions() {
   if (props.mode === 'sales_settlement') {
-    return ['Setoran Shift Kasir', 'Setoran Harian Outlet']
+    categories.value = []
+    fallbackCategory.value = settlementPresets[0] ?? ''
+    cashCategoryId.value = ''
+    return
   }
-  return ['Setoran Modal', 'Pendapatan Lain-lain', 'Pengembalian Dana', 'Lainnya']
-})
+
+  loadingCategories.value = true
+  try {
+    const dir = props.mode === 'cash_out' ? 'out' : 'in'
+    categories.value = await cashCategoryService.options(dir)
+    const first = categories.value[0]
+    cashCategoryId.value = first ? String(first.id) : ''
+  } catch {
+    categories.value = []
+  } finally {
+    loadingCategories.value = false
+  }
+}
 
 watch(
   () => props.open,
@@ -65,10 +94,10 @@ watch(
     if (!isOpen) return
     const defaultAcc = props.accounts.find((a) => a.is_default) ?? props.accounts[0]
     accountId.value = defaultAcc ? String(defaultAcc.id) : ''
-    category.value = categoryPresets.value[0] ?? ''
     amount.value = 0
     referenceNumber.value = ''
     description.value = ''
+    loadCategoryOptions()
   },
 )
 
@@ -88,10 +117,12 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
+    const selectedCat = categories.value.find((c) => String(c.id) === cashCategoryId.value)
     const res = await cashLedgerService.createManual({
       cash_bank_account_id: Number(accountId.value),
       transaction_type: props.mode,
-      category: category.value.trim() || null,
+      cash_category_id: selectedCat ? selectedCat.id : null,
+      category: selectedCat ? selectedCat.name : fallbackCategory.value.trim() || null,
       amount: Number(amount.value),
       reference_number: referenceNumber.value.trim() || null,
       description: description.value.trim(),
@@ -137,16 +168,42 @@ async function handleSubmit() {
             <Label for="cash-amount">Nominal *</Label>
             <MoneyInput id="cash-amount" v-model="amount" placeholder="0" />
           </div>
-          <div class="min-w-0 space-y-1.5">
+
+          <div v-if="mode === 'sales_settlement'" class="min-w-0 space-y-1.5">
             <Label>Kategori</Label>
-            <Select v-model="category">
+            <Select v-model="fallbackCategory">
               <SelectTrigger class="w-full">
                 <SelectValue placeholder="Pilih kategori" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem v-for="cat in categoryPresets" :key="cat" :value="cat">
+                <SelectItem v-for="cat in settlementPresets" :key="cat" :value="cat">
                   {{ cat }}
                 </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div v-else class="min-w-0 space-y-1.5">
+            <Label>Kategori {{ mode === 'cash_out' ? 'Biaya / Kas Keluar' : 'Kas Masuk' }}</Label>
+            <Select v-model="cashCategoryId" :disabled="loadingCategories">
+              <SelectTrigger class="w-full">
+                <SelectValue :placeholder="loadingCategories ? 'Memuat...' : 'Pilih kategori'" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup v-if="operationalCategories.length > 0">
+                  <SelectLabel>
+                    {{ mode === 'cash_out' ? 'Beban Operasional (Laba Rugi)' : 'Pendapatan Lain (Laba Rugi)' }}
+                  </SelectLabel>
+                  <SelectItem v-for="cat in operationalCategories" :key="cat.id" :value="String(cat.id)">
+                    {{ cat.name }}
+                  </SelectItem>
+                </SelectGroup>
+                <SelectGroup v-if="nonOperationalCategories.length > 0">
+                  <SelectLabel>Non-Operasional (Tidak Masuk Laba Rugi)</SelectLabel>
+                  <SelectItem v-for="cat in nonOperationalCategories" :key="cat.id" :value="String(cat.id)">
+                    {{ cat.name }}
+                  </SelectItem>
+                </SelectGroup>
               </SelectContent>
             </Select>
           </div>

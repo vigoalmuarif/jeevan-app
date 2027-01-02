@@ -8,7 +8,6 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { branchService } from "../../services/branch.service";
@@ -25,12 +24,10 @@ import {
   MapPin,
   Phone,
   Mail,
-  Receipt,
   ExternalLink,
   Building2,
   Calendar,
   Pencil,
-  CheckCircle2,
 } from "@lucide/vue";
 
 const props = defineProps<{
@@ -242,27 +239,6 @@ watch(
               </div>
             </div>
 
-            <!-- Card: Struk & POS Note -->
-            <div class="rounded-xl border bg-card p-4 space-y-3">
-              <div class="flex items-center gap-2 text-xs font-semibold text-foreground tracking-wide uppercase">
-                <Receipt class="size-4 text-primary" />
-                Catatan Struk Transaksi Kasir
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div class="rounded-lg bg-muted/40 p-3.5 space-y-1.5 border">
-                  <span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Header Struk</span>
-                  <p class="text-foreground whitespace-pre-line font-mono text-xs leading-relaxed">
-                    {{ operationalData?.receipt_header || "Belum ada header struk custom." }}
-                  </p>
-                </div>
-                <div class="rounded-lg bg-muted/40 p-3.5 space-y-1.5 border">
-                  <span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Footer Struk</span>
-                  <p class="text-foreground whitespace-pre-line font-mono text-xs leading-relaxed">
-                    {{ operationalData?.receipt_footer || "Terima kasih atas kunjungan Anda!" }}
-                  </p>
-                </div>
-              </div>
-            </div>
           </TabsContent>
 
           <!-- TAB 2: LOKASI STOK & GUDANG -->

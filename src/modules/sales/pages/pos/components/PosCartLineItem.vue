@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import {
   Select,
@@ -43,6 +44,7 @@ const props = defineProps<{
   allowItemNotes?: boolean
   allowDecimalQty?: boolean
   isDineInTableContext: boolean
+  hasKitchenDisplay?: boolean
   repricingPrices?: boolean
   availableStock: number | null
   isOverStock: boolean
@@ -67,6 +69,7 @@ const emit = defineEmits<{
   (e: 'remove-line', key: string): void
   (e: 'cycle-line-course', key: string): void
   (e: 'toggle-line-hold', key: string): void
+  (e: 'toggle-line-send-to-kitchen', key: string): void
 }>()
 
 const editPopoverOpen = ref(false)
@@ -101,6 +104,12 @@ const isUnsentDineIn = computed(
   () => props.isDineInTableContext && Number(props.line.sent_to_kitchen_qty ?? 0) === 0,
 )
 
+const isSendToKitchen = computed(() => props.line.send_to_kitchen !== false)
+
+const canToggleSendToKitchen = computed(
+  () => Boolean(props.hasKitchenDisplay) && Number(props.line.sent_to_kitchen_qty ?? 0) === 0,
+)
+
 const courseLabel = computed(() => {
   const c = props.line.course_number ?? 1
   if (c === 2) return 'C2 · Utama'
@@ -112,7 +121,8 @@ const hasActiveExtras = computed(() =>
   props.discountAmount > 0
   || props.line.notes.trim().length > 0
   || Boolean(props.line.is_held_for_kitchen)
-  || (props.line.course_number ?? 1) > 1,
+  || (props.line.course_number ?? 1) > 1
+  || (Boolean(props.hasKitchenDisplay) && !isSendToKitchen.value),
 )
 
 const metadataSummary = computed(() => {
@@ -298,7 +308,16 @@ function handleQtyBlur(event: FocusEvent) {
         </Badge>
 
         <Badge
-          v-if="isDineInTableContext && (line.course_number ?? 1) > 1"
+          v-if="hasKitchenDisplay && !isSendToKitchen && Number(line.sent_to_kitchen_qty ?? 0) === 0"
+          variant="outline"
+          class="h-4 px-1 text-[9px] font-medium shrink-0 self-center border-border/70 bg-muted/40 text-muted-foreground"
+          title="Item ini tidak dikirim ke layar dapur (KDS)"
+        >
+          Non-KDS
+        </Badge>
+
+        <Badge
+          v-if="isDineInTableContext && isSendToKitchen && (line.course_number ?? 1) > 1"
           variant="secondary"
           class="h-4 px-1 text-[9px] font-semibold shrink-0 self-center"
         >
@@ -306,7 +325,7 @@ function handleQtyBlur(event: FocusEvent) {
         </Badge>
 
         <Badge
-          v-if="isDineInTableContext && line.is_held_for_kitchen"
+          v-if="isDineInTableContext && isSendToKitchen && line.is_held_for_kitchen"
           variant="outline"
           class="h-4 px-1 text-[9px] font-semibold shrink-0 self-center border-warning/40 bg-warning/10 text-warning"
         >
@@ -585,7 +604,25 @@ function handleQtyBlur(event: FocusEvent) {
               </div>
             </Field>
 
-            <Field v-if="isUnsentDineIn" class="gap-1">
+            <div
+              v-if="canToggleSendToKitchen"
+              class="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2"
+            >
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span class="text-[11px] font-medium text-foreground leading-none">
+                  Kirim ke Dapur (KDS)
+                </span>
+                <span class="text-[10px] text-muted-foreground leading-tight">
+                  Matikan untuk item non-dapur
+                </span>
+              </div>
+              <Switch
+                :model-value="isSendToKitchen"
+                @update:model-value="emit('toggle-line-send-to-kitchen', line.key)"
+              />
+            </div>
+
+            <Field v-if="isUnsentDineIn && isSendToKitchen" class="gap-1">
               <FieldLabel class="text-[11px]">Urutan Sajian & Dapur</FieldLabel>
               <div class="flex items-center gap-1.5">
                 <Button

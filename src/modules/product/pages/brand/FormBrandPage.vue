@@ -8,11 +8,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 
 import { Input } from "@/components/ui/input";
-import { reactive, ref } from "vue";
+import { ref } from "vue";
 import { brandService } from "../../services/brand.service";
 import { normalizeError } from "@/lib/errors";
 import type { Brand } from "@/core/types/product.types";
@@ -56,7 +55,7 @@ const initialBrand = {
 
 const brand = ref({ ...initialBrand });
 
-watch(open, (val) => {
+watch(open, () => {
   if (isEdit.value) {
     brand.value = {
       name: props.selectedBrand?.name as string,

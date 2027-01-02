@@ -67,7 +67,7 @@ async function handleLogout(){
   }catch(e){
     loadingStore.hide()
     const err = normalizeError(e)
-    toast.error('err.message')
+    toast.error(err.message)
   }finally{
     // loadingStore.hide()
     loading.value = false;

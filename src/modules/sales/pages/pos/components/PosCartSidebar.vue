@@ -123,9 +123,11 @@ const props = defineProps<{
   activePriceListId?: number | null
   activePriceListLabel?: string | null
   repricingPrices?: boolean
+  openingCheckout?: boolean
   paymentFlow?: PosPaymentFlow
   serviceChargeRate?: number
   hasTableManagement?: boolean
+  hasKitchenDisplay?: boolean
   selectedTableLabel?: string | null
   canSplitBill?: boolean
   savingTableOrder?: boolean
@@ -177,6 +179,7 @@ const emit = defineEmits<{
   (e: 'fire-course', courseNumber: number): void
   (e: 'cycle-line-course', key: string): void
   (e: 'toggle-line-hold', key: string): void
+  (e: 'toggle-line-send-to-kitchen', key: string): void
   (e: 'open-checkout'): void
 }>()
 
@@ -312,6 +315,10 @@ const effectivePaymentFlow = computed<PosPaymentFlow>(() => props.paymentFlow ??
 
 const isDineInTableContext = computed(() =>
   Boolean(props.hasTableManagement && (!props.showOrderType || props.orderType === 'dine_in')),
+)
+
+const isKdsActiveForOrder = computed(() =>
+  Boolean(props.hasKitchenDisplay && (!props.orderType || props.orderType !== 'retail')),
 )
 
 const isDeliveryContext = computed(() =>
@@ -812,6 +819,7 @@ function handleOpenQuickCustomerFromPopover() {
             :allow-item-notes="allowItemNotes"
             :allow-decimal-qty="allowDecimalQty"
             :is-dine-in-table-context="isDineInTableContext"
+            :has-kitchen-display="isKdsActiveForOrder"
             :repricing-prices="repricingPrices"
             :available-stock="getLineAvailableStock(line)"
             :is-over-stock="isLineOverStock(line)"
@@ -833,6 +841,7 @@ function handleOpenQuickCustomerFromPopover() {
             @remove-line="(key: string) => emit('remove-line', key)"
             @cycle-line-course="(key: string) => emit('cycle-line-course', key)"
             @toggle-line-hold="(key: string) => emit('toggle-line-hold', key)"
+            @toggle-line-send-to-kitchen="(key: string) => emit('toggle-line-send-to-kitchen', key)"
           />
         </div>
       </div>
@@ -1211,17 +1220,18 @@ function handleOpenQuickCustomerFromPopover() {
               variant="outline"
               class="h-10 text-xs font-medium"
               title="Proses pembayaran langsung (F4)"
-              :disabled="cart.length === 0 || repricingPrices"
+              :disabled="cart.length === 0 || repricingPrices || openingCheckout"
               @click="emit('open-checkout')"
             >
-              <CreditCard data-icon="inline-start" />
-              <span>Bayar</span>
+              <Spinner v-if="openingCheckout" data-icon="inline-start" />
+              <CreditCard v-else data-icon="inline-start" />
+              <span class="truncate">{{ openingCheckout ? 'Memuat...' : 'Bayar' }}</span>
             </Button>
             <Button
               type="button"
               class="col-span-2 h-10 text-sm font-semibold shadow-xs"
               title="Simpan Open Bill & kirim pesanan ke dapur"
-              :disabled="cart.length === 0 || savingTableOrder || repricingPrices"
+              :disabled="cart.length === 0 || savingTableOrder || repricingPrices || openingCheckout"
               @click="emit('save-table-order')"
             >
               <Spinner v-if="savingTableOrder || repricingPrices" data-icon="inline-start" />
@@ -1236,7 +1246,7 @@ function handleOpenQuickCustomerFromPopover() {
               variant="outline"
               class="h-10 text-xs font-medium border-warning/45 bg-warning/10 hover:bg-warning/15 text-warning"
               title="Simpan Open Bill & kirim pesanan baru ke dapur"
-              :disabled="cart.length === 0 || savingTableOrder || repricingPrices"
+              :disabled="cart.length === 0 || savingTableOrder || repricingPrices || openingCheckout"
               @click="emit('save-table-order')"
             >
               <Spinner v-if="savingTableOrder" data-icon="inline-start" />
@@ -1249,7 +1259,7 @@ function handleOpenQuickCustomerFromPopover() {
               variant="outline"
               class="h-10 text-xs font-medium"
               title="Tahan transaksi (F8)"
-              :disabled="cart.length === 0 || repricingPrices"
+              :disabled="cart.length === 0 || repricingPrices || openingCheckout"
               @click="emit('open-hold')"
             >
               <PauseCircle data-icon="inline-start" />
@@ -1260,14 +1270,14 @@ function handleOpenQuickCustomerFromPopover() {
               type="button"
               class="col-span-2 h-10 text-sm font-semibold shadow-xs"
               title="Proses pembayaran (F4)"
-              :disabled="cart.length === 0 || repricingPrices"
+              :disabled="cart.length === 0 || repricingPrices || openingCheckout"
               @click="emit('open-checkout')"
             >
-              <Spinner v-if="repricingPrices" data-icon="inline-start" />
+              <Spinner v-if="openingCheckout || repricingPrices" data-icon="inline-start" />
               <CreditCard v-else data-icon="inline-start" />
-              <span>{{ repricingPrices ? 'Menyesuaikan...' : 'Bayar' }}</span>
+              <span>{{ openingCheckout ? 'Sedang memuat...' : (repricingPrices ? 'Menyesuaikan...' : 'Bayar') }}</span>
               <kbd
-                v-if="!repricingPrices"
+                v-if="!openingCheckout && !repricingPrices"
                 class="hidden xl:inline-flex ml-1 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[10px] font-sans font-medium text-primary-foreground/90"
               >
                 F4
@@ -1319,11 +1329,12 @@ function handleOpenQuickCustomerFromPopover() {
         <Button
           type="button"
           class="h-10 px-4 text-xs font-semibold shadow-xs"
-          :disabled="cart.length === 0"
+          :disabled="cart.length === 0 || repricingPrices || openingCheckout"
           @click="emit('open-checkout')"
         >
-          <CreditCard data-icon="inline-start" />
-          <span>Bayar</span>
+          <Spinner v-if="openingCheckout || repricingPrices" data-icon="inline-start" />
+          <CreditCard v-else data-icon="inline-start" />
+          <span>{{ openingCheckout ? 'Memuat...' : 'Bayar' }}</span>
         </Button>
       </div>
     </div>

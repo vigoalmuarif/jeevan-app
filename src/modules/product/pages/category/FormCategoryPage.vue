@@ -8,11 +8,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 
 import { Input } from "@/components/ui/input";
-import { reactive, ref } from "vue";
+import { ref } from "vue";
 import { categoryService } from "../../services/category.service";
 import { normalizeError } from "@/lib/errors";
 import type { Category } from "@/core/types/product.types";
@@ -57,7 +56,7 @@ const initialCategory = {
 
 const category = ref({ ...initialCategory });
 
-watch(open, (val) => {
+watch(open, () => {
   if (isEdit.value) {
     category.value = {
       name: props.selectedCategory?.name as string,

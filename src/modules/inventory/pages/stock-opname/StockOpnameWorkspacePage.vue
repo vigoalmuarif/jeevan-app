@@ -18,10 +18,12 @@ import {
   Info,
   MoreHorizontalIcon,
   PackageIcon,
+  PrinterIcon,
   Upload01Icon,
   WarehouseIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
+import { openBackendPdf } from '@/core/printing/pdf-download'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -956,6 +958,17 @@ onMounted(() => {
             </template>
 
             <Button
+              v-if="opname"
+              type="button"
+              variant="outline"
+              size="sm"
+              @click="openBackendPdf(`/stock-opnames/${opname.id}/pdf`, { filename: `${opname.document_number}.pdf` })"
+            >
+              <HugeiconsIcon :icon="PrinterIcon" data-icon="inline-start" />
+              Cetak PDF
+            </Button>
+
+            <Button
               v-if="isPosted"
               type="button"
               variant="outline"
@@ -980,14 +993,14 @@ onMounted(() => {
                     @select="stockOpnameService.exportWorksheetCsv(opname.id, opname.document_number)"
                   >
                     <HugeiconsIcon :icon="Download01Icon" />
-                    Export CSV Lembar Kerja
+                    Export Excel Lembar Kerja (.xlsx)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     v-if="isCounting && canCount"
                     @select="showImportDialog = true"
                   >
                     <HugeiconsIcon :icon="Upload01Icon" />
-                    Import CSV
+                    Import Lembar Kerja (Excel / CSV)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     v-if="isReview"

@@ -49,6 +49,7 @@ import { HugeiconsIcon } from '@hugeicons/vue'
 import { cn } from '@/lib/utils'
 import { extractApiError, formatRupiah } from '@/modules/sales/utils/format'
 import { cashLedgerColumns } from '../config/cash-ledger-columns'
+import { openBackendPdf } from '@/core/printing/pdf-download'
 import { cashLedgerService } from '../services/cash-ledger.service'
 import type { CashLedgerSummary, CashTransaction } from '../types/cash-ledger.types'
 import CashTransactionFormDialog from './CashTransactionFormDialog.vue'
@@ -124,6 +125,11 @@ const datePresets = computed<DateRangePreset[]>(() => {
 const accounts = computed(() => summary.value?.accounts ?? [])
 
 const columns = cashLedgerColumns({
+  onPrint: (row) => {
+    void openBackendPdf(`/cash-transactions/${row.id}/pdf`, {
+      filename: `${row.transaction_number || `CASH-${row.id}`}.pdf`,
+    })
+  },
   onVoid: (row) => {
     voidTarget.value = row
     voidReason.value = ''

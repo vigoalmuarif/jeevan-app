@@ -32,16 +32,17 @@ import {
   LogOut,
   Maximize2,
   Minimize2,
+  Monitor,
   Moon,
   PauseCircle,
   ReceiptText,
   ShieldCheck,
-  ShoppingCart,
   Store,
   Sun,
 } from '@lucide/vue'
 import { HugeiconsIcon } from '@hugeicons/vue'
-import { ComputerCheckIcon } from '@hugeicons/core-free-icons'
+import { ComputerCheckIcon, PrinterIcon } from '@hugeicons/core-free-icons'
+import MerchantLogo from '@/components/MerchantLogo.vue'
 import type { AuthPosDevice } from '@/core/types/auth.types'
 import type {
   CashierShift,
@@ -51,13 +52,13 @@ import type {
 import { formatRupiah } from '../../../utils/format'
 
 const props = defineProps<{
-  selectedWarehouseName: string
+  merchantName?: string | null
+  merchantLogo?: string | null
   branches: PosBranchOption[]
   selectedBranchId: number | null
   loadingOptions: boolean
   loadingShift: boolean
   loadingHeld?: boolean
-  loadingWarehouse?: boolean
   heldCount: number
   activeShift: CashierShift | null
   activeShiftSummary: CashierShiftSummary | null
@@ -66,6 +67,9 @@ const props = defineProps<{
   posPinEnabled?: boolean
   currentDevice?: AuthPosDevice | null
   branchLocked?: boolean
+  hasLastTransaction?: boolean
+  autoPrintActive?: boolean
+  customerDisplayPaired?: boolean
   userName: string
   userRole: string
   userSubtitle: string
@@ -84,6 +88,9 @@ const emit = defineEmits<{
   (e: 'toggle-fullscreen'): void
   (e: 'lock-pos'): void
   (e: 'open-pin-settings'): void
+  (e: 'open-printer-settings'): void
+  (e: 'open-customer-display'): void
+  (e: 'reprint-last'): void
   (e: 'open-backoffice'): void
   (e: 'open-shortcuts'): void
   (e: 'logout'): void
@@ -100,15 +107,18 @@ const branchSelectValue = computed({
 <template>
   <header class="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-2.5 shrink-0">
     <div class="flex flex-wrap items-center gap-3">
-      <div class="flex items-center gap-2.5">
-        <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-          <ShoppingCart class="h-4 w-4" />
-        </div>
-        <div>
-          <h1 class="text-sm font-bold leading-none tracking-tight">Jeevan POS</h1>
-          <Skeleton v-if="loadingWarehouse" class="h-3 w-28 mt-1" />
-          <p v-else-if="selectedWarehouseName" class="text-[11px] text-muted-foreground mt-0.5">
-            Gudang: {{ selectedWarehouseName }}
+      <div class="flex items-center gap-2.5 min-w-0">
+        <MerchantLogo
+          :src="merchantLogo"
+          :name="merchantName"
+          size="md"
+        />
+        <div class="flex flex-col justify-center min-w-0">
+          <h1 class="text-sm font-semibold leading-tight tracking-tight text-foreground truncate max-w-[180px] sm:max-w-[240px]">
+            {{ merchantName || 'Point of Sale' }}
+          </h1>
+          <p class="text-[11px] font-medium leading-none text-muted-foreground mt-1">
+            Point of Sale
           </p>
         </div>
       </div>
@@ -144,6 +154,33 @@ const branchSelectValue = computed({
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <Button
+        v-if="hasLastTransaction"
+        variant="outline"
+        size="sm"
+        class="h-8 text-xs"
+        title="Cetak Ulang Struk Terakhir"
+        @click="emit('reprint-last')"
+      >
+        <HugeiconsIcon :icon="PrinterIcon" class="size-3.5 mr-1.5" aria-hidden="true" />
+        Struk Terakhir
+      </Button>
+
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-8 text-xs gap-1.5"
+        title="Pengaturan Printer & Auto-Print Perangkat"
+        @click="emit('open-printer-settings')"
+      >
+        <HugeiconsIcon :icon="PrinterIcon" class="size-3.5" aria-hidden="true" />
+        <span class="hidden md:inline">Printer</span>
+        <span
+          class="h-2 w-2 rounded-full shrink-0"
+          :class="autoPrintActive ? 'bg-emerald-500' : 'bg-muted-foreground/40'"
+        />
+      </Button>
+
       <Button
         variant="outline"
         size="sm"
@@ -237,6 +274,20 @@ const branchSelectValue = computed({
         @click="emit('lock-pos')"
       >
         <Lock class="w-4 h-4" />
+      </Button>
+
+      <Button
+        variant="ghost"
+        size="icon"
+        class="h-8 w-8 text-muted-foreground hover:text-foreground relative"
+        :title="customerDisplayPaired ? 'Layar Customer (Tablet Terhubung)' : 'Layar Customer (Dual Screen / Tablet)'"
+        @click="emit('open-customer-display')"
+      >
+        <Monitor class="w-4 h-4" />
+        <span
+          v-if="customerDisplayPaired"
+          class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background"
+        />
       </Button>
 
       <Button

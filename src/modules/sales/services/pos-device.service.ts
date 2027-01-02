@@ -112,4 +112,12 @@ export const posDeviceService = {
     })
     return data.data
   },
+
+  async unbindCustomerDisplay(id: number): Promise<PosDeviceItem> {
+    await ensureCsrfCookie()
+    const { data } = await api.post<{ data: PosDeviceItem }>(
+      `/sales/pos/devices/${id}/customer-display/unbind`,
+    )
+    return data.data
+  },
 }

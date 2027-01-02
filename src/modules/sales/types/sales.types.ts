@@ -242,6 +242,16 @@ export interface PosCapabilities {
   require_customer: boolean
 }
 
+export interface PosCustomerDisplayConfig {
+  welcome_message?: string | null
+  thank_you_message?: string | null
+  completed_display_seconds?: number
+  qris_payload?: string | null
+  qris_image_url?: string | null
+  idle_banners?: string[]
+  banner_interval_seconds?: number
+}
+
 export interface PosConfig {
   branch_id: number | null
   industry_preset: string
@@ -251,9 +261,12 @@ export interface PosConfig {
   enabled_order_types?: SalesOrderType[]
   payment_flow?: PosPaymentFlow
   auto_cleaning_after_payment?: boolean
+  enable_kitchen_display?: boolean
+  kitchen_display_entitled?: boolean
   channel_price_lists?: PosChannelPriceLists
   delivery_channels?: PosDeliveryChannel[]
   discount_policy?: PosDiscountPolicy
+  customer_display?: PosCustomerDisplayConfig
   has_branch_override: boolean
   capabilities: PosCapabilities
 }
@@ -269,9 +282,11 @@ export interface UpdateBranchPosSettingPayload {
   enabled_order_types?: SalesOrderType[] | null
   payment_flow?: PosPaymentFlow | null
   auto_cleaning_after_payment?: boolean | null
+  enable_kitchen_display?: boolean | null
   channel_price_lists?: PosChannelPriceLists | null
   delivery_channels?: PosDeliveryChannel[] | null
   discount_policy?: PosDiscountPolicy | null
+  customer_display?: PosCustomerDisplayConfig | null
   extra_config?: Record<string, unknown> | null
 }
 
@@ -372,6 +387,7 @@ export interface PosCatalogItem {
   variant_name: string | null
   sku: string | null
   track_stock: boolean
+  send_to_kitchen?: boolean
   has_recipe?: boolean
   is_sold_out?: boolean
   is_taxable: boolean
@@ -433,7 +449,7 @@ export interface CashierShift {
   status: CashierShiftStatus
   status_label: string
   branch_id: number
-  branch?: { id: number; name: string } | null
+  branch?: { id: number; name: string; address?: string | null; phone?: string | null } | null
   user_id: number
   user?: { id: number; name: string } | null
   closed_by_user?: { id: number; name: string } | null
@@ -496,6 +512,16 @@ export interface CashierShiftSummary {
   channel_breakdown?: SalesChannelSummaryItem[]
 }
 
+export interface LastClosedShiftReference {
+  id: number
+  shift_number: string
+  branch_id: number
+  actual_cash: number | null
+  expected_cash: number | null
+  closed_at: string | null
+  cashier_name: string | null
+}
+
 export interface SalesTransactionItemModifier {
   id: number
   modifier_group_id: number | null
@@ -554,6 +580,7 @@ export interface SalesTransactionItem {
   notes: string | null
   course_number?: number
   is_held_for_kitchen?: boolean
+  send_to_kitchen?: boolean
   sent_to_kitchen_qty?: number
   modifiers?: SalesTransactionItemModifier[]
   components?: SalesTransactionItemComponent[]
@@ -584,7 +611,7 @@ export interface SalesTransaction {
   guest_count?: number | null
   dining_table?: { id: number; code: string; name: string } | null
   branch_id: number
-  branch?: { id: number; name: string } | null
+  branch?: { id: number; name: string; address?: string | null; phone?: string | null } | null
   warehouse_id: number
   warehouse?: { id: number; name: string } | null
   cashier_shift_id: number | null
@@ -637,6 +664,7 @@ export interface SalesTransactionItemPayload {
   notes?: string | null
   course_number?: number
   is_held_for_kitchen?: boolean
+  send_to_kitchen?: boolean
   modifiers?: SalesTransactionItemModifierPayload[]
   bundle_selections?: SalesTransactionItemBundleSelectionPayload[]
 }
@@ -774,7 +802,7 @@ export interface SalesReturn {
   refund_method_label: string
   reason: string
   branch_id: number
-  branch?: { id: number; name: string } | null
+  branch?: { id: number; name: string; address?: string | null; phone?: string | null } | null
   warehouse_id: number
   warehouse?: { id: number; name: string } | null
   sales_transaction_id: number

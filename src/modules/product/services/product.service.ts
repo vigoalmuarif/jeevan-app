@@ -30,6 +30,7 @@ export interface ProductPayload {
   track_stock: boolean
   can_be_sold?: boolean
   can_be_purchased?: boolean
+  send_to_kitchen?: boolean
   is_taxable: boolean
   tax_id?: number | null
   tax_rate: number | null

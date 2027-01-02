@@ -48,6 +48,7 @@ import type {
   SelectedSupplierItem,
   Unit,
 } from "@/core/types/product.types";
+import { useMerchantStore } from "@/core/stores/merchant.store";
 import { brandService } from "../../services/brand.service";
 import { categoryService } from "../../services/category.service";
 import { supplierService } from "@/modules/partner/services/supplier.service";
@@ -66,6 +67,7 @@ export interface ProductDetailFormState {
   track_stock: boolean;
   can_be_sold: boolean;
   can_be_purchased: boolean;
+  send_to_kitchen: boolean;
   is_taxable: boolean;
   tax_id: number | null;
   tax_rate: number | "";
@@ -112,6 +114,8 @@ const emit = defineEmits<{
 
 const supplierPickerValue = ref<number | null>(null);
 const isDraggingImages = ref(false);
+const merchantStore = useMerchantStore();
+const hasKitchenDisplayModule = computed(() => merchantStore.hasModule("kitchen_display"));
 
 const productTypes = [
   {
@@ -920,6 +924,21 @@ function onDropImages(event: DragEvent) {
             </FieldContent>
             <Switch id="product-can-be-purchased" v-model="form.can_be_purchased" />
           </Field>
+
+          <template v-if="hasKitchenDisplayModule && form.can_be_sold">
+            <Separator />
+            <Field orientation="horizontal">
+              <FieldContent>
+                <FieldLabel for="product-send-to-kitchen" class="cursor-pointer">
+                  Kirim ke Dapur (KDS)
+                </FieldLabel>
+                <FieldDescription class="text-xs">
+                  Matikan untuk produk non-dapur (mis. rokok, minuman kemasan, merchandise) agar tidak masuk ke layar KDS.
+                </FieldDescription>
+              </FieldContent>
+              <Switch id="product-send-to-kitchen" v-model="form.send_to_kitchen" />
+            </Field>
+          </template>
 
           <template v-if="isEdit">
             <Separator />

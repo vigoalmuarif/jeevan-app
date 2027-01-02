@@ -32,7 +32,12 @@ import {
   RefreshCw,
   Search,
 } from '@lucide/vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { Download04Icon, Upload04Icon } from '@hugeicons/core-free-icons'
 import type { ProductVariantRecipeSummary } from '@/core/types/product.types'
+import ExcelImportDialog from '@/components/excel-import/ExcelImportDialog.vue'
+import { excelImportService } from '@/components/excel-import/excel-import.service'
+import type { ExcelImportModeOption, ExcelImportSummaryField } from '@/components/excel-import/excel-import.types'
 import { recipeService } from '../../services/recipe.service'
 import RecipeEditorDialog from './RecipeEditorDialog.vue'
 
@@ -49,6 +54,40 @@ const meta = ref({ current_page: 1, per_page: 20, total: 0, last_page: 1 })
 
 const editorOpen = ref(false)
 const activeVariant = ref<ProductVariantRecipeSummary | null>(null)
+const importDialogOpen = ref(false)
+const exportingExcel = ref(false)
+
+const recipeImportModes: ExcelImportModeOption[] = [
+  {
+    value: 'upsert',
+    label: 'Tambah & Perbarui Resep (Upsert)',
+    description: 'Membuat resep baru dan mengganti daftar takaran bahan untuk menu yang ada di file Excel.',
+  },
+  {
+    value: 'create_only',
+    label: 'Hanya Resep Baru',
+    description: 'Menolak baris jika SKU menu sudah memiliki resep aktif agar resep lama tidak tertimpa.',
+  },
+]
+
+const recipeSummaryFields: ExcelImportSummaryField[] = [
+  { key: 'total_recipes', label: 'Menu Beresep' },
+  { key: 'new_records', label: 'Resep Baru' },
+  { key: 'updated_records', label: 'Diperbarui' },
+  { key: 'valid_items', label: 'Baris Bahan' },
+]
+
+async function handleExportExcel() {
+  exportingExcel.value = true
+  try {
+    await excelImportService.downloadExcel('/recipes/import/export', 'export-resep-bom.xlsx')
+    toast.success('File export resep & BOM (.xlsx) berhasil diunduh.')
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal mengunduh export resep.')
+  } finally {
+    exportingExcel.value = false
+  }
+}
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -156,10 +195,29 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
         <Button variant="outline" size="sm" :disabled="loading" @click="fetchRecipes">
           <RefreshCw :class="cn(loading && 'animate-spin')" data-icon="inline-start" />
           <span>Refresh</span>
+        </Button>
+        <Button
+          v-if="can('product.view') || can('product.update')"
+          variant="outline"
+          size="sm"
+          :disabled="exportingExcel"
+          @click="handleExportExcel"
+        >
+          <HugeiconsIcon :icon="Download04Icon" class="size-4" data-icon="inline-start" />
+          <span>{{ exportingExcel ? 'Mengunduh...' : 'Export Excel' }}</span>
+        </Button>
+        <Button
+          v-if="can('product.update')"
+          variant="outline"
+          size="sm"
+          @click="importDialogOpen = true"
+        >
+          <HugeiconsIcon :icon="Upload04Icon" class="size-4" data-icon="inline-start" />
+          <span>Import Excel</span>
         </Button>
         <Button v-if="can('product.update')" size="sm" @click="openCreateRecipe">
           <Plus data-icon="inline-start" />
@@ -376,6 +434,21 @@ onMounted(() => {
       :variant="activeVariant"
       @saved="handleRecipeSaved"
       @deleted="handleRecipeDeleted"
+    />
+
+    <ExcelImportDialog
+      v-model:open="importDialogOpen"
+      title="Import Resep & BOM (Excel)"
+      description="Unggah daftar takaran bahan baku per menu F&B dalam format .xlsx. Sistem memvalidasi SKU menu, satuan bahan, dan mendeteksi siklus BOM sebelum menyimpan."
+      template-url="/recipes/import/template"
+      template-filename="template-resep-bom.xlsx"
+      export-url="/recipes/import/export"
+      export-filename="export-resep-bom.xlsx"
+      preview-url="/recipes/import/preview"
+      import-url="/recipes/import"
+      :modes="recipeImportModes"
+      :summary-fields="recipeSummaryFields"
+      @imported="fetchRecipes"
     />
   </main>
 </template>

@@ -41,11 +41,11 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.596 0.145 163.225);
-  --chart-1: oklch(0.845 0.143 164.978);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.596 0.145 163.225);
-  --chart-4: oklch(0.508 0.118 165.612);
-  --chart-5: oklch(0.432 0.095 166.913);
+  --chart-1: oklch(0.555 0.142 162.5);
+  --chart-2: oklch(0.565 0.155 256.0);
+  --chart-3: oklch(0.615 0.122 198.0);
+  --chart-4: oklch(0.725 0.152 72.0);
+  --chart-5: oklch(0.615 0.165 18.0);
   --radius: 0.625rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
@@ -55,8 +55,10 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-  --success: oklch(65.591% 0.17258 150.653);
-  --warning: oklch(69.77% 0.13537 90.273)
+  --success: oklch(0.545 0.145 152.0);
+  --success-foreground: oklch(0.985 0.015 152.0);
+  --warning: oklch(0.695 0.145 76.0);
+  --warning-foreground: oklch(0.24 0.04 76.0);
 }
 
 @theme inline {
@@ -99,7 +101,9 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
 
 }
 
@@ -123,11 +127,11 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.596 0.145 163.225);
-  --chart-1: oklch(0.845 0.143 164.978);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.596 0.145 163.225);
-  --chart-4: oklch(0.508 0.118 165.612);
-  --chart-5: oklch(0.432 0.095 166.913);
+  --chart-1: oklch(0.685 0.155 162.5);
+  --chart-2: oklch(0.695 0.145 256.0);
+  --chart-3: oklch(0.715 0.115 198.0);
+  --chart-4: oklch(0.785 0.145 75.0);
+  --chart-5: oklch(0.695 0.165 18.0);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.696 0.17 162.48);
@@ -136,8 +140,10 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
-  --success: oklch(60.361% 0.12782 154.144);
-  --warning: oklch(69.77% 0.13537 90.273)
+  --success: oklch(0.675 0.145 154.0);
+  --success-foreground: oklch(0.18 0.04 154.0);
+  --warning: oklch(0.775 0.145 78.0);
+  --warning-foreground: oklch(0.22 0.04 78.0);
 }
 
 @layer base {

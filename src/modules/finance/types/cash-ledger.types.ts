@@ -30,7 +30,16 @@ export interface CashTransaction {
   transaction_type: CashTransactionType
   transaction_type_label: string
   is_system_managed: boolean
+  cash_category_id: number | null
   category: string | null
+  cash_category?: {
+    id: number
+    code: string | null
+    name: string
+    classification: 'operating_expense' | 'other_income' | 'non_operating'
+    classification_label: string
+    external_account_code: string | null
+  } | null
   amount: number
   balance_before: number
   balance_after: number
@@ -67,6 +76,7 @@ export interface StoreCashTransactionPayload {
   cash_bank_account_id: number
   branch_id?: number | null
   transaction_type: 'cash_in' | 'cash_out' | 'sales_settlement'
+  cash_category_id?: number | null
   category?: string | null
   amount: number
   transacted_at?: string | null

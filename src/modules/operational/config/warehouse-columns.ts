@@ -9,15 +9,12 @@ import DataTableWarehouseAction from "../pages/warehouse/DataTableWarehouseActio
 import { h } from "vue";
 import ColumnStatus from "@/components/ColumnStatus.vue";
 import { Badge } from "@/components/ui/badge";
-import { useCan } from "@/core/composables/useCan.ts";
 
 type warehouseActions = {
   onDelete: (warehouse: WarehouseInfo) => void;
   onEdit: (warehouse: WarehouseInfo) => void;
   onDetail: (warehouse: WarehouseInfo) => void;
 };
-
-const { can } = useCan();
 
 export const warehouseColumns = (action: warehouseActions): ColumnDef<WarehouseInfo, any>[] => {
   return [

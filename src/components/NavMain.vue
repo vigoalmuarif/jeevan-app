@@ -30,7 +30,7 @@ import {
 import type { MenuNode, MenuSection } from '@/core/types/menu.types'
 import { useRoute } from 'vue-router'
 
-defineProps<{
+const props = defineProps<{
   sections: MenuSection[]
 }>()
 
@@ -122,6 +122,26 @@ function isActive(item: MenuNode): boolean {
 function hasActiveChild(item: MenuNode): boolean {
   return item.children?.some((child) => isActive(child)) ?? false
 }
+
+const openGroups = ref<Record<string, boolean>>({})
+
+watch(
+  [() => route.name, () => props.sections],
+  () => {
+    for (const section of props.sections) {
+      for (const item of section.items) {
+        if (item.children?.length && hasActiveChild(item)) {
+          openGroups.value[item.key] = true
+        }
+      }
+    }
+  },
+  { immediate: true },
+)
+
+function setGroupOpen(key: string, open: boolean) {
+  openGroups.value[key] = open
+}
 </script>
 
 <template>
@@ -140,7 +160,7 @@ function hasActiveChild(item: MenuNode): boolean {
               <SidebarMenuButton
                 :is-active="hasActiveChild(item)"
                 :aria-label="item.label"
-                class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground data-active:data-[state=open]:bg-primary/20 data-active:data-[state=open]:text-primary dark:data-active:data-[state=open]:text-sidebar-primary"
+                class="data-[state=open]:bg-sidebar-accent/70 data-[state=open]:text-sidebar-accent-foreground data-active:data-[state=open]:bg-sidebar-accent data-active:data-[state=open]:text-sidebar-foreground"
                 @mouseenter="openOnHover(item.key)"
                 @mouseleave="scheduleClose(item.key)"
               >
@@ -178,31 +198,26 @@ function hasActiveChild(item: MenuNode): boolean {
                   v-for="child in item.children"
                   :key="child.key"
                   as-child
-                  class="rounded-lg px-2.5 py-2 text-sm transition-colors"
+                  class="relative rounded-lg px-2.5 py-2 text-sm transition-colors duration-150"
                   :class="
                     isActive(child)
-                      ? 'bg-primary/15 font-medium text-primary ring-1 ring-inset ring-primary/25 focus:bg-primary/20 focus:text-primary dark:text-sidebar-primary dark:focus:text-sidebar-primary'
-                      : 'text-foreground'
+                      ? 'bg-accent/80 pl-3.5 font-medium text-foreground before:content-[\'\'] before:absolute before:left-1 before:top-2 before:bottom-2 before:w-[2.5px] before:rounded-full before:bg-primary dark:before:bg-sidebar-primary focus:bg-accent focus:text-foreground'
+                      : 'text-foreground/75'
                   "
                   @select="closeDropdownImmediate"
                 >
                   <RouterLink
                     :to="{ name: child.routeName }"
+                    :aria-current="isActive(child) ? 'page' : undefined"
                     :target="child.openInNewTab ? '_blank' : undefined"
                     :rel="child.openInNewTab ? 'noopener noreferrer' : undefined"
                     class="flex w-full items-center justify-between gap-2"
                   >
                     <span class="truncate">{{ child.label }}</span>
-                    <span class="flex shrink-0 items-center gap-1.5">
-                      <span
-                        v-if="isActive(child)"
-                        class="size-1.5 rounded-full bg-sidebar-primary"
-                      />
-                      <ExternalLink
-                        v-if="child.openInNewTab"
-                        class="size-3.5 text-muted-foreground"
-                      />
-                    </span>
+                    <ExternalLink
+                      v-if="child.openInNewTab"
+                      class="size-3.5 text-muted-foreground shrink-0"
+                    />
                   </RouterLink>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -215,7 +230,8 @@ function hasActiveChild(item: MenuNode): boolean {
           v-else-if="item.children?.length"
           as-child
           class="group/collapsible"
-          :default-open="hasActiveChild(item)"
+          :open="Boolean(openGroups[item.key])"
+          @update:open="(val) => setGroupOpen(item.key, val)"
         >
           <SidebarMenuItem>
             <CollapsibleTrigger as-child>
@@ -223,7 +239,7 @@ function hasActiveChild(item: MenuNode): boolean {
                 :tooltip="item.label"
                 :class="
                   hasActiveChild(item)
-                    ? 'font-medium text-foreground [&>svg:first-child]:text-sidebar-primary'
+                    ? 'font-medium text-sidebar-foreground [&>svg:first-child]:text-primary dark:[&>svg:first-child]:text-sidebar-primary'
                     : ''
                 "
               >
@@ -243,11 +259,12 @@ function hasActiveChild(item: MenuNode): boolean {
                   <SidebarMenuSubButton :is-active="isActive(child)" as-child>
                     <RouterLink
                       :to="{ name: child.routeName }"
+                      :aria-current="isActive(child) ? 'page' : undefined"
                       :target="child.openInNewTab ? '_blank' : undefined"
                       :rel="child.openInNewTab ? 'noopener noreferrer' : undefined"
                       class="flex items-center justify-between w-full"
                     >
-                      <span>{{ child.label }}</span>
+                      <span class="truncate">{{ child.label }}</span>
                       <ExternalLink
                         v-if="child.openInNewTab"
                         class="size-3.5 text-muted-foreground shrink-0"
@@ -272,6 +289,7 @@ function hasActiveChild(item: MenuNode): boolean {
           >
             <RouterLink
               :to="{ name: item.routeName }"
+              :aria-current="isActive(item) ? 'page' : undefined"
               :target="item.openInNewTab ? '_blank' : undefined"
               :rel="item.openInNewTab ? 'noopener noreferrer' : undefined"
             >

@@ -33,7 +33,7 @@ export interface GeneralSettingData {
 
 export type GeneralSettingPayload = Partial<GeneralSettingData>
 
-export type DocumentSeriesModule = 'sales' | 'purchase' | 'inventory'
+export type DocumentSeriesModule = 'sales' | 'purchase' | 'inventory' | 'finance'
 export type DocumentSeriesDateFormat = 'Ymd' | 'Ym' | 'Y' | 'none'
 export type DocumentSeriesResetPeriod = 'daily' | 'monthly' | 'yearly' | 'never'
 export type DocumentSeriesSeparator = '-' | '/' | ''

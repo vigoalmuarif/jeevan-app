@@ -1,6 +1,5 @@
 import type { ColumnDef } from '@tanstack/vue-table'
 import { h } from 'vue'
-import { Badge } from '@/components/ui/badge'
 import { actionColumn, plainColumn, sortableColumn } from '@/lib/data-table-column'
 import type { CustomerListItem } from '@/core/types/customer.types'
 import DataTableCustomerAction from '../pages/customer/DataTableCustomerAction.vue'

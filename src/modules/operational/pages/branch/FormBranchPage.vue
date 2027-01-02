@@ -35,8 +35,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSeparator,
   FieldSet,
 } from "@/components/ui/field";
 
@@ -56,7 +54,6 @@ import {
   Store,
   Warehouse,
   MapPin,
-  Receipt,
   ArrowLeft,
   Building2,
 } from "@lucide/vue";
@@ -98,8 +95,6 @@ const initialBranch: BranchPayload = {
   village_code: "",
   postal_code: "",
   address: "",
-  receipt_header: "",
-  receipt_footer: "",
   is_active: true,
   is_main: false,
   region_id: null,
@@ -165,8 +160,6 @@ function syncBranchResponse(data: BranchEditResponse) {
   branch.value.village_code = data.address?.village?.kode ?? "";
   branch.value.postal_code = data.address?.postal_code ?? "";
   branch.value.address = data.address?.street ?? "";
-  branch.value.receipt_header = data.receipt_header ?? "";
-  branch.value.receipt_footer = data.receipt_footer ?? "";
   branch.value.is_active = data.is_active;
   branch.value.is_main = data.is_main;
   branch.value.region_id = data.region_id ?? null;
@@ -191,14 +184,14 @@ function syncBranchResponse(data: BranchEditResponse) {
   showAdvancedPosSource.value = Boolean(currentPrimary && !currentPrimary.is_system_outlet);
 
   selected.value = {
-    village_code: data.address?.village?.kode,
-    village_name: data.address?.village?.nama,
-    district_code: data.address?.district?.kode,
-    district_name: data.address?.district?.nama,
-    regency_code: data.address?.regency?.kode,
-    regency_name: data.address?.regency?.nama,
-    province_code: data.address?.province?.kode,
-    province_name: data.address?.province?.nama,
+    village_code: data.address?.village?.kode ?? null,
+    village_name: data.address?.village?.nama ?? null,
+    district_code: data.address?.district?.kode ?? null,
+    district_name: data.address?.district?.nama ?? null,
+    regency_code: data.address?.regency?.kode ?? null,
+    regency_name: data.address?.regency?.nama ?? null,
+    province_code: data.address?.province?.kode ?? null,
+    province_name: data.address?.province?.nama ?? null,
   };
 
   isMainOriginal.value = data.is_main;
@@ -701,52 +694,6 @@ onMounted(async () => {
               </div>
             </template>
           </div>
-        </CardContent>
-      </Card>
-
-      <!-- 5. Teks Struk Bukti Transaksi Kasir (Menggunakan Field Sejajar & Simetris) -->
-      <Card>
-        <CardHeader class="pb-4">
-          <div class="flex items-center gap-2">
-            <Receipt class="size-5 text-primary" />
-            <CardTitle class="text-base font-semibold">Teks Struk Bukti Transaksi Kasir</CardTitle>
-          </div>
-          <CardDescription class="text-xs">
-            Teks header dan footer khusus yang akan tercetak otomatis pada kertas bukti pembayaran kasir POS.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FieldSet>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <!-- Kolom 1: Header Struk -->
-              <Field class="flex flex-col">
-                <FieldLabel for="receipt-header" optional>Header Struk Kasir</FieldLabel>
-                <FieldDescription class="min-h-[16px]">
-                  Tercetak di bagian paling atas nota pembayaran.
-                </FieldDescription>
-                <Textarea
-                  id="receipt-header"
-                  v-model="branch.receipt_header"
-                  placeholder="Selamat Datang di Jeevan POS&#10;IG: @toko_kami&#10;WiFi: TokoGratis123"
-                  class="w-full h-28 text-xs font-mono resize-none leading-relaxed"
-                />
-              </Field>
-
-              <!-- Kolom 2: Footer Struk (Sejajar dan Dimensi Sama Persis) -->
-              <Field class="flex flex-col">
-                <FieldLabel for="receipt-footer" optional>Footer Struk Kasir</FieldLabel>
-                <FieldDescription class="min-h-[16px]">
-                  Tercetak di bagian paling bawah nota pembayaran.
-                </FieldDescription>
-                <Textarea
-                  id="receipt-footer"
-                  v-model="branch.receipt_footer"
-                  placeholder="Barang yang dibeli tidak dapat ditukar.&#10;Kritik & Saran: 0812-3456-7890&#10;Terima kasih atas kunjungan Anda!"
-                  class="w-full h-28 text-xs font-mono resize-none leading-relaxed"
-                />
-              </Field>
-            </div>
-          </FieldSet>
         </CardContent>
       </Card>
 

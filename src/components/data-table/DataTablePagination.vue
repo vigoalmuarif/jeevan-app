@@ -15,7 +15,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-defineProps<{ table: Table<T>; total: number }>();
+defineProps<{ table: Table<T>; total?: number }>();
 </script>
 
 <template>
@@ -23,7 +23,7 @@ defineProps<{ table: Table<T>; total: number }>();
     class="flex flex-col md:flex-row items-center justify-between px-2 gap-5"
   >
     <div class="flex items-center gap-6 justify-between w-full">
-      <div class="text-sm text-muted-foreground">Total {{ total }} data</div>
+      <div class="text-sm text-muted-foreground">Total {{ total ?? table.getRowCount() }} data</div>
       <div class="flex items-center gap-2 self-end">
         <p class="text-sm">Baris per halaman</p>
         <Select

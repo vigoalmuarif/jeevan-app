@@ -19,6 +19,12 @@ export const productRoutes: RouteRecordRaw[] = [
         component: () => import('@/modules/product/pages/product/ProductFormPage.vue'),
       },
       {
+        path: "import",
+        name: "products.import",
+        meta: { requiresAuth: true, breadcrumb: 'Import Excel', permission: 'product.create' },
+        component: () => import('@/modules/product/pages/product/ProductImportPage.vue'),
+      },
+      {
         path: ":productId/edit",
         name: "products.edit",
         meta: { requiresAuth: true, breadcrumb: 'Ubah Produk', permission: 'product.update' },

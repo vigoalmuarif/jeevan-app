@@ -67,7 +67,6 @@ const loadingFetch = ref(false);
 const errors = ref<Record<string, string>>({});
 const generalError = ref("");
 const isEdit = computed(() => route.params.slug);
-const villageSelected = ref<WilayahKelurahan>();
 
 const initialBranch = {
   code: "",
@@ -100,13 +99,6 @@ function warehouseOwnedByAnotherBranch(warehouse: WarehouseOption): boolean {
   return warehouse.owner_branch_id !== null
     && warehouse.owner_branch_id !== undefined
     && warehouse.owner_branch_id !== currentBranchId;
-}
-
-function resetForm() {
-  branch.value = { ...initialBranch };
-  loading.value = false;
-  errors.value = {};
-  generalError.value = "";
 }
 
 async function fetchWarehouses() {
@@ -193,30 +185,30 @@ function checkIsMain() {
 }
 
 const syncBranchResponse = (data: BranchEditResponse) => {
-  ((branch.value.code = data.code),
-    (branch.value.name = data.name),
-    (branch.value.email = data.email),
-    (branch.value.phone = data.phone),
-    (branch.value.province_code = data.address.province?.kode),
-    (branch.value.regency_code = data.address.regency?.kode),
-    (branch.value.district_code = data.address.district?.kode),
-    (branch.value.village_code = data.address.village?.kode),
-    (branch.value.postal_code = data.address.postal_code),
-    (branch.value.address = data.address.street),
-    (branch.value.is_active = data.is_active),
-    (branch.value.is_main = data.is_main),
-    (branch.value.region_id = data.region_id),
-    (branch.value.warehouse_ids = data.warehouses.map((warehouse) => warehouse.id)),
-    (selected.value = {
-      village_code: data.address.village?.kode,
-      village_name: data.address.village?.nama,
-      district_code: data.address.district?.kode,
-      district_name: data.address.district?.nama,
-      regency_code: data.address.regency?.kode,
-      regency_name: data.address.regency?.nama,
-      province_code: data.address.province?.kode,
-      province_name: data.address.province?.nama,
-    }));
+  branch.value.code = data.code;
+  branch.value.name = data.name;
+  branch.value.email = data.email;
+  branch.value.phone = data.phone;
+  branch.value.province_code = data.address?.province?.kode ?? "";
+  branch.value.regency_code = data.address?.regency?.kode ?? "";
+  branch.value.district_code = data.address?.district?.kode ?? "";
+  branch.value.village_code = data.address?.village?.kode ?? "";
+  branch.value.postal_code = data.address?.postal_code ?? "";
+  branch.value.address = data.address?.street ?? "";
+  branch.value.is_active = data.is_active;
+  branch.value.is_main = data.is_main;
+  branch.value.region_id = data.region_id ?? null;
+  branch.value.warehouse_ids = (data.warehouses ?? []).map((warehouse) => warehouse.id);
+  selected.value = {
+    village_code: data.address?.village?.kode ?? null,
+    village_name: data.address?.village?.nama ?? null,
+    district_code: data.address?.district?.kode ?? null,
+    district_name: data.address?.district?.nama ?? null,
+    regency_code: data.address?.regency?.kode ?? null,
+    regency_name: data.address?.regency?.nama ?? null,
+    province_code: data.address?.province?.kode ?? null,
+    province_name: data.address?.province?.nama ?? null,
+  };
 
   isMainIsLabel.value = data.is_main;
 };

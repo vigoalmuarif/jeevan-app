@@ -7,6 +7,7 @@ import { formatDateTime, formatRupiah } from '@/modules/sales/utils/format'
 import type { CashTransaction } from '../types/cash-ledger.types'
 
 type CashLedgerActions = {
+  onPrint: (row: CashTransaction) => void
   onVoid: (row: CashTransaction) => void
 }
 
@@ -137,6 +138,16 @@ export const cashLedgerColumns = (
                 : 'text-[10px] border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
             },
             () => (isVoided ? 'Void' : 'Posted'),
+          ),
+          h(
+            Button,
+            {
+              variant: 'ghost',
+              size: 'sm',
+              class: 'h-6 px-2 text-[11px] text-primary hover:text-primary',
+              onClick: () => actions.onPrint(row.original),
+            },
+            () => 'PDF',
           ),
           canVoid
             ? h(

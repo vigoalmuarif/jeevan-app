@@ -8,8 +8,10 @@ import { setupWizardRoutes } from "@/modules/setup-wizard/routes/setup-wizard.ro
 import { inventoryRoutes } from "@/modules/inventory/routes/inventory.route";
 import { purchaseRoutes } from "@/modules/purchase/routes/purchase.route";
 import { financeRoutes } from "@/modules/finance/routes/finance.route";
+import { reportRoutes } from "@/modules/report/routes/report.routes";
 import { teamGroupRoutes } from "@/modules/team/routes/team.route";
 import {
+  publicCustomerDisplayRoute,
   publicQrMenuRoute,
   salesKdsRoute,
   salesPosRoute,
@@ -40,6 +42,7 @@ const routes = [
     children: purchaseRoutes,
   },
   publicQrMenuRoute,
+  publicCustomerDisplayRoute,
   salesPosRoute,
   salesKdsRoute,
   salesQueueDisplayRoute,
@@ -54,6 +57,12 @@ const routes = [
     meta: { requiresAuth: true },
     component: () => import('@/core/layouts/DashboardLayout.vue'),
     children: financeRoutes,
+  },
+  {
+    path: "/reports",
+    meta: { requiresAuth: true, breadcrumb: "Laporan" },
+    component: () => import('@/core/layouts/DashboardLayout.vue'),
+    children: reportRoutes,
   },
   {
     path: "/settings",

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useColorMode } from '@vueuse/core'
 import { useLoadingStore } from '@/core/stores/loading.store'
+import { useMerchantStore } from '@/core/stores/merchant.store'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -12,11 +13,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  ArrowLeft,
   Ban,
   Building2,
   CheckCheck,
-  ChefHat,
   History,
   LayoutGrid,
   ListChecks,
@@ -37,6 +36,8 @@ import Quick86Dialog from '../../components/Quick86Dialog.vue'
 import KdsTicketCard from './components/KdsTicketCard.vue'
 import KdsHistoryDialog from './components/KdsHistoryDialog.vue'
 import KdsStationDialog from './components/KdsStationDialog.vue'
+import MerchantLogo from '@/components/MerchantLogo.vue'
+import PoweredByJeevan from '@/components/PoweredByJeevan.vue'
 import type {
   KdsHistoryMetrics,
   KitchenStation,
@@ -49,6 +50,7 @@ import { extractApiError } from '../../utils/format'
 
 const router = useRouter()
 const loadingStore = useLoadingStore()
+const merchantStore = useMerchantStore()
 const colorMode = useColorMode({ disableTransition: false })
 const isDarkMode = computed(() => colorMode.value === 'dark')
 
@@ -363,39 +365,26 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-zinc-100/80 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden select-none">
+  <div class="relative h-screen w-screen flex flex-col bg-zinc-100/80 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden select-none">
     <!-- Clean 3-Zone Header -->
     <header class="h-16 px-5 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md flex items-center justify-between gap-4 shrink-0 z-10">
-      <!-- Left: Navigation, Title & Branch Selector -->
+      <!-- Left: Brand, Badge & Branch Selector -->
       <div class="flex items-center gap-3 min-w-0">
-        <Button
-          variant="ghost"
-          size="icon"
-          class="h-9 w-9 rounded-xl shrink-0 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
-          title="Kembali ke Dashboard"
-          @click="router.push({ name: 'dashboard' })"
-        >
-          <ArrowLeft class="w-4 h-4" />
-        </Button>
-
         <div class="flex items-center gap-2.5 min-w-0">
-          <div class="h-9 w-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <ChefHat class="w-4.5 h-4.5" />
-          </div>
-          <div class="min-w-0">
-            <h1 class="text-[15px] font-semibold tracking-tight leading-none text-zinc-950 dark:text-zinc-50 truncate">
-              Kitchen Display
+          <MerchantLogo
+            :src="merchantStore.merchant?.logo"
+            :name="merchantStore.merchant?.name"
+            size="md"
+            class="rounded-xl"
+          />
+          <div class="flex flex-col justify-center min-w-0">
+            <h1 class="text-[15px] font-semibold tracking-tight leading-tight text-zinc-950 dark:text-zinc-50 truncate max-w-[180px] sm:max-w-[240px]">
+              {{ merchantStore.merchant?.name || 'Kitchen Display' }}
             </h1>
-            <div class="flex items-center gap-2 mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              <span class="inline-flex items-center gap-1.5">
-                <span
-                  class="h-1.5 w-1.5 rounded-full"
-                  :class="autoRefresh ? 'bg-emerald-500' : 'bg-zinc-400'"
-                />
-                {{ autoRefresh ? 'Sinkron otomatis' : 'Dijeda' }}
-              </span>
-              <span class="text-zinc-300 dark:text-zinc-700">•</span>
-              <span class="tabular-nums font-medium">{{ liveClock }}</span>
+            <div class="flex items-center gap-1.5 mt-0.5 text-[11px] font-medium leading-none text-zinc-500 dark:text-zinc-400">
+              <span>Kitchen Display</span>
+              <span class="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+              <span class="tabular-nums">{{ liveClock }}</span>
             </div>
           </div>
         </div>
@@ -806,6 +795,13 @@ onUnmounted(() => {
         </div>
       </aside>
     </div>
+
+    <!-- Floating Quiet Attribution Pill -->
+    <PoweredByJeevan
+      variant="pill"
+      class="pointer-events-none absolute bottom-4 z-20 transition-[right] duration-200"
+      :class="showAllDaySummary ? 'right-[308px]' : 'right-5'"
+    />
 
     <!-- Modular Dialogs -->
     <KdsStationDialog

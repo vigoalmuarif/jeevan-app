@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { AlertTriangle, Lock, ShieldCheck } from '@lucide/vue'
+import { reasonCodeService } from '@/modules/settings/services/reason-code.service'
+import type { ReasonCodeItem } from '@/modules/settings/types/reason-code.types'
 import { formatRupiah } from '../../../../utils/format'
 
 export type SentItemVoidReasonCode =
@@ -50,6 +52,20 @@ const REASON_OPTIONS: Array<{ code: SentItemVoidReasonCode; label: string; desc:
 const reasonCode = ref<SentItemVoidReasonCode>('wrong_input')
 const reasonNote = ref('')
 const supervisorPin = ref('')
+const masterVoidReasons = ref<ReasonCodeItem[]>([])
+
+async function loadMasterVoidReasons() {
+  if (masterVoidReasons.value.length > 0) return
+  try {
+    masterVoidReasons.value = await reasonCodeService.options('sales_void')
+  } catch {
+    masterVoidReasons.value = []
+  }
+}
+
+function applyMasterVoidReason(item: ReasonCodeItem) {
+  reasonNote.value = `[${item.code}] ${item.name}`
+}
 
 const totalVoidAmount = computed(() =>
   props.items.reduce((sum, item) => sum + item.reducedQty * item.unitPrice, 0),
@@ -65,6 +81,7 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return
+    void loadMasterVoidReasons()
     reasonCode.value = 'wrong_input'
     reasonNote.value = ''
     supervisorPin.value = ''
@@ -163,6 +180,19 @@ function handleSubmit() {
           <Label for="void-item-note" class="text-xs font-semibold">
             Catatan Tambahan {{ reasonCode === 'other' ? '*' : '(Opsional)' }}
           </Label>
+          <div v-if="masterVoidReasons.length > 0" class="flex flex-wrap gap-1.5 pb-0.5">
+            <Button
+              v-for="rc in masterVoidReasons"
+              :key="rc.id"
+              type="button"
+              variant="outline"
+              size="sm"
+              class="h-6 rounded-full px-2 text-[11px]"
+              @click="applyMasterVoidReason(rc)"
+            >
+              {{ rc.name }}
+            </Button>
+          </div>
           <Input
             id="void-item-note"
             v-model="reasonNote"

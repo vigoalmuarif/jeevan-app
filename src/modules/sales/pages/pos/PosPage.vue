@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useColorMode } from '@vueuse/core'
 import axios from 'axios'
+import confetti from 'canvas-confetti'
 import { toast } from 'vue-sonner'
 import { useLoadingStore } from '@/core/stores/loading.store'
 import { useAuthStore } from '@/core/stores/auth.store'
@@ -31,10 +32,19 @@ import ShiftTransactionsSheet from '../../components/ShiftTransactionsSheet.vue'
 import QuickCustomerDialog from '../../components/QuickCustomerDialog.vue'
 import Quick86Dialog from '../../components/Quick86Dialog.vue'
 import ReceiptDialog from '../../components/ReceiptDialog.vue'
+import PosPrinterSettingsDialog from './components/PosPrinterSettingsDialog.vue'
+import PosCustomerDisplayDialog from './components/PosCustomerDisplayDialog.vue'
+import { useCustomerDisplayPublisher } from './composables/useCustomerDisplayPublisher'
+import { usePrintEngine } from '@/core/printing/usePrintEngine'
+import { printTemplateService } from '@/modules/settings/services/print-template.service'
+import type { ResolvedPrintTemplate } from '@/modules/settings/types/print-template.types'
 import PosTopBar from './components/PosTopBar.vue'
 import PosCatalogPanel from './components/PosCatalogPanel.vue'
 import PosCartSidebar from './components/PosCartSidebar.vue'
-import PosCheckoutDialog, { type CheckoutAuthorizationPayload } from './components/PosCheckoutDialog.vue'
+import PosCheckoutDialog, {
+  type CheckoutAuthorizationPayload,
+  type CheckoutPaymentPreview,
+} from './components/PosCheckoutDialog.vue'
 import PosHeldBillsDialog from './components/PosHeldBillsDialog.vue'
 import PosDeviceGate from './components/PosDeviceGate.vue'
 import PosLockOverlay from './components/PosLockOverlay.vue'
@@ -48,6 +58,7 @@ import type {
   CashierShift,
   CashierShiftSummary,
   DiningTable,
+  LastClosedShiftReference,
   PosBranchOption,
   PosCatalogItem,
   PosCategoryOption,
@@ -255,6 +266,7 @@ const onlyInStock = ref<boolean>(
 // Shift & Held Bills
 const activeShift = ref<CashierShift | null>(null)
 const activeShiftSummary = ref<CashierShiftSummary | null>(null)
+const lastClosedShift = ref<LastClosedShiftReference | null>(null)
 const heldTransactions = ref<SalesTransaction[]>([])
 
 // Multi-Industry POS Capabilities (per-branch config from PosConfigResolver)
@@ -437,6 +449,16 @@ function handleToggleLineHold(key: string) {
   line.is_held_for_kitchen = !line.is_held_for_kitchen
 }
 
+function handleToggleLineSendToKitchen(key: string) {
+  const line = cart.value.find((l) => l.key === key)
+  if (!line) return
+  const next = line.send_to_kitchen === false
+  line.send_to_kitchen = next
+  if (!next) {
+    line.is_held_for_kitchen = false
+  }
+}
+
 async function handleFireCourse(courseNumber: number) {
   if (!selectedTable.value || firingCourse.value) return
   firingCourse.value = true
@@ -508,6 +530,7 @@ function handleSplitBillCompleted(payload: {
     channelOrderRef.value = ''
     manualPriceListId.value = undefined
     clearCart()
+    triggerPaymentSuccessConfetti()
   }
   void Promise.all([loadActiveShift({ silent: true }), loadHeld({ silent: true })])
 }
@@ -589,6 +612,7 @@ async function submitSaveTableOrder(voidAuth?: {
         notes: line.notes.trim() || null,
         course_number: line.course_number ?? 1,
         is_held_for_kitchen: Boolean(line.is_held_for_kitchen ?? false),
+        send_to_kitchen: line.send_to_kitchen !== false,
         modifiers: (line.modifiers ?? []).map((m) => ({
           modifier_option_id: m.modifier_option_id,
           quantity: m.quantity,
@@ -605,6 +629,7 @@ async function submitSaveTableOrder(voidAuth?: {
     channelOrderRef.value = ''
     manualPriceListId.value = undefined
     clearCart()
+    triggerPaymentSuccessConfetti()
     await loadHeld({ silent: true })
   } catch (err) {
     const msg = extractApiError(err, 'Gagal menyimpan Open Bill meja.')
@@ -832,11 +857,60 @@ const holdLabelInput = ref('')
 const holdSubmitting = ref(false)
 
 const checkoutDialog = ref(false)
+const openingCheckout = ref(false)
 const checkoutSubmitting = ref(false)
 const checkoutError = ref('')
 
 const receiptDialog = ref(false)
+const receiptIsReprint = ref(false)
 const lastTransaction = ref<SalesTransaction | null>(null)
+const printerSettingsDialog = ref(false)
+const resolvedPrintTemplates = ref<Record<string, ResolvedPrintTemplate>>({})
+
+const {
+  shouldAutoPrintReceipt,
+  shouldAutoPrintKot,
+  printTransaction,
+  printKitchenTicket,
+} = usePrintEngine()
+
+const resolvedReceiptTemplate = computed<ResolvedPrintTemplate | null>(
+  () => resolvedPrintTemplates.value.pos_receipt ?? null,
+)
+const resolvedKotTemplate = computed<ResolvedPrintTemplate | null>(
+  () => resolvedPrintTemplates.value.pos_kot ?? null,
+)
+const isAutoPrintActive = computed(() =>
+  shouldAutoPrintReceipt(resolvedReceiptTemplate.value),
+)
+
+async function loadBranchPrintTemplates(branchId: number | null) {
+  if (!branchId) {
+    resolvedPrintTemplates.value = {}
+    return
+  }
+  try {
+    resolvedPrintTemplates.value = await printTemplateService.resolveBatch({
+      document_types: ['pos_receipt', 'pos_prebill', 'pos_kot', 'pos_invoice'],
+      branch_id: branchId,
+    })
+  } catch {
+    // Non-blocking: falls back safely to local defaults
+  }
+}
+
+async function handleReprintLastTransaction() {
+  if (!lastTransaction.value) return
+  if (isAutoPrintActive.value) {
+    toast.info(`Mencetak ulang ${lastTransaction.value.transaction_number}...`)
+    await printTransaction(lastTransaction.value, resolvedReceiptTemplate.value, {
+      isReprint: true,
+    })
+  } else {
+    receiptIsReprint.value = true
+    receiptDialog.value = true
+  }
+}
 
 // Fullscreen, online/offline, visibility & keyboard shortcuts
 const { isFullscreen, isOffline, toggleFullscreen } = usePosShortcuts({
@@ -973,6 +1047,49 @@ const selectedCustomerLabel = computed(() => {
       : customers.value.find((c) => c.id === selectedCustomerId.value)
   if (!found) return 'Pelanggan Umum (Walk-in)'
   return found.phone ? `${found.name} (${found.phone})` : found.name
+})
+
+// Customer Facing Display (Mode Dual Screen + Tablet Terpisah)
+const customerDisplayDialog = ref(false)
+const livePaymentPreview = ref<CheckoutPaymentPreview | null>(null)
+const cfdDisplayConfig = computed(() => {
+  const cfg = selectedBranchId.value
+    ? branchPosConfigs.value[selectedBranchId.value] ?? fallbackPosConfig.value
+    : fallbackPosConfig.value
+  return (cfg as { customer_display?: Record<string, unknown> } | null)?.customer_display ?? null
+})
+const cfdOutletInfo = computed(() => ({
+  merchant_name: merchantStore.merchant?.name || 'Jeevan POS',
+  branch_name:
+    branches.value.find((b) => b.id === selectedBranchId.value)?.name ||
+    currentPosDevice.value?.branch_name ||
+    '',
+  logo_url: merchantStore.merchant?.logo || null,
+  device_name: currentPosDevice.value?.name ?? null,
+}))
+const isPosDeviceRegisteredRef = computed(() => Boolean(currentPosDevice.value?.is_registered))
+
+const {
+  displayStatus: customerDisplayStatus,
+  loadingStatus: loadingCustomerDisplayStatus,
+  refreshStatus: refreshCustomerDisplayStatus,
+  publishCompleted: publishCustomerDisplayCompleted,
+  openLocalDisplayWindow: openLocalCustomerDisplay,
+} = useCustomerDisplayPublisher({
+  cart,
+  cartTotals,
+  totalCartQty,
+  orderType,
+  voucherCode,
+  selectedTableLabel,
+  selectedCustomerLabel,
+  checkoutDialogOpen: checkoutDialog,
+  paymentPreview: livePaymentPreview,
+  displayConfig: cfdDisplayConfig,
+  outletInfo: cfdOutletInfo,
+  lineDiscountAmount,
+  lineNetTotal,
+  isPosDeviceRegistered: isPosDeviceRegisteredRef,
 })
 
 const showWalkInOption = computed(() => {
@@ -1204,9 +1321,10 @@ async function loadBranchState(options?: { silentShift?: boolean; silentHeld?: b
     return
   }
   await Promise.all([
-    loadCatalog(),
     loadActiveShift({ silent: options?.silentShift }),
+    loadCatalog(),
     loadHeld({ silent: options?.silentHeld }),
+    loadBranchPrintTemplates(selectedBranchId.value),
   ])
 }
 
@@ -1410,11 +1528,13 @@ async function loadActiveShift(options?: { silent?: boolean }) {
     if (seq === shiftRequestSeq) {
       activeShift.value = res.data
       activeShiftSummary.value = res.summary
+      lastClosedShift.value = res.data ? null : (res.last_closed_shift ?? null)
     }
   } catch {
     if (seq === shiftRequestSeq) {
       activeShift.value = null
       activeShiftSummary.value = null
+      lastClosedShift.value = null
     }
   } finally {
     if (seq === shiftRequestSeq && !options?.silent) {
@@ -1555,9 +1675,39 @@ function resetCatalogFilters() {
   }
 }
 
+function triggerPaymentSuccessConfetti() {
+  if (typeof window === 'undefined') return
+  const baseOptions = {
+    zIndex: 9999,
+    disableForReducedMotion: true,
+  }
+  void confetti({
+    ...baseOptions,
+    particleCount: 70,
+    spread: 70,
+    origin: { y: 0.6 },
+  })
+  setTimeout(() => {
+    void confetti({
+      ...baseOptions,
+      particleCount: 40,
+      angle: 60,
+      spread: 55,
+      origin: { x: 0.15, y: 0.65 },
+    })
+    void confetti({
+      ...baseOptions,
+      particleCount: 40,
+      angle: 120,
+      spread: 55,
+      origin: { x: 0.85, y: 0.65 },
+    })
+  }, 140)
+}
+
 // Checkout & Hold Bill
 async function openCheckout() {
-  if (cart.value.length === 0) return
+  if (openingCheckout.value || cart.value.length === 0) return
   if (loadingOptions.value || loadingShift.value) {
     toast.info('Sedang memeriksa status shift kasir, tunggu sebentar...')
     return
@@ -1578,17 +1728,30 @@ async function openCheckout() {
     tableSelectorOpen.value = true
     return
   }
-  await flushPendingPriceResolutions()
-  await evaluateServerPricingNow()
-  if (!checkoutIdempotencyKey.value) {
-    checkoutIdempotencyKey.value = createIdempotencyKey()
+  openingCheckout.value = true
+  try {
+    await flushPendingPriceResolutions()
+    const currentSignature = buildPricingSignature()
+    if (serverPricingPreview.value !== null && lastEvaluatedPricingSignature === currentSignature) {
+      // Pricing server sudah sinkron dengan keranjang saat ini — langsung buka dialog (0ms).
+    } else if (pricingEvalInFlight && pricingEvalInFlightSignature === currentSignature) {
+      await pricingEvalInFlight
+    } else {
+      await evaluateServerPricingNow()
+    }
+    if (!checkoutIdempotencyKey.value) {
+      checkoutIdempotencyKey.value = createIdempotencyKey()
+    }
+    mobileCartOpen.value = false
+    checkoutError.value = ''
+    checkoutDialog.value = true
+  } finally {
+    openingCheckout.value = false
   }
-  mobileCartOpen.value = false
-  checkoutError.value = ''
-  checkoutDialog.value = true
 }
 
 function handleShiftOpened(payload: { shift: CashierShift; summary: CashierShiftSummary }) {
+  lastClosedShift.value = null
   if (payload.shift.branch_id !== selectedBranchId.value) {
     selectedBranchId.value = payload.shift.branch_id
   } else {
@@ -1688,14 +1851,37 @@ async function submitCheckout(
     checkoutIdempotencyKey.value = null
     checkoutDialog.value = false
     lastTransaction.value = res.data
-    receiptDialog.value = true
-    toast.success(res.message || 'Transaksi berhasil diselesaikan!')
+    publishCustomerDisplayCompleted(res.data)
+    receiptIsReprint.value = false
     selectedTable.value = null
     activeTableOpenTx.value = null
     channelOrderRef.value = ''
     manualPriceListId.value = undefined
     clearCart()
-    await Promise.all([
+    triggerPaymentSuccessConfetti()
+
+    if (shouldAutoPrintReceipt(resolvedReceiptTemplate.value)) {
+      toast.success(`${res.message || 'Transaksi berhasil!'} · Mencetak struk otomatis...`, {
+        action: {
+          label: 'Lihat Struk',
+          onClick: () => {
+            receiptIsReprint.value = true
+            receiptDialog.value = true
+          },
+        },
+      })
+      void printTransaction(res.data, resolvedReceiptTemplate.value, {
+        isReprint: false,
+      }).then(() => {
+        if (shouldAutoPrintKot(resolvedReceiptTemplate.value)) {
+          void printKitchenTicket(res.data, resolvedKotTemplate.value)
+        }
+      })
+    } else {
+      receiptDialog.value = true
+      toast.success(res.message || 'Transaksi berhasil diselesaikan!')
+    }
+    void Promise.all([
       syncVisibleStocks({ force: true }),
       loadActiveShift({ silent: true }),
       wasResumingHeld ? loadHeld({ silent: true }) : Promise.resolve(),
@@ -1735,6 +1921,7 @@ async function submitHoldBill() {
         notes: line.notes.trim() || null,
         course_number: line.course_number ?? 1,
         is_held_for_kitchen: Boolean(line.is_held_for_kitchen ?? false),
+        send_to_kitchen: line.send_to_kitchen !== false,
         modifiers: (line.modifiers ?? []).map((m) => ({
           modifier_option_id: m.modifier_option_id,
           quantity: m.quantity,
@@ -1750,6 +1937,7 @@ async function submitHoldBill() {
     toast.success(res.message || 'Transaksi berhasil ditahan.')
     manualPriceListId.value = undefined
     clearCart()
+    triggerPaymentSuccessConfetti()
     await loadHeld()
   } catch (err) {
     toast.error(extractApiError(err, 'Gagal menahan transaksi.'))
@@ -1911,8 +2099,35 @@ watch(onlyInStock, (enabled) => {
 
 let pricingEvalTimer: ReturnType<typeof setTimeout> | null = null
 let pricingEvalAbort: AbortController | null = null
+let pricingEvalInFlight: Promise<void> | null = null
+let pricingEvalInFlightSignature = ''
+let lastEvaluatedPricingSignature = ''
 const applyingVoucher = ref(false)
 let skipNextVoucherEvalWatch = false
+
+function buildPricingSignature(): string {
+  if (!selectedBranchId.value || cart.value.length === 0) return ''
+  const itemsSig = cart.value
+    .map((l) => {
+      const modsSig = (l.modifiers ?? []).map((m) => `${m.modifier_option_id}x${m.quantity}`).join(',')
+      const bundleSig = buildLineBundleSelectionsPayload(l)
+        .map((b) => `${b.product_bundle_group_id}:${b.product_bundle_item_id}`)
+        .join(',')
+      return `${l.product_variant_unit_id}:${l.quantity}:${l.unit_price}:${l.sales_discount_id ?? ''}:${l.discount_type}:${l.discount_value}:${modsSig}:${bundleSig}`
+    })
+    .join('|')
+  return [
+    selectedBranchId.value,
+    selectedCustomerId.value ?? '',
+    activePriceListId.value ?? '',
+    orderType.value,
+    orderDiscountId.value ?? '',
+    voucherCode.value.trim().toUpperCase(),
+    orderDiscountType.value,
+    Number(orderDiscountValue.value || 0),
+    itemsSig,
+  ].join('::')
+}
 
 async function handleApplyVoucher(rawCode: string) {
   if (applyingVoucher.value) return
@@ -1954,44 +2169,62 @@ async function evaluateServerPricingNow() {
   }
   if (!selectedBranchId.value || cart.value.length === 0) {
     if (pricingEvalAbort) pricingEvalAbort.abort()
+    pricingEvalInFlight = null
+    pricingEvalInFlightSignature = ''
+    lastEvaluatedPricingSignature = ''
     serverPricingPreview.value = null
     return
   }
 
+  const signature = buildPricingSignature()
   if (pricingEvalAbort) pricingEvalAbort.abort()
-  pricingEvalAbort = new AbortController()
-  try {
-    const evaluated = await discountService.evaluatePricing(
-      {
-        branch_id: selectedBranchId.value,
-        customer_id: selectedCustomerId.value,
-        price_list_id: activePriceListId.value,
-        order_type: orderType.value,
-        order_discount_id: orderDiscountId.value,
-        voucher_code: voucherCode.value.trim() ? voucherCode.value.trim().toUpperCase() : null,
-        discount_type: orderDiscountType.value,
-        discount_value: Number(orderDiscountValue.value || 0),
-        items: cart.value.map((line) => ({
-          product_variant_unit_id: line.product_variant_unit_id,
-          quantity: line.quantity,
-          sales_discount_id: line.sales_discount_id ?? null,
-          discount_type: line.discount_type,
-          discount_value: line.discount_value,
-          modifiers: (line.modifiers ?? []).map((m) => ({
-            modifier_option_id: m.modifier_option_id,
-            quantity: m.quantity,
+  const controller = new AbortController()
+  pricingEvalAbort = controller
+  pricingEvalInFlightSignature = signature
+
+  const run = (async () => {
+    try {
+      const evaluated = await discountService.evaluatePricing(
+        {
+          branch_id: selectedBranchId.value!,
+          customer_id: selectedCustomerId.value,
+          price_list_id: activePriceListId.value,
+          order_type: orderType.value,
+          order_discount_id: orderDiscountId.value,
+          voucher_code: voucherCode.value.trim() ? voucherCode.value.trim().toUpperCase() : null,
+          discount_type: orderDiscountType.value,
+          discount_value: Number(orderDiscountValue.value || 0),
+          items: cart.value.map((line) => ({
+            product_variant_unit_id: line.product_variant_unit_id,
+            quantity: line.quantity,
+            sales_discount_id: line.sales_discount_id ?? null,
+            discount_type: line.discount_type,
+            discount_value: line.discount_value,
+            modifiers: (line.modifiers ?? []).map((m) => ({
+              modifier_option_id: m.modifier_option_id,
+              quantity: m.quantity,
+            })),
+            ...(buildLineBundleSelectionsPayload(line).length > 0
+              ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
+              : {}),
           })),
-          ...(buildLineBundleSelectionsPayload(line).length > 0
-            ? { bundle_selections: buildLineBundleSelectionsPayload(line) }
-            : {}),
-        })),
-      },
-      pricingEvalAbort.signal,
-    )
-    serverPricingPreview.value = evaluated
-  } catch {
-    // Fallback ke kalkulasi lokal pro-rata jika request dibatalkan / offline
-  }
+        },
+        controller.signal,
+      )
+      serverPricingPreview.value = evaluated
+      lastEvaluatedPricingSignature = signature
+    } catch {
+      // Fallback ke kalkulasi lokal pro-rata jika request dibatalkan / offline
+    } finally {
+      if (pricingEvalInFlight === run) {
+        pricingEvalInFlight = null
+        pricingEvalInFlightSignature = ''
+      }
+    }
+  })()
+
+  pricingEvalInFlight = run
+  await run
 }
 
 function scheduleServerPricingEvaluation() {
@@ -2084,6 +2317,7 @@ onMounted(async () => {
   window.addEventListener('jeevan:pos-device-blocked', handlePosDeviceBlockedEvent)
   if (!posPinEnabled.value) {
     await initializePos()
+    void refreshCustomerDisplayStatus()
   }
 
   // Silent auto-refresh stok ringan tiap 30 detik agar angka stok antar-kasir tetap sinkron tanpa reload katalog penuh
@@ -2118,13 +2352,13 @@ onUnmounted(() => {
   <div class="flex flex-col h-screen w-screen overflow-hidden bg-muted/30" :inert="isPosLocked">
     <!-- Dedicated Full-Width POS Top Bar -->
     <PosTopBar
-      :selected-warehouse-name="selectedWarehouseName"
+      :merchant-name="merchantStore.merchant?.name"
+      :merchant-logo="merchantStore.merchant?.logo"
       :branches="branches"
       :selected-branch-id="selectedBranchId"
       :loading-options="loadingOptions"
       :loading-shift="loadingShift"
       :loading-held="loadingHeld"
-      :loading-warehouse="loadingOptions || (loadingCatalog && !selectedWarehouseName)"
       :held-count="heldTransactions.length"
       :active-shift="activeShift"
       :active-shift-summary="activeShiftSummary"
@@ -2133,6 +2367,9 @@ onUnmounted(() => {
       :pos-pin-enabled="posPinEnabled"
       :current-device="currentPosDevice"
       :branch-locked="isBranchLockedToDevice"
+      :has-last-transaction="Boolean(lastTransaction)"
+      :auto-print-active="isAutoPrintActive"
+      :customer-display-paired="Boolean(customerDisplayStatus?.is_paired)"
       :user-name="currentUser?.name || 'Kasir'"
       :user-role="currentUserRole"
       :user-subtitle="currentUser?.email || currentUser?.username || '-'"
@@ -2148,6 +2385,9 @@ onUnmounted(() => {
       @toggle-fullscreen="toggleFullscreen"
       @lock-pos="lockPosNow('manual')"
       @open-pin-settings="pinSettingsDialog = true"
+      @open-printer-settings="printerSettingsDialog = true"
+      @open-customer-display="customerDisplayDialog = true"
+      @reprint-last="handleReprintLastTransaction"
       @open-backoffice="router.push({ name: 'dashboard' })"
       @open-shortcuts="shortcutDialog = true"
       @logout="handleLogout"
@@ -2260,9 +2500,11 @@ onUnmounted(() => {
         :active-price-list-id="activePriceListId"
         :active-price-list-label="activePriceListLabel"
         :repricing-prices="repricingPrices"
+        :opening-checkout="openingCheckout"
         :payment-flow="paymentFlow"
         :service-charge-rate="serviceChargeRate"
         :has-table-management="posCapabilities.table_management"
+        :has-kitchen-display="posCapabilities.kitchen_display"
         :selected-table-label="selectedTableLabel"
         :can-split-bill="canSplitBill"
         :saving-table-order="savingTableOrder"
@@ -2298,6 +2540,7 @@ onUnmounted(() => {
         @fire-course="handleFireCourse"
         @cycle-line-course="handleCycleLineCourse"
         @toggle-line-hold="handleToggleLineHold"
+        @toggle-line-send-to-kitchen="handleToggleLineSendToKitchen"
         @open-checkout="openCheckout"
       />
     </div>
@@ -2313,6 +2556,7 @@ onUnmounted(() => {
       :submitting="checkoutSubmitting"
       :error="checkoutError"
       @submit="submitCheckout"
+      @payment-preview="(p) => (livePaymentPreview = p)"
     />
 
     <!-- Hold Label, Held Bills List & Keyboard Shortcuts Dialogs -->
@@ -2333,6 +2577,7 @@ onUnmounted(() => {
       v-model:open="openShiftDialog"
       :branches="branches"
       :default-branch-id="selectedBranchId"
+      :last-closed-shift="lastClosedShift"
       @opened="handleShiftOpened"
     />
 
@@ -2340,7 +2585,7 @@ onUnmounted(() => {
       v-model:open="closeShiftDialog"
       :shift="activeShift"
       :summary="activeShiftSummary"
-      @closed="() => { activeShift = null; activeShiftSummary = null; toast.success('Shift kasir berhasil ditutup.') }"
+      @closed="() => { activeShift = null; activeShiftSummary = null; void loadActiveShift({ silent: true }); toast.success('Shift kasir berhasil ditutup.') }"
     />
 
     <CashMovementDialog
@@ -2511,6 +2756,25 @@ onUnmounted(() => {
       :transaction="lastTransaction"
       :default-template="defaultPrintTemplate"
       :show-kitchen-ticket="posCapabilities.order_type"
+      :resolved-template="resolvedReceiptTemplate"
+      :resolved-kot-template="resolvedKotTemplate"
+      :is-reprint="receiptIsReprint"
+    />
+
+    <PosPrinterSettingsDialog
+      v-model:open="printerSettingsDialog"
+      :branch-name="branches.find((b) => b.id === selectedBranchId)?.name || merchantStore.merchant?.name || 'Kasir POS'"
+      :resolved-receipt="resolvedReceiptTemplate"
+    />
+
+    <PosCustomerDisplayDialog
+      v-model:open="customerDisplayDialog"
+      :status="customerDisplayStatus"
+      :loading-status="loadingCustomerDisplayStatus"
+      :device-name="currentPosDevice?.name"
+      :is-device-registered="Boolean(currentPosDevice?.is_registered)"
+      @open-local="openLocalCustomerDisplay"
+      @refresh-status="refreshCustomerDisplayStatus"
     />
 
     <!-- POS Security PIN Settings & Lock Screen Overlay -->

@@ -14,6 +14,13 @@ export interface AuthMerchant {
   industry_package_code: string
   name: string
   logo: string
+  timezone?: string
+  currency?: string
+  locale?: 'id' | 'en' | string
+  date_format?: 'd M Y' | 'd/m/Y' | 'Y-m-d' | 'm/d/Y' | string
+  fiscal_year_start_month?: number
+  currency_decimal_places?: 0 | 2
+  rounding_mode?: 'nearest' | 'up' | 'down'
 }
 
 export interface AuthBranch {

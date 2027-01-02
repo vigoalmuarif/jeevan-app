@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { PrinterIcon } from '@hugeicons/core-free-icons'
 import {
   Dialog,
   DialogContent,
@@ -9,10 +11,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
+import { Spinner } from '@/components/ui/spinner'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { MoneyInput } from '@/components/ui/input-group'
+import { usePrintEngine } from '@/core/printing/usePrintEngine'
+import { printTemplateService } from '@/modules/settings/services/print-template.service'
 import { salesService } from '../services/sales.service'
 import type { CashierShift, CashierShiftSummary } from '../types/sales.types'
 import { extractApiError, formatRupiah } from '../utils/format'
@@ -30,8 +36,10 @@ const emit = defineEmits<{
 
 const actualCash = ref<number>(0)
 const notes = ref('')
+const autoPrintZReport = ref(true)
 const submitting = ref(false)
 const errorMessage = ref('')
+const { printShiftReport, printing: printingReport } = usePrintEngine()
 
 const expectedCash = computed(() => Number(props.summary?.expected_cash ?? props.shift?.opening_cash ?? 0))
 const variance = computed(() => Number(actualCash.value || 0) - expectedCash.value)
@@ -47,6 +55,22 @@ watch(
   },
 )
 
+async function printCurrentZReport(shiftObj: CashierShift, summaryObj: CashierShiftSummary) {
+  let resolved = null
+  try {
+    resolved = await printTemplateService.resolve({
+      document_type: 'shift_report',
+      branch_id: shiftObj.branch_id,
+    })
+  } catch {
+    resolved = null
+  }
+  await printShiftReport(shiftObj, summaryObj, resolved, {
+    actualCash: Number(actualCash.value || 0),
+    notes: notes.value.trim() || null,
+  })
+}
+
 async function handleClose() {
   if (!props.shift) return
   submitting.value = true
@@ -56,6 +80,9 @@ async function handleClose() {
       actual_cash: Number(actualCash.value || 0),
       notes: notes.value.trim() || null,
     })
+    if (autoPrintZReport.value) {
+      void printCurrentZReport(res.data, res.summary)
+    }
     emit('closed', { shift: res.data, summary: res.summary })
     emit('update:open', false)
   } catch (err) {
@@ -68,11 +95,15 @@ async function handleClose() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col">
+    <DialogContent
+      class="sm:max-w-lg p-0 gap-0 overflow-hidden max-h-[90vh] flex flex-col"
+      @pointer-down-outside.prevent
+      @interact-outside.prevent
+    >
       <DialogHeader class="px-5 pt-5 pb-4 border-b bg-muted/20 space-y-1 shrink-0">
         <DialogTitle class="text-base font-semibold">Tutup Shift Kasir</DialogTitle>
         <DialogDescription v-if="shift" class="text-xs">
-          <span class="font-mono font-medium text-foreground">{{ shift.shift_number }}</span>
+          <span class="font-medium text-foreground tabular-nums">{{ shift.shift_number }}</span>
           <span v-if="shift.branch?.name"> · {{ shift.branch.name }}</span>
         </DialogDescription>
       </DialogHeader>
@@ -136,64 +167,82 @@ async function handleClose() {
             </div>
           </div>
 
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <Label for="actual-cash" class="text-xs">Uang Fisik Aktual di Laci (Rp)</Label>
-              <button
-                v-if="actualCash !== expectedCash"
-                type="button"
-                class="text-[11px] font-medium text-primary hover:underline"
-                @click="actualCash = expectedCash"
+          <FieldGroup class="gap-4">
+            <Field class="gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <FieldLabel for="actual-cash" class="text-xs">Uang Fisik Aktual di Laci</FieldLabel>
+                <button
+                  v-if="actualCash !== expectedCash"
+                  type="button"
+                  class="text-[11px] font-medium text-primary hover:underline"
+                  @click="actualCash = expectedCash"
+                >
+                  Samakan dengan Expected
+                </button>
+              </div>
+              <MoneyInput
+                :model-value="actualCash"
+                class="h-10 bg-background"
+                input-class="text-base font-semibold"
+                placeholder="0"
+                @update:model-value="(val) => { actualCash = val === '' ? 0 : Math.max(0, Number(val) || 0) }"
+              />
+              <div
+                class="flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold tabular-nums"
+                :class="
+                  variance === 0
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : variance > 0
+                      ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                      : 'border-destructive/30 bg-destructive/10 text-destructive'
+                "
               >
-                Samakan dengan Expected
-              </button>
-            </div>
-            <Input
-              id="actual-cash"
-              :model-value="actualCash"
-              type="number"
-              min="0"
-              step="500"
-              class="h-10 text-base font-semibold tabular-nums bg-background"
-              required
-              @update:model-value="(val) => { actualCash = val === '' ? 0 : Math.max(0, Number(val) || 0) }"
-            />
-            <div
-              class="flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold tabular-nums"
-              :class="
-                variance === 0
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                  : variance > 0
-                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                    : 'border-destructive/30 bg-destructive/10 text-destructive'
-              "
-            >
-              <span>
-                {{ variance === 0 ? 'Kas Sesuai (Pas)' : variance > 0 ? 'Selisih Lebih (Surplus)' : 'Selisih Kurang' }}
-              </span>
-              <span class="text-sm font-bold">
-                {{ variance >= 0 ? '+' : '' }}{{ formatRupiah(variance) }}
-              </span>
-            </div>
-          </div>
+                <span>
+                  {{ variance === 0 ? 'Kas Sesuai (Pas)' : variance > 0 ? 'Selisih Lebih (Surplus)' : 'Selisih Kurang' }}
+                </span>
+                <span class="text-sm font-bold">
+                  {{ variance >= 0 ? '+' : '' }}{{ formatRupiah(variance) }}
+                </span>
+              </div>
+            </Field>
 
-          <div class="space-y-1.5">
-            <Label for="close-notes" class="text-xs">Catatan Tutup Shift</Label>
-            <Textarea
-              id="close-notes"
-              v-model="notes"
-              rows="2"
-              class="resize-none text-xs bg-background"
-              placeholder="Catat keterangan jika ada selisih kas..."
-            />
-          </div>
+            <Field class="gap-1.5">
+              <FieldLabel for="close-notes" class="text-xs">Catatan Tutup Shift</FieldLabel>
+              <Textarea
+                id="close-notes"
+                v-model="notes"
+                rows="2"
+                class="resize-none text-xs bg-background"
+                placeholder="Catat keterangan jika ada selisih kas..."
+              />
+            </Field>
+          </FieldGroup>
+
+          <label class="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+            <span>Cetak Z-Report otomatis setelah tutup shift</span>
+            <Switch v-model="autoPrintZReport" />
+          </label>
         </div>
 
-        <DialogFooter class="mx-0 mb-0 px-5 py-3.5 rounded-none border-t bg-muted/30 shrink-0 gap-2">
-          <Button type="button" variant="outline" class="h-9 px-4" @click="emit('update:open', false)">Batal</Button>
-          <Button type="submit" variant="destructive" class="h-9 px-4 font-semibold" :disabled="submitting">
-            {{ submitting ? 'Menutup...' : 'Konfirmasi Tutup Shift' }}
+        <DialogFooter class="mx-0 mb-0 px-5 py-3.5 rounded-none border-t bg-muted/30 shrink-0 flex flex-row items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="h-9 px-3 text-xs"
+            :disabled="printingReport || submitting"
+            @click="shift && summary && printCurrentZReport(shift, summary)"
+          >
+            <HugeiconsIcon :icon="PrinterIcon" class="size-4 mr-1.5" aria-hidden="true" />
+            {{ printingReport ? 'Mencetak...' : 'Cetak Z-Report' }}
           </Button>
+          <div class="flex items-center gap-2 ml-auto">
+            <Button type="button" variant="outline" class="h-9 px-4" @click="emit('update:open', false)">Batal</Button>
+            <Button type="submit" variant="destructive" class="h-9 px-4 font-semibold" :disabled="submitting">
+              <Spinner v-if="submitting" data-icon="inline-start" />
+              <span>{{ submitting ? 'Menutup...' : 'Konfirmasi Tutup Shift' }}</span>
+            </Button>
+          </div>
         </DialogFooter>
       </form>
     </DialogContent>

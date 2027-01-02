@@ -1,5 +1,4 @@
-<script setup lang="ts" generic="TData">
-import { ref } from "vue";
+<script setup lang="ts">
 import type { Table } from "@tanstack/vue-table";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import { Calendar02Icon } from "@hugeicons/core-free-icons";
@@ -8,12 +7,11 @@ import { VueDatePicker } from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { useColorMode } from "@vueuse/core";
-import { Label } from "./ui/label";
 import { Field, FieldLabel } from "./ui/field";
 
 const props = withDefaults(
   defineProps<{
-    table: Table<TData>;
+    table: Table<any>;
     multiCalendars?: boolean;
     for: string;
     showlabel?: boolean;

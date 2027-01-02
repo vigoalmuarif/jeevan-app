@@ -1,8 +1,6 @@
 import {
-  BarChart3,
   BookOpen,
   ClipboardList,
-  ClockAlert,
   CreditCard,
   FileText,
   PackageCheck,
@@ -62,13 +60,6 @@ export const purchaseMenu: MenuNode = {
       permission: 'purchase.payment.view',
     },
     {
-      key: 'purchase.ap-aging',
-      label: 'Umur Hutang (AP Aging)',
-      icon: ClockAlert,
-      routeName: 'purchase.ap-aging.index',
-      permission: 'purchase.invoice.view',
-    },
-    {
       key: 'purchase.supplier-catalog',
       label: 'Katalog Harga Supplier',
       icon: BookOpen,
@@ -81,13 +72,6 @@ export const purchaseMenu: MenuNode = {
       icon: Wallet,
       routeName: 'purchase.supplier-credits.index',
       permission: 'purchase.payment.view',
-    },
-    {
-      key: 'purchase.analytics',
-      label: 'Analitik & Scorecard',
-      icon: BarChart3,
-      routeName: 'purchase.analytics.index',
-      permission: 'purchase.order.view',
     },
   ],
 }

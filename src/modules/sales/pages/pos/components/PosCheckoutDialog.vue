@@ -4,6 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/spinner'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { MoneyInput } from '@/components/ui/input-group'
 import {
   Select,
   SelectContent,
@@ -47,6 +50,14 @@ export interface CheckoutAuthorizationPayload {
   supervisor_pin?: string | null
 }
 
+export interface CheckoutPaymentPreview {
+  method_code: SalesPaymentMethod | null
+  method_name: string | null
+  paid_amount: number
+  change_amount: number
+  is_qris: boolean
+}
+
 const props = defineProps<{
   open: boolean
   cartTotals: CartTotals
@@ -60,6 +71,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
   (e: 'submit', payments: SalesPaymentPayload[], auth?: CheckoutAuthorizationPayload): void
+  (e: 'payment-preview', preview: CheckoutPaymentPreview | null): void
 }>()
 
 const payments = ref<SalesPaymentPayload[]>([])
@@ -105,7 +117,7 @@ watch(
     ]
     void nextTick(() => {
       setTimeout(() => {
-        const amountInput = paymentsContainerRef.value?.querySelector<HTMLInputElement>('input[type="number"]')
+        const amountInput = paymentsContainerRef.value?.querySelector<HTMLInputElement>('input[inputmode="numeric"]')
         if (amountInput) {
           amountInput.focus()
           amountInput.select()
@@ -183,6 +195,31 @@ const totalNonCashPaid = computed(() =>
 const nonCashExceedsTotal = computed(() => totalNonCashPaid.value > props.cartTotals.grandTotal)
 const checkoutChange = computed(() => roundMoney(Math.max(0, totalPaidInput.value - props.cartTotals.grandTotal)))
 const checkoutRemaining = computed(() => roundMoney(Math.max(0, props.cartTotals.grandTotal - totalPaidInput.value)))
+
+watch(
+  [() => props.open, payments, totalPaidInput, checkoutChange],
+  () => {
+    if (!props.open) {
+      emit('payment-preview', null)
+      return
+    }
+    const primary = payments.value[0]
+    const primaryOpt = primary ? resolveOptionByKey(rowOptionKey(primary)) : undefined
+    const methodNames = payments.value
+      .map((row) => resolveOptionByKey(rowOptionKey(row))?.label || row.payment_method)
+      .filter(Boolean)
+    const isQris = payments.value.some((row) => row.payment_method === 'qris')
+
+    emit('payment-preview', {
+      method_code: primary?.payment_method ?? null,
+      method_name: methodNames.length > 0 ? methodNames.join(' + ') : (primaryOpt?.label ?? null),
+      paid_amount: totalPaidInput.value,
+      change_amount: checkoutChange.value,
+      is_qris: isQris,
+    })
+  },
+  { deep: true },
+)
 
 const hasCashPayment = computed(() =>
   payments.value.some((p) => isCashPaymentRow(p)),
@@ -419,6 +456,23 @@ const needsDiscountAuthSection = computed(
   () => needsSupervisorPin.value || needsDiscountReason.value,
 )
 
+function rowRequiresReference(row: (typeof payments.value)[number]): boolean {
+  if (isCashPaymentRow(row)) return false
+  const opt = row.payment_method_id
+    ? props.paymentMethods.find((m) => m.id === row.payment_method_id)
+    : props.paymentMethods.find((m) => m.value === row.payment_method)
+  return Boolean(opt?.requires_reference)
+}
+
+const missingRequiredPaymentReference = computed(() =>
+  payments.value.some(
+    (p) =>
+      Number(p.amount) > 0 &&
+      rowRequiresReference(p) &&
+      !String(p.reference_number ?? '').trim(),
+  ),
+)
+
 const missingRequiredDiscountAuth = computed(() => {
   if (needsDiscountReason.value && !discountReasonCodeId.value && !discountReasonNote.value.trim()) {
     return true
@@ -433,7 +487,13 @@ const missingRequiredDiscountAuth = computed(() => {
 })
 
 function handleSubmit() {
-  if (props.submitting || checkoutRemaining.value > 0 || nonCashExceedsTotal.value || missingRequiredDiscountAuth.value) return
+  if (
+    props.submitting ||
+    checkoutRemaining.value > 0 ||
+    nonCashExceedsTotal.value ||
+    missingRequiredDiscountAuth.value ||
+    missingRequiredPaymentReference.value
+  ) return
   const payload = payments.value
     .filter((p) => Number(p.amount) > 0)
     .map((p) => ({
@@ -503,6 +563,102 @@ defineExpose({ submitIfReady: handleSubmit })
                   <span class="truncate">{{ m.label }}</span>
                 </button>
               </div>
+            </div>
+
+            <!-- Payment Rows (Anchored above Quick Amounts & Touch Numpad so input never shifts or gets obscured) -->
+            <div ref="paymentsContainerRef" class="space-y-2.5">
+              <Label class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Rincian Pembayaran
+              </Label>
+              <FieldGroup
+                v-for="(pay, idx) in payments"
+                :key="idx"
+                class="grid grid-cols-1 sm:grid-cols-12 items-end gap-2.5 rounded-xl border border-border/80 p-3 bg-muted/20"
+              >
+                <Field
+                  class="gap-1"
+                  :class="!isCashPaymentRow(pay) ? 'sm:col-span-4' : 'sm:col-span-5'"
+                >
+                  <FieldLabel class="text-[11px] text-muted-foreground">Metode</FieldLabel>
+                  <Select
+                    :model-value="rowOptionKey(pay)"
+                    @update:model-value="(val) => handlePaymentRowMethodChange(idx, val)"
+                  >
+                    <SelectTrigger class="h-10 w-full text-xs bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="m in paymentMethods" :key="optionKey(m)" :value="optionKey(m)">
+                        {{ m.label }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field
+                  class="gap-1"
+                  :class="
+                    !isCashPaymentRow(pay)
+                      ? 'sm:col-span-4'
+                      : payments.length > 1
+                        ? 'sm:col-span-6'
+                        : 'sm:col-span-7'
+                  "
+                  @focusin="activeRowIdx = idx; numpadReplaceMode = false"
+                >
+                  <FieldLabel class="text-[11px] text-muted-foreground">Nominal</FieldLabel>
+                  <MoneyInput
+                    :model-value="pay.amount"
+                    class="h-10 w-full bg-background"
+                    input-class="text-base font-semibold"
+                    placeholder="0"
+                    @update:model-value="(val) => handlePaymentRowAmountInput(idx, val)"
+                  />
+                </Field>
+
+                <Field
+                  v-if="!isCashPaymentRow(pay)"
+                  class="gap-1"
+                  :class="payments.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'"
+                >
+                  <FieldLabel class="text-[11px]" :class="rowRequiresReference(pay) ? 'text-foreground font-medium' : 'text-muted-foreground'">
+                    {{ rowRequiresReference(pay) ? 'No. Referensi *' : 'Ref (Opsional)' }}
+                  </FieldLabel>
+                  <Input
+                    v-model="pay.reference_number"
+                    class="h-10 w-full text-xs bg-background"
+                    :aria-invalid="rowRequiresReference(pay) && Number(pay.amount) > 0 && !String(pay.reference_number ?? '').trim()"
+                    :placeholder="rowRequiresReference(pay) ? 'Wajib diisi' : 'No. referensi'"
+                  />
+                </Field>
+
+                <div
+                  v-if="payments.length > 1"
+                  class="sm:col-span-1 flex justify-end"
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    class="h-10 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    title="Hapus metode"
+                    @click="removePaymentRow(idx)"
+                  >
+                    <Trash2 class="w-4 h-4" />
+                  </Button>
+                </div>
+              </FieldGroup>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="w-full h-9 text-xs border-dashed text-muted-foreground hover:text-foreground"
+                @click="addSplitPaymentRow"
+              >
+                <Plus class="w-3.5 h-3.5 mr-1.5" />
+                Tambah Metode Bayar (Split Payment)
+              </Button>
             </div>
 
             <!-- Quick Amount Presets + Virtual Numpad Toggle -->
@@ -586,100 +742,6 @@ defineExpose({ submitIfReady: handleSubmit })
                 <Button type="button" variant="outline" class="h-10 text-sm font-semibold bg-background active:scale-95" @click="handleNumpadPress('000')">000</Button>
                 <Button type="button" variant="outline" class="h-10 text-xs font-semibold bg-background tabular-nums active:scale-95" @click="handleNumpadPress('+50000')">+50rb</Button>
               </div>
-            </div>
-
-            <!-- Payment Rows -->
-            <div ref="paymentsContainerRef" class="space-y-2.5">
-              <Label class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Rincian Pembayaran
-              </Label>
-              <div
-                v-for="(pay, idx) in payments"
-                :key="idx"
-                class="grid grid-cols-1 sm:grid-cols-12 items-end gap-2.5 rounded-xl border border-border/80 p-3 bg-muted/20"
-              >
-                <div
-                  class="space-y-1"
-                  :class="!isCashPaymentRow(pay) ? 'sm:col-span-4' : 'sm:col-span-5'"
-                >
-                  <Label class="text-[11px] text-muted-foreground">Metode</Label>
-                  <Select
-                    :model-value="rowOptionKey(pay)"
-                    @update:model-value="(val) => handlePaymentRowMethodChange(idx, val)"
-                  >
-                    <SelectTrigger class="h-10 w-full text-xs bg-background">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem v-for="m in paymentMethods" :key="optionKey(m)" :value="optionKey(m)">
-                        {{ m.label }}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div
-                  class="space-y-1"
-                  :class="
-                    !isCashPaymentRow(pay)
-                      ? 'sm:col-span-4'
-                      : payments.length > 1
-                        ? 'sm:col-span-6'
-                        : 'sm:col-span-7'
-                  "
-                >
-                  <Label class="text-[11px] text-muted-foreground">Nominal (Rp)</Label>
-                  <Input
-                    :model-value="pay.amount"
-                    type="number"
-                    min="0"
-                    step="500"
-                    class="h-10 w-full text-base font-semibold bg-background tabular-nums"
-                    @focus="activeRowIdx = idx; numpadReplaceMode = false"
-                    @update:model-value="(val) => handlePaymentRowAmountInput(idx, val)"
-                  />
-                </div>
-
-                <div
-                  v-if="!isCashPaymentRow(pay)"
-                  class="space-y-1"
-                  :class="payments.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'"
-                >
-                  <Label class="text-[11px] text-muted-foreground">Ref (Opsional)</Label>
-                  <Input
-                    v-model="pay.reference_number"
-                    class="h-10 w-full text-xs bg-background"
-                    placeholder="No. referensi"
-                  />
-                </div>
-
-                <div
-                  v-if="payments.length > 1"
-                  class="sm:col-span-1 flex justify-end"
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    class="h-10 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
-                    title="Hapus metode"
-                    @click="removePaymentRow(idx)"
-                  >
-                    <Trash2 class="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="w-full h-9 text-xs border-dashed text-muted-foreground hover:text-foreground"
-                @click="addSplitPaymentRow"
-              >
-                <Plus class="w-3.5 h-3.5 mr-1.5" />
-                Tambah Metode Bayar (Split Payment)
-              </Button>
             </div>
           </div>
 
@@ -807,12 +869,13 @@ defineExpose({ submitIfReady: handleSubmit })
           type="button"
           class="h-10 px-5 font-semibold shadow-xs"
           title="Selesaikan pembayaran (Ctrl+Enter)"
-          :disabled="submitting || checkoutRemaining > 0 || nonCashExceedsTotal || missingRequiredDiscountAuth"
+          :disabled="submitting || checkoutRemaining > 0 || nonCashExceedsTotal || missingRequiredDiscountAuth || missingRequiredPaymentReference"
           @click="handleSubmit"
         >
-          <CheckCircle2 class="w-4 h-4 mr-2 shrink-0" />
+          <Spinner v-if="submitting" class="w-4 h-4 mr-2 shrink-0" />
+          <CheckCircle2 v-else class="w-4 h-4 mr-2 shrink-0" />
           <span>{{ submitting ? 'Memproses...' : 'Selesaikan Pembayaran' }}</span>
-          <kbd class="hidden sm:inline-flex ml-2 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[10px] font-sans font-medium text-primary-foreground/90">
+          <kbd v-if="!submitting" class="hidden sm:inline-flex ml-2 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[10px] font-sans font-medium text-primary-foreground/90">
             Ctrl+↵
           </kbd>
         </Button>

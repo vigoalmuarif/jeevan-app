@@ -36,17 +36,17 @@ export { default as SidebarTrigger } from "./SidebarTrigger.vue"
 export { useSidebar } from "./utils"
 
 export const sidebarMenuButtonVariants = cva(
-  'ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground data-active:bg-primary/15 data-active:text-primary dark:data-active:text-sidebar-primary data-active:ring-1 data-active:ring-inset data-active:ring-primary/25 data-active:hover:bg-primary/20 data-active:hover:text-primary dark:data-active:hover:text-sidebar-primary data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground cursor-pointer select-none gap-2 rounded-md p-2 text-left text-sm transition-[width,height,padding,background-color,color] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! focus-visible:ring-2 data-active:font-medium peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-hidden disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
+  'ring-sidebar-ring hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground hover:[&_svg]:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground data-active:bg-sidebar-accent/80 data-active:text-sidebar-foreground data-active:[&_svg]:text-primary dark:data-active:[&_svg]:text-sidebar-primary data-active:hover:bg-sidebar-accent data-active:hover:text-sidebar-foreground data-active:hover:[&_svg]:text-primary dark:data-active:hover:[&_svg]:text-sidebar-primary data-open:hover:bg-sidebar-accent/70 data-open:hover:text-sidebar-accent-foreground cursor-pointer select-none gap-2 rounded-md p-2 text-left text-sm transition-[width,height,padding,background-color,color] duration-150 group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! focus-visible:ring-2 data-active:font-medium peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-hidden disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:transition-colors [&>span:last-child]:truncate',
   {
     variants: {
       variant: {
-        default: 'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-        outline: 'bg-background hover:bg-sidebar-accent hover:text-sidebar-accent-foreground shadow-[0_0_0_1px_var(--sidebar-border)] hover:shadow-[0_0_0_1px_var(--sidebar-accent)]',
+        default: 'hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground',
+        outline: 'bg-background hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground shadow-[0_0_0_1px_var(--sidebar-border)] hover:shadow-[0_0_0_1px_var(--sidebar-accent)]',
       },
       size: {
-        default: 'h-8 text-sm',
-        sm: 'h-7 text-xs',
-        lg: 'h-12 text-sm group-data-[collapsible=icon]:p-0!',
+        default: 'h-8 text-sm text-sidebar-foreground/75 [&_svg]:text-sidebar-foreground/60',
+        sm: 'h-7 text-xs text-sidebar-foreground/75 [&_svg]:text-sidebar-foreground/60',
+        lg: 'h-12 text-sm text-sidebar-foreground group-data-[collapsible=icon]:p-0!',
       },
     },
     defaultVariants: {

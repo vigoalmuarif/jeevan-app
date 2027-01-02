@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import QRCode from 'qrcode'
 import {
   Dialog,
   DialogContent,
@@ -12,10 +13,14 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Printer, XCircle } from '@lucide/vue'
+import {
+  renderInvoiceA5Html,
+  renderKitchenTicketHtml,
+  renderThermalReceiptHtml,
+} from '@/core/printing/html-renderer'
+import { usePrintEngine } from '@/core/printing/usePrintEngine'
+import type { ResolvedPrintTemplate } from '@/modules/settings/types/print-template.types'
 import type { PosPrintTemplate, SalesTransaction } from '../types/sales.types'
-import ThermalReceiptTemplate from './printing/ThermalReceiptTemplate.vue'
-import InvoiceA5Template from './printing/InvoiceA5Template.vue'
-import KitchenTicketTemplate from './printing/KitchenTicketTemplate.vue'
 
 type ActivePrintTab = PosPrintTemplate | 'kitchen_ticket'
 
@@ -25,7 +30,52 @@ const props = defineProps<{
   allowVoid?: boolean
   defaultTemplate?: PosPrintTemplate
   showKitchenTicket?: boolean
+  resolvedTemplate?: ResolvedPrintTemplate | null
+  resolvedKotTemplate?: ResolvedPrintTemplate | null
+  isReprint?: boolean
 }>()
+
+const { printTransaction, printKitchenTicket, printing } = usePrintEngine()
+const qrDataUrl = ref<string | null>(null)
+
+watch(
+  () => [props.open, props.transaction?.transaction_number, props.resolvedTemplate?.config.display.show_qr] as const,
+  async ([isOpen, txNumber, showQr]) => {
+    if (!isOpen || !txNumber || !showQr) {
+      qrDataUrl.value = null
+      return
+    }
+    try {
+      qrDataUrl.value = await QRCode.toDataURL(txNumber, {
+        width: 120,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      })
+    } catch {
+      qrDataUrl.value = null
+    }
+  },
+  { immediate: true },
+)
+
+const previewHtml = computed(() => {
+  if (!props.transaction) return ''
+  if (activeTemplate.value === 'kitchen_ticket') {
+    return renderKitchenTicketHtml(props.transaction, props.resolvedKotTemplate ?? null)
+  }
+  if (activeTemplate.value === 'invoice_a5') {
+    return renderInvoiceA5Html(props.transaction, props.resolvedTemplate ?? null, {
+      paperSize: 'a5_landscape',
+      isReprint: props.isReprint ?? false,
+      qrDataUrl: qrDataUrl.value,
+    })
+  }
+  return renderThermalReceiptHtml(props.transaction, props.resolvedTemplate ?? null, {
+    paperSize: activeTemplate.value === 'thermal_58mm' ? '58mm' : '80mm',
+    isReprint: props.isReprint ?? false,
+    qrDataUrl: qrDataUrl.value,
+  })
+})
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
@@ -85,8 +135,24 @@ const printButtonLabel = computed(() => {
   return 'Cetak Struk (80mm)'
 })
 
-function printReceipt() {
-  window.print()
+async function printReceipt() {
+  if (!props.transaction) return
+  if (activeTemplate.value === 'kitchen_ticket') {
+    await printKitchenTicket(props.transaction, props.resolvedKotTemplate ?? null)
+    return
+  }
+
+  const overridePaper =
+    activeTemplate.value === 'thermal_58mm'
+      ? '58mm'
+      : activeTemplate.value === 'invoice_a5'
+        ? 'a5_landscape'
+        : '80mm'
+
+  await printTransaction(props.transaction, props.resolvedTemplate ?? null, {
+    isReprint: props.isReprint ?? false,
+    overridePaperSize: overridePaper,
+  })
 }
 </script>
 
@@ -128,19 +194,20 @@ function printReceipt() {
 
       <div class="flex-1 overflow-y-auto p-5 bg-muted/25 dark:bg-muted/15 min-h-0 print:p-0 print:bg-white print:overflow-visible">
         <template v-if="transaction">
-          <KitchenTicketTemplate
-            v-if="activeTemplate === 'kitchen_ticket'"
-            :transaction="transaction"
-          />
-          <InvoiceA5Template
-            v-else-if="activeTemplate === 'invoice_a5'"
-            :transaction="transaction"
-          />
-          <ThermalReceiptTemplate
-            v-else
-            :transaction="transaction"
-            :paper-width="activeTemplate === 'thermal_58mm' ? '58mm' : '80mm'"
-          />
+          <div class="flex justify-center">
+            <iframe
+              :srcdoc="previewHtml"
+              title="Pratinjau Struk"
+              class="rounded-xl border border-border/80 bg-white shadow-xs transition-all"
+              :class="
+                activeTemplate === 'invoice_a5'
+                  ? 'w-full h-[460px]'
+                  : activeTemplate === 'thermal_58mm'
+                    ? 'w-[245px] h-[500px]'
+                    : 'w-[325px] h-[520px]'
+              "
+            />
+          </div>
 
           <div
             v-if="transaction.applied_discounts && transaction.applied_discounts.length > 0 && activeTemplate !== 'kitchen_ticket'"
@@ -189,9 +256,9 @@ function printReceipt() {
         </Button>
         <div class="flex items-center gap-2 ml-auto">
           <Button variant="outline" size="sm" class="h-9 px-4" @click="emit('update:open', false)">Tutup</Button>
-          <Button size="sm" class="h-9 px-4 font-semibold" @click="printReceipt">
+          <Button size="sm" class="h-9 px-4 font-semibold" :disabled="printing" @click="printReceipt">
             <Printer class="w-4 h-4 mr-1.5" />
-            {{ printButtonLabel }}
+            {{ printing ? 'Mencetak...' : printButtonLabel }}
           </Button>
         </div>
       </DialogFooter>

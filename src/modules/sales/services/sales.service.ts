@@ -13,6 +13,7 @@ import type {
   KitchenStation,
   KitchenTicket,
   KitchenTicketStatus,
+  LastClosedShiftReference,
   PaginatedMeta,
   PosCatalogResponse,
   PosConfig,
@@ -164,8 +165,13 @@ export const salesService = {
   async getActiveShift(branchId?: number | null): Promise<{
     data: CashierShift | null
     summary: CashierShiftSummary | null
+    last_closed_shift?: LastClosedShiftReference | null
   }> {
-    const { data } = await api.get<{ data: CashierShift | null; summary: CashierShiftSummary | null }>(
+    const { data } = await api.get<{
+      data: CashierShift | null
+      summary: CashierShiftSummary | null
+      last_closed_shift?: LastClosedShiftReference | null
+    }>(
       '/sales/shifts/active',
       { params: branchId ? { branch_id: branchId } : undefined },
     )

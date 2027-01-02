@@ -45,6 +45,9 @@ import type {
 } from '../../types/stock-adjustment.types'
 import StockAdjustmentDetailDialog from './StockAdjustmentDetailDialog.vue'
 import StockAdjustmentFormDialog from './StockAdjustmentFormDialog.vue'
+import ExcelImportDialog from '@/components/excel-import/ExcelImportDialog.vue'
+import { Upload04Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/vue'
 
 const { can } = useCan()
 
@@ -74,6 +77,7 @@ const selectedAdjustment = ref<StockAdjustmentListItem>()
 const selectedDetail = ref<StockAdjustment>()
 const showForm = ref(false)
 const showDetail = ref(false)
+const showImportDialog = ref(false)
 const showConfirm = ref(false)
 const confirmAction = ref<'delete' | 'post' | 'void'>('delete')
 const confirmLoading = ref(false)
@@ -372,6 +376,16 @@ onMounted(() => {
         </Button>
         <Button
           v-if="can('inventory.adjustment.create')"
+          variant="outline"
+          size="sm"
+          class="h-9 gap-1.5"
+          @click="showImportDialog = true"
+        >
+          <HugeiconsIcon :icon="Upload04Icon" data-icon="inline-start" />
+          Import Excel
+        </Button>
+        <Button
+          v-if="can('inventory.adjustment.create')"
           size="sm"
           class="h-9 gap-1.5"
           :disabled="optionsLoading || optionsFailed"
@@ -593,5 +607,43 @@ onMounted(() => {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+
+    <ExcelImportDialog
+      v-model:open="showImportDialog"
+      title="Import Penyesuaian Stok / Saldo Awal (Excel)"
+      description="Unggah daftar saldo awal atau koreksi stok per lokasi/gudang (Outlet OUT-* atau Gudang Fisik). Otomatis menerbitkan dokumen resmi per lokasi."
+      template-url="/stock-adjustments/import/template"
+      template-filename="template-penyesuaian-stok.xlsx"
+      preview-url="/stock-adjustments/import/preview"
+      import-url="/stock-adjustments/import"
+      :modes="[
+        {
+          value: 'opening_stock',
+          label: 'Saldo Awal (Opening Stock)',
+          description: 'Khusus penambahan saldo awal (qty > 0). Memerlukan izin Laporan Stok.',
+          disabled: !options.can_view_cost,
+        },
+        {
+          value: 'correction',
+          label: 'Koreksi Stok (Tambah / Kurang)',
+          description: 'Mendukung penyesuaian positif (+) maupun negatif (-).',
+        },
+      ]"
+      :toggles="[
+        {
+          key: 'auto_post',
+          label: 'Langsung Posting dokumen ke buku besar stok',
+          description: 'Jika nonaktif, dokumen dibuat sebagai Draft per lokasi untuk ditinjau terlebih dahulu.',
+          defaultValue: false,
+          disabled: !can('inventory.adjustment.approve'),
+        },
+      ]"
+      :summary-fields="[
+        { key: 'total_rows', label: 'Total Baris' },
+        { key: 'valid_items', label: 'Item Valid' },
+        { key: 'warehouses_count', label: 'Dokumen Lokasi' },
+      ]"
+      @imported="() => { refetch(); void loadSummary() }"
+    />
   </main>
 </template>

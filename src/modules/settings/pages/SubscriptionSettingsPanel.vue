@@ -1,20 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
 import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  Building2,
-  CheckCircle2,
-  Clock,
-  Layers,
-  Lock,
-  Package,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  XCircle,
-} from '@lucide/vue'
+  Alert02Icon,
+  ArrowDownRight01Icon,
+  ArrowUpRight01Icon,
+  Building03Icon,
+  CancelCircleIcon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  Layers01Icon,
+  LockIcon,
+  PackageIcon,
+  RefreshIcon,
+  Shield01Icon,
+  SparklesIcon,
+} from '@hugeicons/core-free-icons'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -30,8 +31,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/core/stores/auth.store'
 import { normalizeError } from '@/lib/errors'
+import SettingsPanelState from '../components/SettingsPanelState.vue'
 import SubscriptionRequestDialog, {
   type RequestDialogTarget,
 } from '../components/SubscriptionRequestDialog.vue'
@@ -47,9 +51,14 @@ import type {
   SubscriptionOverviewData,
 } from '../types/subscription.types'
 
+type SubSectionTab = 'catalog' | 'modules' | 'requests'
+
 const auth = useAuthStore()
 
+const activeSection = ref<SubSectionTab>('catalog')
 const loading = ref(true)
+const modulesLoading = ref(false)
+const modulesLoaded = ref(false)
 const errorMessage = ref<string | null>(null)
 const overview = ref<SubscriptionOverviewData | null>(null)
 const catalog = ref<SubscriptionCatalogData | null>(null)
@@ -75,23 +84,23 @@ const currentBillingCycle = computed<BillingCycle>(
 )
 
 const hasPendingPlanChange = computed(() =>
-  requests.value.some(r => r.request_type === 'plan_change' && r.status === 'pending'),
+  requests.value.some((r) => r.request_type === 'plan_change' && r.status === 'pending'),
 )
 
 const activePackageIds = computed(
-  () => new Set((overview.value?.active_industry_packages ?? []).map(p => p.id)),
+  () => new Set((overview.value?.active_industry_packages ?? []).map((p) => p.id)),
 )
 
 const activeAddonIds = computed(
-  () => new Set((overview.value?.active_addons ?? []).map(a => a.id)),
+  () => new Set((overview.value?.active_addons ?? []).map((a) => a.id)),
 )
 
 const pendingAddonIds = computed(
   () =>
     new Set(
       requests.value
-        .filter(r => r.status === 'pending' && r.addon)
-        .map(r => r.addon!.id),
+        .filter((r) => r.status === 'pending' && r.addon)
+        .map((r) => r.addon!.id),
     ),
 )
 
@@ -99,17 +108,17 @@ const pendingPackageIds = computed(
   () =>
     new Set(
       requests.value
-        .filter(r => r.status === 'pending' && r.industry_package)
-        .map(r => r.industry_package!.id),
+        .filter((r) => r.status === 'pending' && r.industry_package)
+        .map((r) => r.industry_package!.id),
     ),
 )
 
 const filteredModules = computed(() => {
   if (moduleFilter.value === 'entitled') {
-    return modules.value.filter(m => m.is_entitled)
+    return modules.value.filter((m) => m.is_entitled)
   }
   if (moduleFilter.value === 'locked') {
-    return modules.value.filter(m => !m.is_entitled)
+    return modules.value.filter((m) => !m.is_entitled)
   }
   return modules.value
 })
@@ -131,33 +140,33 @@ function formatDate(iso: string | null | undefined): string {
   })
 }
 
-function statusMeta(status: string): { label: string; className: string } {
+function statusMeta(status: string): { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' } {
   switch (status) {
     case 'active':
-      return { label: 'Aktif', className: 'border-emerald-200 bg-emerald-50 text-emerald-700' }
+      return { label: 'Aktif', variant: 'default' }
     case 'trial':
-      return { label: 'Masa Uji Coba', className: 'border-blue-200 bg-blue-50 text-blue-700' }
+      return { label: 'Masa Uji Coba', variant: 'secondary' }
     case 'past_due':
-      return { label: 'Jatuh Tempo', className: 'border-amber-200 bg-amber-50 text-amber-700' }
+      return { label: 'Jatuh Tempo', variant: 'destructive' }
     case 'cancelled':
-      return { label: 'Dibatalkan', className: 'border-rose-200 bg-rose-50 text-rose-700' }
+      return { label: 'Dibatalkan', variant: 'destructive' }
     default:
-      return { label: status, className: 'border-border bg-muted text-muted-foreground' }
+      return { label: status, variant: 'outline' }
   }
 }
 
-function requestStatusMeta(status: string): { label: string; className: string } {
+function requestStatusMeta(status: string): { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' } {
   switch (status) {
     case 'pending':
-      return { label: 'Menunggu Persetujuan', className: 'border-amber-200 bg-amber-50 text-amber-700' }
+      return { label: 'Menunggu Persetujuan', variant: 'secondary' }
     case 'applied':
-      return { label: 'Disetujui & Aktif', className: 'border-emerald-200 bg-emerald-50 text-emerald-700' }
+      return { label: 'Disetujui & Aktif', variant: 'default' }
     case 'rejected':
-      return { label: 'Ditolak', className: 'border-rose-200 bg-rose-50 text-rose-700' }
+      return { label: 'Ditolak', variant: 'destructive' }
     case 'cancelled':
-      return { label: 'Dibatalkan', className: 'border-border bg-muted text-muted-foreground' }
+      return { label: 'Dibatalkan', variant: 'outline' }
     default:
-      return { label: status, className: 'border-border bg-muted text-muted-foreground' }
+      return { label: status, variant: 'outline' }
   }
 }
 
@@ -205,22 +214,23 @@ function formatLimitValue(val: number | undefined): string {
   return val.toLocaleString('id-ID')
 }
 
-async function fetchAll() {
+async function fetchCore() {
   loading.value = true
   errorMessage.value = null
   try {
-    const [ov, cat, mods, reqs] = await Promise.all([
+    const [ov, cat, reqs] = await Promise.all([
       subscriptionService.getOverview(),
       subscriptionService.getCatalog(),
-      subscriptionService.getModules(),
       subscriptionService.listRequests(),
     ])
     overview.value = ov
     catalog.value = cat
-    modules.value = mods
     requests.value = reqs
     if (ov.subscription?.billing_cycle) {
       selectedCycle.value = ov.subscription.billing_cycle
+    }
+    if (modulesLoaded.value) {
+      void fetchModules()
     }
   } catch (err) {
     errorMessage.value = normalizeError(err).message
@@ -228,6 +238,24 @@ async function fetchAll() {
     loading.value = false
   }
 }
+
+async function fetchModules() {
+  modulesLoading.value = true
+  try {
+    modules.value = await subscriptionService.getModules()
+    modulesLoaded.value = true
+  } catch (err) {
+    toast.error(normalizeError(err).message)
+  } finally {
+    modulesLoading.value = false
+  }
+}
+
+watch(activeSection, (tab) => {
+  if (tab === 'modules' && !modulesLoaded.value && !modulesLoading.value) {
+    void fetchModules()
+  }
+})
 
 function openPlanDialog(plan: CatalogPlanItem) {
   const isDowngrade = plan.sort_order < currentPlanSortOrder.value
@@ -269,7 +297,7 @@ async function handleCancelRequest(req: SubscriptionChangeRequestItem) {
   try {
     await subscriptionService.cancelRequest(req.id)
     toast.success('Pengajuan berhasil dibatalkan.')
-    await fetchAll()
+    await fetchCore()
   } catch (err) {
     toast.error(normalizeError(err).message)
   } finally {
@@ -277,42 +305,35 @@ async function handleCancelRequest(req: SubscriptionChangeRequestItem) {
   }
 }
 
-onMounted(fetchAll)
+onMounted(fetchCore)
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="flex flex-col gap-5">
     <!-- Loading -->
-    <div v-if="loading" class="space-y-4">
+    <div v-if="loading" class="flex flex-col gap-4">
       <div class="grid gap-4 md:grid-cols-3">
         <Skeleton class="h-36 rounded-xl" />
         <Skeleton class="h-36 rounded-xl" />
         <Skeleton class="h-36 rounded-xl" />
       </div>
-      <Skeleton class="h-56 rounded-xl" />
-      <Skeleton class="h-72 rounded-xl" />
+      <Skeleton class="h-44 rounded-xl" />
+      <Skeleton class="h-64 rounded-xl" />
     </div>
 
     <!-- Error -->
-    <Alert v-else-if="errorMessage" variant="destructive">
-      <AlertTriangle class="size-4" />
-      <AlertTitle>Gagal memuat informasi langganan</AlertTitle>
-      <AlertDescription class="mt-2 flex items-center justify-between gap-4">
-        <span>{{ errorMessage }}</span>
-        <Button size="sm" variant="outline" @click="fetchAll">
-          <RefreshCw class="mr-1.5 size-3.5" />
-          Coba Lagi
-        </Button>
-      </AlertDescription>
-    </Alert>
+    <SettingsPanelState
+      v-else-if="errorMessage"
+      kind="recoverable"
+      title="Gagal Memuat Informasi Langganan"
+      :message="errorMessage"
+      @retry="fetchCore"
+    />
 
     <template v-else-if="overview">
       <!-- Grace Period / Read-Only Alert -->
-      <Alert
-        v-if="overview.subscription?.is_read_only"
-        variant="destructive"
-      >
-        <AlertTriangle class="size-4" />
+      <Alert v-if="overview.subscription?.is_read_only" variant="destructive">
+        <HugeiconsIcon :icon="Alert02Icon" class="size-4" aria-hidden="true" />
         <AlertTitle class="text-sm font-semibold">
           Mode Hanya-Baca Aktif (Masa Tenggang Berakhir)
         </AlertTitle>
@@ -321,29 +342,23 @@ onMounted(fetchAll)
         </AlertDescription>
       </Alert>
 
-      <Alert
-        v-else-if="overview.subscription?.is_in_grace_period"
-        class="border-amber-300 bg-amber-50 text-amber-900"
-      >
-        <Clock class="size-4 text-amber-600" />
+      <Alert v-else-if="overview.subscription?.is_in_grace_period">
+        <HugeiconsIcon :icon="Clock01Icon" class="size-4" aria-hidden="true" />
         <AlertTitle class="text-sm font-semibold">
           Masa Tenggang Aktif (Berakhir {{ formatDate(overview.subscription.grace_period_ends_at) }})
         </AlertTitle>
-        <AlertDescription class="text-xs text-amber-800">
+        <AlertDescription class="text-xs">
           Operasional kasir dan seluruh modul tetap aktif selama masa tenggang. Segera ajukan perpanjangan agar akun tidak beralih ke Mode Hanya-Baca.
         </AlertDescription>
       </Alert>
 
       <!-- Pending Banner -->
-      <Alert
-        v-if="overview.pending_requests_count > 0"
-        class="border-amber-200 bg-amber-50/70 text-amber-900"
-      >
-        <Clock class="size-4 text-amber-600" />
+      <Alert v-if="overview.pending_requests_count > 0">
+        <HugeiconsIcon :icon="Clock01Icon" class="size-4" aria-hidden="true" />
         <AlertTitle class="text-sm font-semibold">
           {{ overview.pending_requests_count }} Pengajuan Menunggu Persetujuan Operator
         </AlertTitle>
-        <AlertDescription class="text-xs text-amber-800">
+        <AlertDescription class="text-xs">
           Perubahan paket, paket industri, atau add-on akan aktif secara otomatis setelah disetujui oleh tim operator platform.
         </AlertDescription>
       </Alert>
@@ -352,12 +367,11 @@ onMounted(fetchAll)
       <div class="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader class="pb-2">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-2">
               <CardDescription class="text-xs font-medium">Paket Aktif</CardDescription>
               <Badge
                 v-if="overview.subscription"
-                variant="outline"
-                :class="statusMeta(overview.subscription.status).className"
+                :variant="statusMeta(overview.subscription.status).variant"
               >
                 {{ statusMeta(overview.subscription.status).label }}
               </Badge>
@@ -366,11 +380,11 @@ onMounted(fetchAll)
               {{ overview.subscription?.plan?.name ?? 'Belum Berlangganan' }}
             </CardTitle>
           </CardHeader>
-          <CardContent class="space-y-1.5 text-xs text-muted-foreground">
+          <CardContent class="flex flex-col gap-1.5 text-xs text-muted-foreground">
             <p v-if="overview.subscription?.plan?.description">
               {{ overview.subscription.plan.description }}
             </p>
-            <div class="flex items-center justify-between pt-2 border-t">
+            <div class="flex items-center justify-between border-t pt-2">
               <span>Siklus</span>
               <span class="font-medium text-foreground">
                 {{ overview.subscription?.billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan' }}
@@ -389,11 +403,7 @@ onMounted(fetchAll)
           <CardHeader class="pb-2">
             <div class="flex items-center justify-between gap-2">
               <CardDescription class="text-xs font-medium">Estimasi Tagihan Berjalan</CardDescription>
-              <Badge
-                v-if="overview.subscription?.is_grandfathered"
-                variant="outline"
-                class="border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700"
-              >
+              <Badge v-if="overview.subscription?.is_grandfathered" variant="secondary" class="text-[10px]">
                 Harga Terkunci
               </Badge>
             </div>
@@ -401,7 +411,7 @@ onMounted(fetchAll)
               {{ formatIdr(overview.billing_summary.total) }}
             </CardTitle>
           </CardHeader>
-          <CardContent class="space-y-1.5 text-xs text-muted-foreground">
+          <CardContent class="flex flex-col gap-1.5 text-xs text-muted-foreground">
             <div class="flex items-center justify-between">
               <span>Paket Dasar</span>
               <span class="font-medium text-foreground tabular-nums">
@@ -410,7 +420,7 @@ onMounted(fetchAll)
             </div>
             <p
               v-if="overview.subscription?.is_grandfathered && overview.subscription.current_catalog_price"
-              class="text-[11px] text-emerald-700 tabular-nums"
+              class="text-[11px] text-primary tabular-nums"
             >
               Harga katalog saat ini {{ formatIdr(overview.subscription.current_catalog_price) }} — tarif lama Anda tetap terjaga.
             </p>
@@ -431,9 +441,9 @@ onMounted(fetchAll)
 
         <Card>
           <CardHeader class="pb-2">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-2">
               <CardDescription class="text-xs font-medium">Hak Akses Modul</CardDescription>
-              <ShieldCheck class="size-4 text-primary" />
+              <HugeiconsIcon :icon="Shield01Icon" class="size-4 text-primary" aria-hidden="true" />
             </div>
             <CardTitle class="text-2xl font-bold tracking-tight tabular-nums">
               {{ overview.modules_summary.entitled_count }}
@@ -442,13 +452,13 @@ onMounted(fetchAll)
               </span>
             </CardTitle>
           </CardHeader>
-          <CardContent class="space-y-1.5 text-xs text-muted-foreground">
+          <CardContent class="flex flex-col gap-2 text-xs text-muted-foreground">
             <p>
               Hak akses modul ditentukan dari kombinasi paket aktif, paket industri, add-on, dan override operator.
             </p>
-            <div class="pt-1">
-              <Button size="sm" variant="outline" class="h-7 text-xs" @click="fetchAll">
-                <RefreshCw class="mr-1.5 size-3" />
+            <div>
+              <Button size="sm" variant="outline" @click="fetchCore">
+                <HugeiconsIcon :icon="RefreshIcon" data-icon="inline-start" aria-hidden="true" />
                 Segarkan Status
               </Button>
             </div>
@@ -465,27 +475,23 @@ onMounted(fetchAll)
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <div
               v-for="item in overview.usage"
               :key="item.key"
-              class="rounded-lg border p-3.5 space-y-2"
-              :class="item.is_exceeded ? 'border-rose-300 bg-rose-50/40' : ''"
+              :class="
+                cn(
+                  'flex flex-col gap-2 rounded-lg border p-3.5',
+                  item.is_exceeded && 'border-destructive/50 bg-destructive/5',
+                )
+              "
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-medium text-muted-foreground">{{ item.label }}</span>
-                <Badge
-                  v-if="item.is_unlimited"
-                  variant="secondary"
-                  class="text-[10px] font-medium"
-                >
+                <Badge v-if="item.is_unlimited" variant="secondary" class="text-[10px] font-medium">
                   Unlimited
                 </Badge>
-                <Badge
-                  v-else-if="item.is_exceeded"
-                  variant="destructive"
-                  class="text-[10px]"
-                >
+                <Badge v-else-if="item.is_exceeded" variant="destructive" class="text-[10px]">
                   Melebihi
                 </Badge>
               </div>
@@ -497,18 +503,16 @@ onMounted(fetchAll)
               </div>
               <div v-if="!item.is_unlimited" class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  class="h-full rounded-full transition-all"
                   :class="
-                    item.is_exceeded
-                      ? 'bg-rose-500'
-                      : item.percentage >= 85
-                        ? 'bg-amber-500'
-                        : 'bg-primary'
+                    cn(
+                      'h-full rounded-full transition-all',
+                      item.is_exceeded ? 'bg-destructive' : 'bg-primary',
+                    )
                   "
                   :style="{ width: `${Math.min(100, item.percentage)}%` }"
                 />
               </div>
-              <p v-if="item.extra_limit > 0" class="text-[11px] text-emerald-700 tabular-nums">
+              <p v-if="item.extra_limit > 0" class="text-[11px] text-primary tabular-nums">
                 Termasuk +{{ item.extra_limit.toLocaleString('id-ID') }} dari add-on
               </p>
             </div>
@@ -516,46 +520,73 @@ onMounted(fetchAll)
         </CardContent>
       </Card>
 
-      <!-- Catalog: Plans / Industry Packages / Addons -->
-      <Card v-if="catalog">
+      <!-- Lower Section Sub-Tabs (Compact & Lazy Modules) -->
+      <Tabs v-model="activeSection">
+        <TabsList class="flex w-fit flex-wrap gap-1">
+          <TabsTrigger value="catalog" class="gap-1.5">
+            <HugeiconsIcon :icon="SparklesIcon" class="size-4" aria-hidden="true" />
+            Katalog Paket &amp; Add-on
+          </TabsTrigger>
+          <TabsTrigger value="modules" class="gap-1.5">
+            <HugeiconsIcon :icon="Layers01Icon" class="size-4" aria-hidden="true" />
+            Akses Modul ({{ overview.modules_summary.entitled_count }}/{{ overview.modules_summary.total_count }})
+          </TabsTrigger>
+          <TabsTrigger value="requests" class="gap-1.5">
+            <HugeiconsIcon :icon="Clock01Icon" class="size-4" aria-hidden="true" />
+            Riwayat Pengajuan ({{ requests.length }})
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      <!-- Sub-Tab 1: Catalog -->
+      <Card v-if="activeSection === 'catalog' && catalog">
         <CardHeader class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle class="text-base font-semibold">Katalog Paket & Tambahan</CardTitle>
+          <div class="flex flex-col gap-1">
+            <CardTitle class="text-base font-semibold">Katalog Paket &amp; Tambahan</CardTitle>
             <CardDescription>
-              Ajukan upgrade/downgrade paket, paket vertikal industri, atau add-on kuota & modul.
+              Ajukan upgrade/downgrade paket, paket vertikal industri, atau add-on kuota &amp; modul.
             </CardDescription>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
-              <button
-                type="button"
-                class="rounded-md px-3 py-1.5 font-medium transition-colors"
-                :class="selectedCycle === 'monthly' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'"
-                @click="selectedCycle = 'monthly'"
-              >
-                Bulanan
-              </button>
-              <button
-                type="button"
-                class="rounded-md px-3 py-1.5 font-medium transition-colors"
-                :class="selectedCycle === 'yearly' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'"
-                @click="selectedCycle = 'yearly'"
-              >
-                Tahunan
-              </button>
-            </div>
+          <div class="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+            <button
+              type="button"
+              :class="
+                cn(
+                  'rounded-md px-3 py-1.5 font-medium transition-colors',
+                  selectedCycle === 'monthly'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )
+              "
+              @click="selectedCycle = 'monthly'"
+            >
+              Bulanan
+            </button>
+            <button
+              type="button"
+              :class="
+                cn(
+                  'rounded-md px-3 py-1.5 font-medium transition-colors',
+                  selectedCycle === 'yearly'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )
+              "
+              @click="selectedCycle = 'yearly'"
+            >
+              Tahunan
+            </button>
           </div>
         </CardHeader>
 
-        <CardContent class="space-y-5">
-          <!-- Sub-tab switcher -->
+        <CardContent class="flex flex-col gap-5">
           <div class="flex flex-wrap gap-2 border-b pb-3">
             <Button
               size="sm"
               :variant="activeCatalogTab === 'plans' ? 'default' : 'outline'"
               @click="activeCatalogTab = 'plans'"
             >
-              <Sparkles class="mr-1.5 size-3.5" />
+              <HugeiconsIcon :icon="SparklesIcon" data-icon="inline-start" aria-hidden="true" />
               Paket Langganan ({{ catalog.plans.length }})
             </Button>
             <Button
@@ -563,7 +594,7 @@ onMounted(fetchAll)
               :variant="activeCatalogTab === 'packages' ? 'default' : 'outline'"
               @click="activeCatalogTab = 'packages'"
             >
-              <Building2 class="mr-1.5 size-3.5" />
+              <HugeiconsIcon :icon="Building03Icon" data-icon="inline-start" aria-hidden="true" />
               Paket Industri ({{ catalog.industry_packages.length }})
             </Button>
             <Button
@@ -571,7 +602,7 @@ onMounted(fetchAll)
               :variant="activeCatalogTab === 'addons' ? 'default' : 'outline'"
               @click="activeCatalogTab = 'addons'"
             >
-              <Package class="mr-1.5 size-3.5" />
+              <HugeiconsIcon :icon="PackageIcon" data-icon="inline-start" aria-hidden="true" />
               Add-on ({{ catalog.addons.length }})
             </Button>
           </div>
@@ -581,14 +612,18 @@ onMounted(fetchAll)
             <div
               v-for="plan in catalog.plans"
               :key="plan.id"
-              class="flex flex-col justify-between rounded-xl border p-4 transition-colors"
-              :class="plan.id === currentPlanId ? 'border-primary bg-primary/5' : 'bg-card'"
+              :class="
+                cn(
+                  'flex flex-col justify-between rounded-xl border p-4 transition-colors',
+                  plan.id === currentPlanId ? 'border-primary bg-primary/5' : 'bg-card',
+                )
+              "
             >
-              <div class="space-y-3">
+              <div class="flex flex-col gap-3">
                 <div class="flex items-start justify-between gap-2">
                   <div>
-                    <h3 class="font-semibold text-base">{{ plan.name }}</h3>
-                    <p class="text-xs text-muted-foreground mt-0.5">
+                    <h3 class="text-base font-semibold">{{ plan.name }}</h3>
+                    <p class="mt-0.5 text-xs text-muted-foreground">
                       {{ plan.description ?? 'Paket langganan Jeevan' }}
                     </p>
                   </div>
@@ -597,7 +632,7 @@ onMounted(fetchAll)
                   </Badge>
                 </div>
 
-                <div class="pt-1">
+                <div>
                   <span class="text-2xl font-bold tracking-tight tabular-nums">
                     {{ formatIdr(plan.prices[selectedCycle]?.price ?? 0) }}
                   </span>
@@ -606,7 +641,7 @@ onMounted(fetchAll)
                   </span>
                 </div>
 
-                <div class="space-y-1.5 border-t pt-3 text-xs">
+                <div class="flex flex-col gap-1.5 border-t pt-3 text-xs">
                   <div class="flex justify-between">
                     <span class="text-muted-foreground">Staf</span>
                     <span class="font-medium tabular-nums">{{ formatLimitValue(plan.limits.max_users) }}</span>
@@ -634,7 +669,7 @@ onMounted(fetchAll)
                 </div>
               </div>
 
-              <div class="mt-4 pt-3 border-t">
+              <div class="mt-4 border-t pt-3">
                 <Button
                   v-if="plan.id === currentPlanId && selectedCycle === currentBillingCycle"
                   variant="secondary"
@@ -650,8 +685,11 @@ onMounted(fetchAll)
                   :disabled="!canUpdate || hasPendingPlanChange"
                   @click="openPlanDialog(plan)"
                 >
-                  <ArrowDownRight v-if="plan.sort_order < currentPlanSortOrder" class="mr-1.5 size-4" />
-                  <ArrowUpRight v-else class="mr-1.5 size-4" />
+                  <HugeiconsIcon
+                    :icon="plan.sort_order < currentPlanSortOrder ? ArrowDownRight01Icon : ArrowUpRight01Icon"
+                    data-icon="inline-start"
+                    aria-hidden="true"
+                  />
                   {{
                     plan.id === currentPlanId
                       ? `Ubah ke ${selectedCycle === 'yearly' ? 'Tahunan' : 'Bulanan'}`
@@ -669,15 +707,17 @@ onMounted(fetchAll)
             <div
               v-for="pkg in catalog.industry_packages"
               :key="pkg.id"
-              class="flex flex-col justify-between rounded-xl border p-4"
-              :class="activePackageIds.has(pkg.id) ? 'border-emerald-300 bg-emerald-50/30' : ''"
+              :class="
+                cn(
+                  'flex flex-col justify-between rounded-xl border p-4',
+                  activePackageIds.has(pkg.id) && 'border-primary/40 bg-primary/5',
+                )
+              "
             >
-              <div class="space-y-2">
+              <div class="flex flex-col gap-2">
                 <div class="flex items-start justify-between gap-2">
-                  <h3 class="font-semibold text-sm">{{ pkg.name }}</h3>
-                  <Badge v-if="activePackageIds.has(pkg.id)" variant="outline" class="border-emerald-300 bg-emerald-50 text-emerald-700">
-                    Aktif
-                  </Badge>
+                  <h3 class="text-sm font-semibold">{{ pkg.name }}</h3>
+                  <Badge v-if="activePackageIds.has(pkg.id)" variant="default">Aktif</Badge>
                 </div>
                 <p class="text-xs text-muted-foreground">
                   {{ pkg.description ?? 'Paket modul vertikal sesuai jenis usaha.' }}
@@ -694,7 +734,7 @@ onMounted(fetchAll)
                   </Badge>
                 </div>
               </div>
-              <div class="mt-4 pt-3 border-t">
+              <div class="mt-4 border-t pt-3">
                 <Button
                   v-if="activePackageIds.has(pkg.id)"
                   variant="outline"
@@ -723,20 +763,22 @@ onMounted(fetchAll)
             <div
               v-for="addon in catalog.addons"
               :key="addon.id"
-              class="flex flex-col justify-between rounded-xl border p-4"
-              :class="activeAddonIds.has(addon.id) ? 'border-emerald-300 bg-emerald-50/30' : ''"
+              :class="
+                cn(
+                  'flex flex-col justify-between rounded-xl border p-4',
+                  activeAddonIds.has(addon.id) && 'border-primary/40 bg-primary/5',
+                )
+              "
             >
-              <div class="space-y-2">
+              <div class="flex flex-col gap-2">
                 <div class="flex items-start justify-between gap-2">
                   <div>
-                    <h3 class="font-semibold text-sm">{{ addon.name }}</h3>
+                    <h3 class="text-sm font-semibold">{{ addon.name }}</h3>
                     <Badge variant="secondary" class="mt-1 text-[10px]">
                       {{ addon.type === 'module' ? 'Modul' : addon.type === 'bundle' ? 'Paket Kuota' : 'Per Unit' }}
                     </Badge>
                   </div>
-                  <Badge v-if="activeAddonIds.has(addon.id)" variant="outline" class="border-emerald-300 bg-emerald-50 text-emerald-700">
-                    Aktif
-                  </Badge>
+                  <Badge v-if="activeAddonIds.has(addon.id)" variant="default">Aktif</Badge>
                 </div>
                 <p v-if="addon.description" class="text-xs text-muted-foreground">
                   {{ addon.description }}
@@ -748,7 +790,7 @@ onMounted(fetchAll)
                   </span>
                 </div>
               </div>
-              <div class="mt-4 pt-3 border-t flex gap-2">
+              <div class="mt-4 flex gap-2 border-t pt-3">
                 <Button
                   v-if="addon.type !== 'module' || !activeAddonIds.has(addon.id)"
                   size="sm"
@@ -774,13 +816,13 @@ onMounted(fetchAll)
         </CardContent>
       </Card>
 
-      <!-- Module Entitlements Matrix -->
-      <Card>
+      <!-- Sub-Tab 2: Module Entitlements Matrix (Lazy Loaded) -->
+      <Card v-else-if="activeSection === 'modules'">
         <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle class="text-base font-semibold flex items-center gap-2">
-              <Layers class="size-4 text-primary" />
-              Daftar Modul & Hak Akses
+          <div class="flex flex-col gap-1">
+            <CardTitle class="flex items-center gap-2 text-base font-semibold">
+              <HugeiconsIcon :icon="Layers01Icon" class="size-4 text-primary" aria-hidden="true" />
+              Daftar Modul &amp; Hak Akses
             </CardTitle>
             <CardDescription>
               Status akses modul merchant beserta sumber aktivasi (Paket, Paket Industri, atau Add-on).
@@ -789,53 +831,72 @@ onMounted(fetchAll)
           <div class="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
             <button
               type="button"
-              class="rounded-md px-2.5 py-1 font-medium"
-              :class="moduleFilter === 'all' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+              :class="
+                cn(
+                  'rounded-md px-2.5 py-1 font-medium',
+                  moduleFilter === 'all' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                )
+              "
               @click="moduleFilter = 'all'"
             >
               Semua ({{ modules.length }})
             </button>
             <button
               type="button"
-              class="rounded-md px-2.5 py-1 font-medium"
-              :class="moduleFilter === 'entitled' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+              :class="
+                cn(
+                  'rounded-md px-2.5 py-1 font-medium',
+                  moduleFilter === 'entitled' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                )
+              "
               @click="moduleFilter = 'entitled'"
             >
-              Aktif ({{ modules.filter(m => m.is_entitled).length }})
+              Aktif ({{ modules.filter((m) => m.is_entitled).length }})
             </button>
             <button
               type="button"
-              class="rounded-md px-2.5 py-1 font-medium"
-              :class="moduleFilter === 'locked' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+              :class="
+                cn(
+                  'rounded-md px-2.5 py-1 font-medium',
+                  moduleFilter === 'locked' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                )
+              "
               @click="moduleFilter = 'locked'"
             >
-              Terkunci ({{ modules.filter(m => !m.is_entitled).length }})
+              Terkunci ({{ modules.filter((m) => !m.is_entitled).length }})
             </button>
           </div>
         </CardHeader>
         <CardContent>
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div v-if="modulesLoading" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Skeleton v-for="i in 6" :key="i" class="h-20 rounded-lg" />
+          </div>
+
+          <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div
               v-for="mod in filteredModules"
               :key="mod.id"
-              class="flex items-start justify-between gap-3 rounded-lg border p-3"
-              :class="mod.is_entitled ? 'bg-card' : 'bg-muted/20 opacity-75'"
+              :class="
+                cn(
+                  'flex items-start justify-between gap-3 rounded-lg border p-3',
+                  mod.is_entitled ? 'bg-card' : 'bg-muted/20 opacity-75',
+                )
+              "
             >
-              <div class="space-y-1 min-w-0">
+              <div class="flex min-w-0 flex-col gap-1">
                 <div class="flex items-center gap-1.5">
-                  <CheckCircle2 v-if="mod.is_entitled" class="size-4 shrink-0 text-emerald-600" />
-                  <Lock v-else class="size-4 shrink-0 text-muted-foreground" />
-                  <span class="font-medium text-sm truncate">{{ mod.name }}</span>
+                  <HugeiconsIcon
+                    :icon="mod.is_entitled ? CheckmarkCircle02Icon : LockIcon"
+                    :class="cn('size-4 shrink-0', mod.is_entitled ? 'text-primary' : 'text-muted-foreground')"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate text-sm font-medium">{{ mod.name }}</span>
                 </div>
-                <p v-if="mod.description" class="text-xs text-muted-foreground line-clamp-2">
+                <p v-if="mod.description" class="line-clamp-2 text-xs text-muted-foreground">
                   {{ mod.description }}
                 </p>
               </div>
-              <Badge
-                v-if="mod.is_entitled"
-                variant="outline"
-                class="shrink-0 text-[10px] border-emerald-200 bg-emerald-50 text-emerald-700"
-              >
+              <Badge v-if="mod.is_entitled" variant="outline" class="shrink-0 text-[10px]">
                 {{ sourceLabel(mod.source) }}
               </Badge>
               <Badge v-else variant="secondary" class="shrink-0 text-[10px]">
@@ -846,8 +907,8 @@ onMounted(fetchAll)
         </CardContent>
       </Card>
 
-      <!-- Pending & Historical Requests Table -->
-      <Card>
+      <!-- Sub-Tab 3: Pending & Historical Requests Table -->
+      <Card v-else-if="activeSection === 'requests'">
         <CardHeader>
           <CardTitle class="text-base font-semibold">Riwayat Pengajuan Perubahan</CardTitle>
           <CardDescription>
@@ -855,12 +916,12 @@ onMounted(fetchAll)
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div
+          <SettingsPanelState
             v-if="requests.length === 0"
-            class="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground"
-          >
-            Belum ada pengajuan perubahan langganan.
-          </div>
+            kind="empty"
+            title="Belum Ada Pengajuan"
+            message="Belum ada pengajuan perubahan paket, paket industri, atau add-on pada merchant ini."
+          />
 
           <div v-else class="overflow-x-auto rounded-lg border">
             <Table>
@@ -879,26 +940,28 @@ onMounted(fetchAll)
                   <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                     {{ formatDate(req.created_at) }}
                   </TableCell>
-                  <TableCell class="space-y-1">
-                    <div class="font-medium text-sm">{{ requestSummaryLabel(req) }}</div>
-                    <div
-                      v-if="req.overage_warnings && req.overage_warnings.length > 0"
-                      class="flex items-center gap-1 text-xs text-amber-700"
-                    >
-                      <AlertTriangle class="size-3.5 shrink-0" />
-                      <span>
-                        {{ req.overage_warnings.length }} kuota melebihi batas paket tujuan (diteruskan ke operator)
-                      </span>
+                  <TableCell>
+                    <div class="flex flex-col gap-1">
+                      <div class="text-sm font-medium">{{ requestSummaryLabel(req) }}</div>
+                      <div
+                        v-if="req.overage_warnings && req.overage_warnings.length > 0"
+                        class="flex items-center gap-1 text-xs text-destructive"
+                      >
+                        <HugeiconsIcon :icon="Alert02Icon" class="size-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {{ req.overage_warnings.length }} kuota melebihi batas paket tujuan (diteruskan ke operator)
+                        </span>
+                      </div>
                     </div>
                   </TableCell>
-                  <TableCell class="text-right whitespace-nowrap font-medium tabular-nums">
+                  <TableCell class="whitespace-nowrap text-right font-medium tabular-nums">
                     {{ req.estimated_price !== null ? formatIdr(req.estimated_price) : '—' }}
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline" :class="requestStatusMeta(req.status).className">
+                    <Badge :variant="requestStatusMeta(req.status).variant">
                       {{ requestStatusMeta(req.status).label }}
                     </Badge>
-                    <p v-if="req.rejection_reason" class="mt-1 text-xs text-rose-600">
+                    <p v-if="req.rejection_reason" class="mt-1 text-xs text-destructive">
                       Alasan: {{ req.rejection_reason }}
                     </p>
                   </TableCell>
@@ -910,12 +973,12 @@ onMounted(fetchAll)
                       v-if="req.status === 'pending' && canUpdate"
                       size="sm"
                       variant="ghost"
-                      class="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      class="text-destructive hover:text-destructive"
                       :disabled="cancellingId === req.id"
                       @click="handleCancelRequest(req)"
                     >
-                      <Spinner v-if="cancellingId === req.id" class="mr-1.5 size-3.5" />
-                      <XCircle v-else class="mr-1.5 size-3.5" />
+                      <Spinner v-if="cancellingId === req.id" data-icon="inline-start" />
+                      <HugeiconsIcon v-else :icon="CancelCircleIcon" data-icon="inline-start" aria-hidden="true" />
                       Batalkan
                     </Button>
                     <span v-else class="text-xs text-muted-foreground">—</span>
@@ -932,7 +995,7 @@ onMounted(fetchAll)
       v-model:open="dialogOpen"
       :target="dialogTarget"
       :usage="overview?.usage ?? []"
-      @submitted="fetchAll"
+      @submitted="fetchCore"
     />
   </div>
 </template>

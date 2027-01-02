@@ -22,8 +22,11 @@ import {
   Tag,
   X,
 } from '@lucide/vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { Download04Icon } from '@hugeicons/core-free-icons'
 import { useCan } from '@/core/composables/useCan'
 import { normalizeError } from '@/lib/errors'
+import { excelImportService } from '@/components/excel-import/excel-import.service'
 import {
   priceListService,
   type PriceList,
@@ -45,6 +48,7 @@ const canUpdate = computed(() => can('product.update'))
 
 const loading = ref(false)
 const saving = ref(false)
+const exportingScoped = ref(false)
 const items = ref<PriceListMatrixItem[]>([])
 const meta = ref({ current_page: 1, per_page: 25, total: 0, last_page: 1 })
 const searchQuery = ref('')
@@ -139,6 +143,23 @@ function resetDrafts() {
   draftValues.value = { ...originalValues.value }
 }
 
+async function handleExportScoped() {
+  if (!props.priceList) return
+  exportingScoped.value = true
+  try {
+    const slug = (props.priceList.code || `pricelist-${props.priceList.id}`).toLowerCase()
+    await excelImportService.downloadExcel(
+      `/price-lists/import/export?price_list_id=${props.priceList.id}`,
+      `export-harga-${slug}.xlsx`,
+    )
+    toast.success(`File Excel untuk "${props.priceList.name}" berhasil diunduh.`)
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal mengunduh file Excel daftar harga.')
+  } finally {
+    exportingScoped.value = false
+  }
+}
+
 async function handleSave() {
   if (!props.priceList || dirtyEntries.value.length === 0) return
   saving.value = true
@@ -204,6 +225,18 @@ watch(onlyOverridden, () => {
               Isi nominal untuk menetapkan harga bulat khusus (min. 1 pcs).
             </DialogDescription>
           </div>
+          <Button
+            v-if="priceList"
+            type="button"
+            variant="outline"
+            size="sm"
+            class="h-8 text-xs gap-1.5 shrink-0"
+            :disabled="exportingScoped"
+            @click="handleExportScoped"
+          >
+            <HugeiconsIcon :icon="Download04Icon" class="size-3.5" />
+            {{ exportingScoped ? 'Mengunduh...' : 'Export Excel' }}
+          </Button>
         </div>
       </DialogHeader>
 

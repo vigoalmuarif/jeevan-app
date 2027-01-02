@@ -7,9 +7,10 @@ import type { DataTableFilterDef } from '@/core/types/data-table.types'
 import type { Product } from '@/core/types/product.types'
 import { productColumns } from '../../config/product-columns'
 import { productService } from '../../services/product.service'
+import { productImportService } from '../../services/product-import.service'
 import { normalizeError } from '@/lib/errors'
 import { toast } from 'vue-sonner'
-import { Add01Icon, PackageIcon } from '@hugeicons/core-free-icons'
+import { Add01Icon, Download04Icon, PackageIcon, Upload04Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -30,6 +31,7 @@ const selectedProductForDetail = ref<Product>()
 const showDetail = ref(false)
 const showArchive = ref(false)
 const savingArchive = ref(false)
+const exportingCatalog = ref(false)
 const filters: DataTableFilterDef[] = [
   { id: 'type', label: 'Jenis', value: typeFilter, format: (value) => value === 'service' ? 'Jasa' : value === 'raw_material' ? 'Bahan baku' : 'Produk jadi' },
   { id: 'can_be_sold', label: 'Peruntukan', value: canBeSoldFilter, format: (value) => value === '0' ? 'Internal' : 'Dijual' },
@@ -56,10 +58,33 @@ const { table, refetch, loading, total, search, clearFilter, clearAllFilters, fa
   endpoint: '/products', columns, filters,
 })
 const formattedTotal = computed(() => new Intl.NumberFormat('id-ID').format(total.value))
+const hasActiveFilters = computed(() => Boolean(search.value?.trim() || typeFilter.value || canBeSoldFilter.value || statusFilter.value))
+const isEmptyCatalog = computed(() => !loading.value && !failedFetch.value && total.value === 0 && !hasActiveFilters.value)
 
 function openCreate() {
   if (!can('product.create')) return toast.warning('Anda tidak memiliki akses untuk menambah produk.')
   router.push({ name: 'products.create' })
+}
+function openImport() {
+  if (!can('product.create')) return toast.warning('Anda tidak memiliki akses untuk mengimpor produk.')
+  router.push({ name: 'products.import' })
+}
+async function handleExportCatalog() {
+  if (!can('product.view')) return toast.warning('Anda tidak memiliki akses untuk mengekspor katalog produk.')
+  exportingCatalog.value = true
+  try {
+    await productImportService.exportCatalog({
+      type: typeFilter.value || undefined,
+      can_be_sold: canBeSoldFilter.value || undefined,
+      is_active: statusFilter.value || undefined,
+      search: search.value || undefined,
+    })
+    toast.success('Katalog produk berhasil diekspor ke Excel.')
+  } catch (error) {
+    toast.error(normalizeError(error).message)
+  } finally {
+    exportingCatalog.value = false
+  }
 }
 async function archiveProduct() {
   if (!selectedProduct.value) return
@@ -85,7 +110,16 @@ async function archiveProduct() {
         <div class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><HugeiconsIcon :icon="PackageIcon" aria-hidden="true" /></div>
         <div class="flex flex-col gap-1"><h1 class="text-2xl font-semibold tracking-tight">Produk</h1><p class="text-sm text-muted-foreground">Kelola katalog, varian, satuan, harga referensi, dan pajak produk.</p></div>
       </div>
-      <div class="flex items-center justify-between gap-3 sm:justify-end"><p class="text-sm text-muted-foreground" aria-live="polite"><span class="font-medium text-foreground">{{ formattedTotal }}</span> produk</p><Button v-if="can('product.create')" @click="openCreate"><HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" />Produk Baru</Button></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+        <p class="text-sm text-muted-foreground" aria-live="polite"><span class="font-medium text-foreground">{{ formattedTotal }}</span> produk</p>
+        <Button v-if="can('product.view')" variant="outline" :disabled="exportingCatalog" @click="handleExportCatalog">
+          <Spinner v-if="exportingCatalog" data-icon="inline-start" />
+          <HugeiconsIcon v-else :icon="Download04Icon" data-icon="inline-start" />
+          {{ exportingCatalog ? 'Mengekspor…' : 'Export Excel' }}
+        </Button>
+        <Button v-if="can('product.create')" variant="outline" @click="openImport"><HugeiconsIcon :icon="Upload04Icon" data-icon="inline-start" />Import Excel</Button>
+        <Button v-if="can('product.create')" @click="openCreate"><HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" />Produk Baru</Button>
+      </div>
     </header>
 
     <DataTableToolbar v-model:search="search" :table="table" :filters="filters" :on-clear-filter="clearFilter" :on-clear-all="clearAllFilters" :refresh="refetch" :loading="loading">
@@ -97,8 +131,29 @@ async function archiveProduct() {
     </DataTableToolbar>
 
     <div v-if="failedFetch" class="rounded-lg border border-destructive/30 bg-destructive/5 p-5 text-sm"><p class="font-medium">Daftar produk gagal dimuat.</p><p class="mt-1 text-muted-foreground">Periksa koneksi atau hak akses, lalu coba lagi.</p><Button class="mt-3" variant="outline" size="sm" @click="refetch">Coba lagi</Button></div>
+    <div v-else-if="isEmptyCatalog" class="flex flex-col items-center justify-center gap-4 rounded-xl border border-dashed bg-card px-6 py-14 text-center">
+      <div class="flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+        <HugeiconsIcon :icon="PackageIcon" aria-hidden="true" />
+      </div>
+      <div class="flex max-w-md flex-col gap-1.5">
+        <h2 class="text-lg font-semibold tracking-tight">Katalog Produk Masih Kosong</h2>
+        <p class="text-sm text-muted-foreground">
+          Mulai dengan mengimpor ribuan produk, varian, satuan konversi, harga khusus, alokasi cabang, dan stok awal sekaligus lewat Excel, atau tambahkan produk satu per satu.
+        </p>
+      </div>
+      <div v-if="can('product.create')" class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+        <Button @click="openImport">
+          <HugeiconsIcon :icon="Upload04Icon" data-icon="inline-start" />
+          Import dari Excel
+        </Button>
+        <Button variant="outline" @click="openCreate">
+          <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" />
+          Tambah Produk Manual
+        </Button>
+      </div>
+    </div>
     <DataTable v-else :table="table" :loading="loading" />
-    <DataTablePagination :table="table" :total="total" />
+    <DataTablePagination v-if="!isEmptyCatalog" :table="table" :total="total" />
 
     <AlertDialog v-model:open="showArchive"><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Arsipkan produk?</AlertDialogTitle><AlertDialogDescription>Produk <span class="font-semibold text-foreground">{{ selectedProduct?.name }}</span> akan dinonaktifkan dan tidak muncul dalam pilihan produk aktif.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel :disabled="savingArchive">Batal</AlertDialogCancel><Button variant="destructive" :disabled="savingArchive" @click="archiveProduct"><Spinner v-if="savingArchive" />{{ savingArchive ? 'Mengarsipkan…' : 'Arsipkan Produk' }}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
 

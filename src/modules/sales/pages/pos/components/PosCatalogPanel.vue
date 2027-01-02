@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Button } from '@/components/ui/button'
+import PoweredByJeevan from '@/components/PoweredByJeevan.vue'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -643,6 +644,11 @@ defineExpose({ focusSearch })
           {{ loadingMoreCatalog ? 'Memuat...' : 'Muat Lebih Banyak' }}
         </Button>
       </div>
+    </div>
+
+    <!-- Subtle Platform Attribution -->
+    <div class="hidden sm:flex items-center justify-start pt-1 shrink-0">
+      <PoweredByJeevan variant="inline" align="left" class="opacity-70" />
     </div>
   </div>
 </template>

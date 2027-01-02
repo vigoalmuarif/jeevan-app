@@ -78,20 +78,11 @@
 
 <script setup lang="ts">
 import { ChevronsUpDown, Store } from "@lucide/vue";
-import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from "@/components/ui/item";
 const props = defineProps<{
   activeBranch: {
     name?: string;

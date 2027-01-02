@@ -46,7 +46,7 @@ function onFileChange(event: Event) {
 
 async function handleImport() {
   if (!selectedFile.value) {
-    errorMessage.value = 'Pilih file CSV terlebih dahulu.'
+    errorMessage.value = 'Pilih file Excel (.xlsx/.xls) atau CSV terlebih dahulu.'
     return
   }
 
@@ -54,7 +54,7 @@ async function handleImport() {
   errorMessage.value = ''
   try {
     const res = await stockOpnameService.importWorksheetCsv(props.opnameId, selectedFile.value)
-    toast.success(`${res.imported_items_count} item berhasil diimpor dari lembar kerja CSV.`)
+    toast.success(`${res.imported_items_count} item berhasil diimpor dari lembar kerja.`)
     open.value = false
     emit('imported', res.opname)
   } catch (err) {
@@ -71,22 +71,22 @@ async function handleImport() {
       <DialogHeader class="px-5 py-4 pr-10 border-b bg-muted/20 shrink-0">
         <DialogTitle class="flex items-center gap-2 text-base">
           <HugeiconsIcon :icon="Upload01Icon" class="size-4 text-primary" />
-          Import Lembar Kerja CSV
+          Import Lembar Kerja (Excel / CSV)
         </DialogTitle>
         <DialogDescription>
-          Unggah hasil hitung fisik untuk {{ documentNumber }}. Gunakan template dari tombol Export Lembar Kerja.
+          Unggah hasil hitung fisik (.xlsx, .xls, atau .csv) untuk {{ documentNumber }}. Gunakan template dari tombol Export Lembar Kerja.
         </DialogDescription>
       </DialogHeader>
 
       <div class="px-5 py-4 space-y-4">
         <Alert v-if="errorMessage" variant="destructive">
           <HugeiconsIcon :icon="Alert02Icon" class="size-4" />
-          <AlertTitle>Gagal Import CSV</AlertTitle>
+          <AlertTitle>Gagal Import Lembar Kerja</AlertTitle>
           <AlertDescription>{{ errorMessage }}</AlertDescription>
         </Alert>
 
         <div class="space-y-2">
-          <Input type="file" accept=".csv,text/csv" @change="onFileChange" />
+          <Input type="file" accept=".xlsx,.xls,.csv,text/csv" @change="onFileChange" />
           <p class="text-xs text-muted-foreground">
             Untuk produk ber-batch/kedaluwarsa, pastikan kolom <span class="font-medium">Tanggal Expired (YYYY-MM-DD)</span> terisi sesuai baris batch.
           </p>

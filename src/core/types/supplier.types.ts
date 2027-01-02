@@ -3,8 +3,6 @@
 /* GET — response dari backend                                                */
 /* -------------------------------------------------------------------------- */
 
-import type { Region } from "./region.types"
-
 /** Detail lengkap (GET /suppliers/{id}) — juga sumber data untuk form edit. */
 export interface Supplier {
   id: number

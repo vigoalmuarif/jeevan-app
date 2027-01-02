@@ -136,10 +136,13 @@ export const stockOpnameService = {
   },
 
   async exportWorksheetCsv(id: number, docNumber?: string): Promise<void> {
-    const response = await api.get(`/stock-opnames/${id}/export-worksheet`, { responseType: 'blob' })
+    const response = await api.get(`/stock-opnames/${id}/export-worksheet`, {
+      params: { format: 'xlsx' },
+      responseType: 'blob',
+    })
     triggerCsvDownload(
       response.data as Blob,
-      `lembar-kerja-opname-${docNumber ?? id}.csv`,
+      `lembar-kerja-opname-${docNumber ?? id}.xlsx`,
       response.headers['content-disposition'],
     )
   },
@@ -147,7 +150,7 @@ export const stockOpnameService = {
   async importWorksheetCsv(id: number, file: File): Promise<{ imported_items_count: number; opname: StockOpnameDetail }> {
     const formData = new FormData()
     formData.append('file', file)
-    const { data } = await api.post<{ data: { imported_items_count: number; opname: StockOpnameDetail } }>(`/stock-opnames/${id}/import-csv`, formData, {
+    const { data } = await api.post<{ data: { imported_items_count: number; opname: StockOpnameDetail } }>(`/stock-opnames/${id}/import-worksheet`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     return data.data

@@ -221,6 +221,7 @@ const freshForm = (): ProductDetailFormState => {
     track_stock: true,
     can_be_sold: !isRawMaterial,
     can_be_purchased: true,
+    send_to_kitchen: !isRawMaterial,
     is_taxable: false,
     tax_id: null,
     tax_rate: "",
@@ -254,6 +255,7 @@ function serializeEditSnapshot() {
     track_stock: form.value.type === "service" ? false : form.value.track_stock,
     can_be_sold: form.value.can_be_sold,
     can_be_purchased: form.value.can_be_purchased,
+    send_to_kitchen: form.value.send_to_kitchen,
     is_taxable: form.value.is_taxable,
     tax_id: form.value.is_taxable ? form.value.tax_id : null,
     tax_rate:
@@ -592,6 +594,7 @@ function hydrateEdit(product: Product) {
     track_stock: product.track_stock,
     can_be_sold: product.can_be_sold !== undefined ? product.can_be_sold : true,
     can_be_purchased: product.can_be_purchased !== undefined ? product.can_be_purchased : true,
+    send_to_kitchen: product.send_to_kitchen !== undefined ? product.send_to_kitchen : true,
     is_taxable: product.is_taxable,
     tax_id: product.tax_id ?? null,
     tax_rate:
@@ -676,6 +679,7 @@ async function submit(saveAndAddAnother = false) {
     track_stock: form.value.type === "service" ? false : form.value.track_stock,
     can_be_sold: form.value.can_be_sold,
     can_be_purchased: form.value.can_be_purchased,
+    send_to_kitchen: form.value.send_to_kitchen,
     is_taxable: form.value.is_taxable,
     tax_id: form.value.is_taxable ? form.value.tax_id : null,
     tax_rate: form.value.is_taxable

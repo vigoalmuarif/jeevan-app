@@ -7,7 +7,6 @@ import {
   QrCode,
   Receipt,
   RotateCcw,
-  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Tag,
@@ -125,14 +124,6 @@ export const salesMenu: MenuNode = {
       routeName: 'sales.qr_orders.index',
       module: 'table_management',
       permission: 'sales.pos.access',
-    },
-    {
-      key: 'sales.reports.kitchen_voids',
-      label: 'Audit Void Dapur',
-      icon: ShieldAlert,
-      routeName: 'sales.reports.kitchen_voids.index',
-      module: 'kitchen_display',
-      permission: 'sales.view',
     },
   ],
 }

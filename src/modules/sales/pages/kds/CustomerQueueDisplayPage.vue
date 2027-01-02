@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useColorMode } from '@vueuse/core'
 import { useLoadingStore } from '@/core/stores/loading.store'
+import { useMerchantStore } from '@/core/stores/merchant.store'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -27,9 +28,12 @@ import {
 } from '@lucide/vue'
 import { salesService } from '../../services/sales.service'
 import type { PosBranchOption, QueueBoardEntry } from '../../types/sales.types'
+import MerchantLogo from '@/components/MerchantLogo.vue'
+import PoweredByJeevan from '@/components/PoweredByJeevan.vue'
 
 const route = useRoute()
 const loadingStore = useLoadingStore()
+const merchantStore = useMerchantStore()
 const colorMode = useColorMode({ disableTransition: false })
 const isDarkMode = computed(() => colorMode.value === 'dark')
 
@@ -207,19 +211,21 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden select-none">
+  <div class="relative h-screen w-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden select-none">
     <!-- Minimalist Hospitality Header -->
     <header class="h-18 px-8 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-900 flex items-center justify-between gap-4 shrink-0">
       <div class="flex items-center gap-3.5 min-w-0">
-        <div class="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-          <BellRing class="w-5 h-5" />
-        </div>
-        <div class="min-w-0">
-          <h1 class="text-lg font-semibold tracking-tight leading-none text-zinc-950 dark:text-zinc-50 truncate">
-            {{ branchName || 'Status Antrian Pesanan' }}
+        <MerchantLogo
+          :src="merchantStore.merchant?.logo"
+          :name="merchantStore.merchant?.name"
+          size="lg"
+        />
+        <div class="flex flex-col justify-center min-w-0">
+          <h1 class="text-lg font-semibold tracking-tight leading-tight text-zinc-950 dark:text-zinc-50 truncate">
+            {{ merchantStore.merchant?.name || branchName || 'Antrian Pesanan' }}
           </h1>
-          <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 capitalize">
-            {{ liveDate }}
+          <p class="text-xs font-medium leading-none text-zinc-500 dark:text-zinc-400 mt-1">
+            Antrian Pesanan
           </p>
         </div>
       </div>
@@ -241,9 +247,14 @@ onUnmounted(() => {
           </SelectContent>
         </Select>
 
-        <span class="text-2xl sm:text-3xl font-bold tabular-nums tracking-tight text-zinc-900 dark:text-zinc-100 px-2">
-          {{ liveTime }}
-        </span>
+        <div class="flex flex-col items-end px-2 leading-none">
+          <span class="text-xl sm:text-2xl font-bold tabular-nums tracking-tight text-zinc-900 dark:text-zinc-100">
+            {{ liveTime }}
+          </span>
+          <span class="text-[11px] text-zinc-500 dark:text-zinc-400 capitalize mt-1">
+            {{ liveDate }}
+          </span>
+        </div>
 
         <div class="flex items-center gap-0.5">
           <Button
@@ -394,5 +405,11 @@ onUnmounted(() => {
         </div>
       </section>
     </main>
+
+    <!-- Floating Quiet Attribution Pill -->
+    <PoweredByJeevan
+      variant="pill"
+      class="pointer-events-none absolute bottom-4 right-6 z-20"
+    />
   </div>
 </template>

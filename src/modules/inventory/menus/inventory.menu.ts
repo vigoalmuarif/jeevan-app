@@ -1,6 +1,5 @@
 import {
   ArrowRightLeft,
-  BookOpen,
   Boxes,
   CalendarClock,
   ClipboardCheck,
@@ -36,13 +35,6 @@ export const inventoryMenu: MenuNode = {
       label: 'Mutasi Stok',
       icon: History,
       routeName: 'inventory.stock-mutations.index',
-      permission: 'inventory.movement.view',
-    },
-    {
-      key: 'inventory.stock-card',
-      label: 'Kartu Stok',
-      icon: BookOpen,
-      routeName: 'inventory.stock-card.index',
       permission: 'inventory.movement.view',
     },
     {

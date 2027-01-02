@@ -23,7 +23,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { computed, onMounted, ref } from "vue";
 import { Switch } from "@/components/ui/switch";
-import { watch } from "vue";
 import { Textarea } from "@/components/ui/textarea";
 import ServerComboBox from "@/components/server-combobox/ServerComboBox.vue";
 import { VisuallyHidden } from "reka-ui";
@@ -76,13 +75,6 @@ const initialRegion = ref({
 });
 
 const supplier = ref<SupplierPayload>({ ...initialSupplier });
-
-function resetForm() {
-  supplier.value = { ...initialSupplier };
-  loading.value = false;
-  errors.value = {};
-  generalError.value = "";
-}
 
 async function handleSubmit() {
   loading.value = true;

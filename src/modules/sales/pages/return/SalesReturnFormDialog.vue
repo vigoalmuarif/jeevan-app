@@ -24,6 +24,8 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ArrowLeftRight, Banknote, Loader2, Plus, RotateCcw, Search, Trash2 } from '@lucide/vue'
+import { reasonCodeService } from '@/modules/settings/services/reason-code.service'
+import type { ReasonCodeItem } from '@/modules/settings/types/reason-code.types'
 import { salesService } from '../../services/sales.service'
 import type {
   PosCatalogItem,
@@ -84,8 +86,29 @@ const refundMethod = ref<SalesPaymentMethod>('cash')
 const returnFee = ref<number>(0)
 const returnFeeBearer = ref<ReturnFeeBearer>('customer')
 const reason = ref('')
+const masterReturnReasons = ref<ReasonCodeItem[]>([])
 const submitting = ref(false)
 const errorMessage = ref('')
+
+async function loadMasterReturnReasons() {
+  if (masterReturnReasons.value.length > 0) return
+  try {
+    masterReturnReasons.value = await reasonCodeService.options('sales_return')
+  } catch {
+    masterReturnReasons.value = []
+  }
+}
+
+function applyMasterReturnReason(item: ReasonCodeItem) {
+  reason.value = `[${item.code}] ${item.name}`
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) void loadMasterReturnReasons()
+  },
+)
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let catalogSearchTimer: ReturnType<typeof setTimeout> | null = null
@@ -729,6 +752,20 @@ async function handleSubmit() {
 
           <div class="space-y-1.5">
             <Label for="sales-return-reason" class="text-xs">Alasan Retur</Label>
+            <div v-if="masterReturnReasons.length > 0" class="flex flex-wrap gap-1.5 pb-0.5">
+              <Button
+                v-for="rc in masterReturnReasons"
+                :key="rc.id"
+                type="button"
+                variant="outline"
+                size="sm"
+                class="h-6 rounded-full px-2 text-[11px]"
+                :disabled="submitting"
+                @click="applyMasterReturnReason(rc)"
+              >
+                {{ rc.name }}
+              </Button>
+            </div>
             <Textarea
               id="sales-return-reason"
               v-model="reason"

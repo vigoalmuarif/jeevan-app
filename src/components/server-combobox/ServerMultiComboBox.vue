@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="TOption extends Record<string, unknown>">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { Check, ChevronsUpDown, Loader2, SearchIcon, X } from "@lucide/vue";
 import type { HTMLAttributes } from "vue";
 import { Badge } from "@/components/ui/badge";
@@ -91,7 +91,7 @@ const {
 } = useServerCombobox(comboboxOptions);
 
 const open = ref(false);
-const knownOptions = ref<Map<string, TOption>>(new Map());
+const knownOptions = shallowRef<Map<string, TOption>>(new Map());
 
 watch(
   () => props.initialOptions,

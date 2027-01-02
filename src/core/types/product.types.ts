@@ -128,6 +128,7 @@ export interface Product {
     track_stock: boolean
     can_be_sold: boolean
     can_be_purchased?: boolean
+    send_to_kitchen?: boolean
     can_change_type?: boolean
     type_lock_reason?: string | null
     can_edit_unit_conversion?: boolean

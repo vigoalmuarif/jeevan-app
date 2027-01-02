@@ -100,8 +100,8 @@ export const cashierShiftColumns = (
     }),
 
     actionColumn<CashierShift>(DataTableCashierShiftAction, {
-      onMovement: (payload) => action.onMovement(payload),
-      onClose: (shift) => action.onClose(shift),
+      onMovement: (payload: any) => action.onMovement(payload),
+      onClose: (shift: CashierShift) => action.onClose(shift),
     }),
   ]
 }

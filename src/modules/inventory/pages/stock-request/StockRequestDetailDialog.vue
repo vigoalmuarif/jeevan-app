@@ -10,6 +10,7 @@ import {
   TruckDeliveryIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
+import { openBackendPdf } from '@/core/printing/pdf-download'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -402,6 +403,15 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;')
 }
 
+function printRequestPdf() {
+  if (!detail.value) return
+  void openBackendPdf(`/stock-requests/${detail.value.id}/pdf`, {
+    filename: `${detail.value.document_number}.pdf`,
+  })
+}
+
+// Legacy browser print fallback retained for reference
+void printSlip
 function printSlip() {
   if (!detail.value) return
   const d = detail.value
@@ -534,10 +544,10 @@ function printSlip() {
             variant="outline"
             size="sm"
             class="h-8 gap-1.5 text-xs"
-            @click="printSlip"
+            @click="printRequestPdf"
           >
             <HugeiconsIcon :icon="PrinterIcon" class="size-3.5" />
-            Cetak Slip
+            Cetak PDF
           </Button>
         </div>
       </DialogHeader>

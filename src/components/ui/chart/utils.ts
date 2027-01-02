@@ -3,10 +3,20 @@ import { isClient } from '@vueuse/core'
 import { useId } from 'reka-ui'
 import { h, render } from 'vue'
 
-// Simple cache using a Map to store serialized object keys
+// Bounded cache to prevent unbounded memory growth across filter changes
+const MAX_CACHE_ENTRIES = 200
 const cache = new Map<string, string>()
 
-// Convert object to a consistent string key
+function setCache(key: string, value: string): void {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey)
+    }
+  }
+  cache.set(key, value)
+}
+
 function serializeKey(key: Record<string, any>): string {
   return JSON.stringify(key, Object.keys(key).sort())
 }
@@ -24,10 +34,8 @@ export function componentToString<P>(config: ChartConfig, component: Constructor
   if (!isClient)
     return
 
-  // This function will be called once during mount lifecycle
   const id = useId()
 
-  // https://unovis.dev/docs/auxiliary/Crosshair#component-props
   return (_data: any, x: number | Date) => {
     const data = 'data' in _data ? _data.data : _data
     const serializedKey = `${id}-${serializeKey(data)}`
@@ -38,7 +46,7 @@ export function componentToString<P>(config: ChartConfig, component: Constructor
     const vnode = h<unknown>(component, { ...props, payload: data, config, x })
     const div = document.createElement('div')
     render(vnode, div)
-    cache.set(serializedKey, div.innerHTML)
+    setCache(serializedKey, div.innerHTML)
     return div.innerHTML
   }
 }

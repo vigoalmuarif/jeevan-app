@@ -57,6 +57,7 @@ export interface CartLine {
   pricing_source?: string
   course_number?: number
   is_held_for_kitchen?: boolean
+  send_to_kitchen?: boolean
   sent_to_kitchen_qty?: number
   available_units: PosCatalogItem['units']
   available_modifier_groups?: PosModifierGroup[]

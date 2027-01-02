@@ -35,7 +35,6 @@ import Spinner from "@/components/ui/spinner/Spinner.vue";
 
 const { can } = useCan();
 
-const createdBySystemFilter = ref<string>();
 const statusFilter = ref<string>(); // '1' = aktif, '0' = nonaktif
 const selectedBrand = ref<Brand>();
 const showFormDialog = ref(false);
@@ -92,7 +91,7 @@ const handleDelete = async () => {
     refetch();
   } catch (err) {
     const error = normalizeError(err);
-    toast.error(`error.message`);
+    toast.error(error.message);
   } finally {
     deleteLoading.value = false;
   }

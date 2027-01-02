@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { openBackendPdf } from '@/core/printing/pdf-download'
 import {
   ArrowRight,
   Ban,
@@ -308,6 +309,16 @@ function getItemDisplayName(item: StockTransferItem): string {
   return `${item.product_name ?? 'Produk'}${variant}`
 }
 
+function printSuratJalanPdf() {
+  const doc = transfer.value
+  if (!doc) return
+  void openBackendPdf(`/stock-transfers/${doc.id}/pdf`, {
+    filename: `${doc.document_number}.pdf`,
+  })
+}
+
+// Legacy browser print fallback retained for reference
+void printSuratJalan
 function printSuratJalan() {
   const doc = transfer.value
   if (!doc) return
@@ -470,14 +481,14 @@ function printSuratJalan() {
           </div>
 
           <Button
-            v-if="transfer && transfer.status !== 'draft'"
+            v-if="transfer"
             type="button"
             variant="outline"
             size="sm"
-            @click="printSuratJalan"
+            @click="printSuratJalanPdf"
           >
             <Printer class="mr-2 size-4" />
-            Cetak Surat Jalan
+            Cetak PDF Surat Jalan
           </Button>
         </div>
       </DialogHeader>

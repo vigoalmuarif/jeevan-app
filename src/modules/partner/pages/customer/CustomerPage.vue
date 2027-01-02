@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Add01Icon, Alert02Icon, UserMultipleIcon } from '@hugeicons/core-free-icons'
+import { Add01Icon, Alert02Icon, Download04Icon, Upload04Icon, UserMultipleIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -35,12 +35,16 @@ import { customerColumns } from '../../config/customer-columns'
 import CustomerFormDialog from './CustomerFormDialog.vue'
 import CustomerDetailDialog from './CustomerDetailDialog.vue'
 import { customerService } from '../../services/customer.service'
+import ExcelImportDialog from '@/components/excel-import/ExcelImportDialog.vue'
+import { excelImportService } from '@/components/excel-import/excel-import.service'
 
 const { can } = useCan()
 const showFormDialog = ref(false)
 const showDetailDialog = ref(false)
 const showDeleteDialog = ref(false)
 const deleteLoading = ref(false)
+const showImportDialog = ref(false)
+const exportingCustomers = ref(false)
 const selectedCustomer = ref<CustomerListItem>()
 const statusFilter = ref<string>()
 const filters: DataTableFilterDef[] = [
@@ -85,6 +89,25 @@ const startCreate = () => {
   showFormDialog.value = true
 }
 
+const handleExportCustomers = async () => {
+  exportingCustomers.value = true
+  try {
+    await excelImportService.downloadExcel(
+      '/partner/customers/import/export',
+      'data-pelanggan.xlsx',
+      {
+        is_active: statusFilter.value || undefined,
+        search: search.value || undefined,
+      },
+    )
+    toast.success('Data pelanggan berhasil diekspor ke Excel.')
+  } catch (error) {
+    toast.error(normalizeError(error).message)
+  } finally {
+    exportingCustomers.value = false
+  }
+}
+
 const onCustomerSaved = async (result: { type: 'created' | 'updated'; customer: CustomerListItem }) => {
   toast.success(`Customer ${result.customer.name} berhasil ${result.type === 'created' ? 'ditambahkan' : 'diperbarui'}.`)
   await refetch()
@@ -119,10 +142,28 @@ const handleDelete = async () => {
           <p class="text-sm text-muted-foreground">Kelola data customer, informasi kontak, dan ketentuan pembayaran.</p>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-3 sm:justify-end">
+      <div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
         <p class="text-sm text-muted-foreground" aria-live="polite">
           <span class="font-medium text-foreground">{{ formattedTotal }}</span> customer
         </p>
+        <Button
+          v-if="can('partner.customer.view')"
+          variant="outline"
+          :disabled="exportingCustomers"
+          @click="handleExportCustomers"
+        >
+          <Spinner v-if="exportingCustomers" data-icon="inline-start" />
+          <HugeiconsIcon v-else :icon="Download04Icon" data-icon="inline-start" />
+          {{ exportingCustomers ? 'Mengekspor…' : 'Export Excel' }}
+        </Button>
+        <Button
+          v-if="can('partner.customer.create')"
+          variant="outline"
+          @click="showImportDialog = true"
+        >
+          <HugeiconsIcon :icon="Upload04Icon" data-icon="inline-start" />
+          Import Excel
+        </Button>
         <Button v-if="can('partner.customer.create')" @click="startCreate">
           <HugeiconsIcon :icon="Add01Icon" data-icon="inline-start" />
           Tambah customer
@@ -174,6 +215,45 @@ const handleDelete = async () => {
       @saved="onCustomerSaved"
     />
     <CustomerDetailDialog v-model:open="showDetailDialog" :selected-customer="selectedCustomer" />
+
+    <ExcelImportDialog
+      v-model:open="showImportDialog"
+      title="Import Pelanggan & Member (Excel)"
+      description="Tambahkan atau perbarui data pelanggan, kontak, grup pelanggan, dan limit kredit sekaligus."
+      template-url="/partner/customers/import/template"
+      template-filename="template-import-pelanggan.xlsx"
+      export-url="/partner/customers/import/export"
+      export-filename="data-pelanggan.xlsx"
+      preview-url="/partner/customers/import/preview"
+      import-url="/partner/customers/import"
+      :modes="[
+        {
+          value: 'create_only',
+          label: 'Tambah Pelanggan Baru Saja',
+          description: 'Menolak kode pelanggan yang sudah terdaftar.',
+        },
+        {
+          value: 'upsert_by_code',
+          label: 'Tambah Baru & Perbarui via Kode',
+          description: 'Membuat pelanggan baru sekaligus memperbarui data berdasarkan kode.',
+          disabled: !can('partner.customer.update'),
+        },
+      ]"
+      :toggles="[
+        {
+          key: 'auto_create_groups',
+          label: 'Buat otomatis Grup Pelanggan baru jika belum terdaftar',
+          description: 'Jika nonaktif, nama grup pelanggan yang belum ada akan ditandai error.',
+          defaultValue: false,
+        },
+      ]"
+      :summary-fields="[
+        { key: 'new_records', label: 'Pelanggan Baru' },
+        { key: 'updated_records', label: 'Pelanggan Diperbarui' },
+        { key: 'auto_created_groups', label: 'Grup Baru Dibuat' },
+      ]"
+      @imported="refetch()"
+    />
 
     <AlertDialog v-model:open="showDeleteDialog">
       <AlertDialogContent>

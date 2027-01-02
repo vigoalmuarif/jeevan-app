@@ -11,7 +11,8 @@ const props = withDefaults(defineProps<{
   nameKey?: string
   labelKey?: string
   labelFormatter?: (d: number | Date) => string
-  payload?: Record<string, any>
+  valueFormatter?: (value: unknown, key: string) => string
+  payload?: Record<string, unknown>
   config?: ChartConfig
   class?: HTMLAttributes['class']
   color?: string
@@ -22,14 +23,10 @@ const props = withDefaults(defineProps<{
   indicator: 'dot',
 })
 
-// TODO: currently we use `createElement` and `render` to render the
-// const chartContext = useChart(null)
-
 const payload = computed(() => {
   return Object.entries(props.payload).map(([key, value]) => {
-    // const key = `${props.nameKey || item.name || item.dataKey || "value"}`
     const itemConfig = props.config[key]
-    const indicatorColor = props.config[key]?.color ?? props.payload.fill
+    const indicatorColor = props.config[key]?.color ?? (typeof props.payload.fill === 'string' ? props.payload.fill : undefined)
 
     return { key, value, itemConfig, indicatorColor }
   }).filter(i => i.itemConfig)
@@ -44,17 +41,27 @@ const tooltipLabel = computed(() => {
   }
   return props.labelKey ? props.config[props.labelKey]?.label || props.payload[props.labelKey] : props.x
 })
+
+function formatValue(value: unknown, key: string): string {
+  if (props.valueFormatter) {
+    return props.valueFormatter(value, key)
+  }
+  if (typeof value === 'number') {
+    return value.toLocaleString('id-ID')
+  }
+  return String(value ?? '')
+}
 </script>
 
 <template>
   <div
     :class="cn(
-      'border-border/50 bg-background gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs shadow-xl grid min-w-32 items-start',
+      'border-border/60 bg-background gap-1.5 rounded-lg border px-3 py-2 text-xs shadow-lg grid min-w-36 items-start',
       props.class,
     )"
   >
     <slot>
-      <div v-if="!nestLabel && tooltipLabel" class="font-medium">
+      <div v-if="!nestLabel && tooltipLabel" class="font-medium text-foreground">
         {{ tooltipLabel }}
       </div>
       <div class="grid gap-1.5">
@@ -85,17 +92,17 @@ const tooltipLabel = computed(() => {
             />
           </template>
 
-          <div :class="cn('flex flex-1 justify-between leading-none', nestLabel ? 'items-end' : 'items-center')">
-            <div class="grid gap-1.5">
+          <div :class="cn('flex flex-1 justify-between gap-4 leading-none', nestLabel ? 'items-end' : 'items-center')">
+            <div class="grid gap-1">
               <div v-if="nestLabel" class="font-medium">
                 {{ tooltipLabel }}
               </div>
               <span class="text-muted-foreground">
-                {{ itemConfig?.label || value }}
+                {{ itemConfig?.label || key }}
               </span>
             </div>
-            <span v-if="value" class="text-foreground font-mono font-medium tabular-nums">
-              {{ value.toLocaleString() }}
+            <span v-if="value !== undefined && value !== null" class="text-foreground font-sans font-medium tabular-nums">
+              {{ formatValue(value, key) }}
             </span>
           </div>
         </div>

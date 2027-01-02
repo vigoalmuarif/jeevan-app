@@ -6,6 +6,7 @@ import { operationalMenu } from '@/modules/operational/config/operational.menu'
 import { partnerMenu } from '@/modules/partner/config/partner.menu'
 import { inventoryMenu } from '@/modules/inventory/menus/inventory.menu'
 import { financeMenu } from '@/modules/finance/menus/finance.menu'
+import { reportMenu } from '@/modules/report/menus/report.menu'
 import { teamMenu } from '@/modules/team/config/team.menu'
 import {
   salesDeviceMenuItem,
@@ -54,6 +55,7 @@ export const appMenuSections: MenuSection[] = [
       purchaseMenu,
       inventoryMenu,
       financeMenu,
+      reportMenu,
     ],
   },
   {

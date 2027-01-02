@@ -17,6 +17,10 @@ export const useLoadingStore = defineStore("app", () => {
   const appReady = ref(false);
 
   return {
+    isLoading,
+    message,
+    show,
+    hide,
     appReady,
   };
 });

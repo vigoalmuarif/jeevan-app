@@ -59,7 +59,7 @@ const columnsAlt = branchColumns({
     selectedBranch.value = branch;
     showDeleteDialog.value = true;
   },
-  onEdit: (branch) => {
+  onEdit: () => {
     // RouterLink di menu aksi mengarahkan langsung ke halaman edit
   },
   onViewDetail: (branch) => {

@@ -41,6 +41,14 @@ export interface PosDeviceItem {
   revoked_by_user: { id: number; name: string } | null
   revoke_reason: string | null
   notes: string | null
+  customer_display?: {
+    id: number
+    name: string
+    status: string
+    paired_at: string | null
+    last_seen_at: string | null
+    device_meta: PosDeviceFingerprintMeta | null
+  } | null
   events?: PosDeviceEventItem[]
   created_at: string | null
   updated_at: string | null

@@ -17,8 +17,13 @@ import {
   SlidersHorizontal,
   Tag,
 } from '@lucide/vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
+import { Download04Icon, Upload04Icon } from '@hugeicons/core-free-icons'
 import { useCan } from '@/core/composables/useCan'
 import { normalizeError } from '@/lib/errors'
+import ExcelImportDialog from '@/components/excel-import/ExcelImportDialog.vue'
+import { excelImportService } from '@/components/excel-import/excel-import.service'
+import type { ExcelImportSummaryField } from '@/components/excel-import/excel-import.types'
 import { priceListService, type PriceList } from '../../services/price-list.service'
 import PriceListFormDialog from './PriceListFormDialog.vue'
 import PriceListItemsDialog from './PriceListItemsDialog.vue'
@@ -33,6 +38,27 @@ const editingItem = ref<PriceList | null>(null)
 const itemsDialogOpen = ref(false)
 const activeMatrixPriceList = ref<PriceList | null>(null)
 const busyId = ref<number | null>(null)
+const importDialogOpen = ref(false)
+const exportingExcel = ref(false)
+
+const priceSummaryFields: ExcelImportSummaryField[] = [
+  { key: 'total_rows', label: 'Total Baris' },
+  { key: 'base_prices_updated', label: 'Harga Dasar Diubah' },
+  { key: 'new_records', label: 'Aturan Baru' },
+  { key: 'updated_records', label: 'Aturan Diubah' },
+]
+
+async function handleExportExcel() {
+  exportingExcel.value = true
+  try {
+    await excelImportService.downloadExcel('/price-lists/import/export', 'export-harga-massal.xlsx')
+    toast.success('File export daftar harga (.xlsx) berhasil diunduh.')
+  } catch (err) {
+    toast.error(normalizeError(err).message || 'Gagal mengunduh export harga.')
+  } finally {
+    exportingExcel.value = false
+  }
+}
 
 const activeCount = computed(() => items.value.filter((i) => i.is_active).length)
 
@@ -106,7 +132,30 @@ onMounted(() => {
           Kelola tarif khusus untuk channel F&amp;B (GoFood, ShopeeFood, GrabFood, Dine-in) maupun tier pelanggan (Grosir, Member).
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
+          v-if="can('product.view') || can('product.update')"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="h-9 text-xs gap-1.5"
+          :disabled="exportingExcel"
+          @click="handleExportExcel"
+        >
+          <HugeiconsIcon :icon="Download04Icon" class="size-3.5" />
+          {{ exportingExcel ? 'Mengunduh...' : 'Export Harga' }}
+        </Button>
+        <Button
+          v-if="can('product.update')"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="h-9 text-xs gap-1.5"
+          @click="importDialogOpen = true"
+        >
+          <HugeiconsIcon :icon="Upload04Icon" class="size-3.5" />
+          Update Harga Excel
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -281,6 +330,20 @@ onMounted(() => {
       v-model:open="itemsDialogOpen"
       :price-list="activeMatrixPriceList"
       @saved="handleSaved"
+    />
+
+    <ExcelImportDialog
+      v-model:open="importDialogOpen"
+      title="Update Harga Massal Ringan (Excel)"
+      description="Perbarui HPP (cost), harga standar (default_price), atau aturan harga khusus (Price List / Cabang / Grosir) sekaligus dalam satu file .xlsx ringkas tanpa mengubah master produk."
+      template-url="/price-lists/import/template"
+      template-filename="template-update-harga-massal.xlsx"
+      export-url="/price-lists/import/export"
+      export-filename="export-harga-massal.xlsx"
+      preview-url="/price-lists/import/preview"
+      import-url="/price-lists/import"
+      :summary-fields="priceSummaryFields"
+      @imported="loadData"
     />
   </main>
 </template>

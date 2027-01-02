@@ -10,14 +10,12 @@ import {
 } from "@/components/ui/select";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Add01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
@@ -37,7 +35,6 @@ import Spinner from "@/components/ui/spinner/Spinner.vue";
 
 const { can } = useCan();
 
-const createdBySystemFilter = ref<string>();
 const statusFilter = ref<string>(); // '1' = aktif, '0' = nonaktif
 const selectedCategory = ref<Category>();
 const showFormDialog = ref(false);
@@ -91,7 +88,7 @@ const handleDelete = async () => {
     refetch();
   } catch (err) {
     const error = normalizeError(err);
-    toast.error(`error.message`);
+    toast.error(error.message);
   } finally {
     deleteLoading.value = false;
   }

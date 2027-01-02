@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useDataTable } from "@/core/composables/useDataTable";
 import {
   Select,
@@ -67,7 +67,7 @@ const columnsAlt = warehouseColumns({
     selectedWarehouse.value = warehouse;
     showDeleteDialog.value = true;
   },
-  onEdit: (warehouse) => {
+  onEdit: () => {
     // RouterLink di menu aksi mengarahkan langsung ke halaman edit
   },
   onDetail: (warehouse) => {

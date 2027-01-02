@@ -24,7 +24,6 @@ import {
   Edit01Icon,
   Image01Icon,
   PackageIcon,
-  ViewIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import {
@@ -116,7 +115,7 @@ const defaultVariant = computed(() => {
 // Primary base unit
 const baseUnit = computed<ProductVariantUnit | null>(() => {
   if (!defaultVariant.value?.units?.length) return null
-  return defaultVariant.value.units.find((u) => u.is_base) ?? defaultVariant.value.units[0]
+  return defaultVariant.value.units.find((u) => u.is_base) ?? defaultVariant.value.units[0] ?? null
 })
 
 const primaryPrice = computed(() => Number(baseUnit.value?.default_price ?? 0))
@@ -148,8 +147,8 @@ const totalUnitsCount = computed(() => {
 
 // Primary image
 const primaryImage = computed(() => {
-  if (product.value?.images?.length) return product.value.images[0].url
-  if (defaultVariant.value?.images?.length) return defaultVariant.value.images[0].url
+  if (product.value?.images?.length) return product.value.images[0]?.url ?? null
+  if (defaultVariant.value?.images?.length) return defaultVariant.value.images[0]?.url ?? null
   return null
 })
 

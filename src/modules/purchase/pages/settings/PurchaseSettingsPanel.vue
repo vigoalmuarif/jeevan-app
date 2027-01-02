@@ -1,22 +1,39 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
+import { HugeiconsIcon } from '@hugeicons/vue'
 import {
-  FileText,
-  GitBranch,
-  Loader2,
-  Percent,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-} from '@lucide/vue'
+  File02Icon,
+  FloppyDiskIcon,
+  GitBranchIcon,
+  PercentIcon,
+  RotateClockwiseIcon,
+  Shield01Icon,
+} from '@hugeicons/core-free-icons'
 import { toast } from 'vue-sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import ComboboxSelect from '@/components/ui/combobox/ComboboxSelect.vue'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import {
+  NumberField,
+  NumberFieldContent,
+  NumberFieldDecrement,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/ui/number-field'
 import { Separator } from '@/components/ui/separator'
+import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { normalizeError } from '@/lib/errors'
 import {
@@ -25,13 +42,24 @@ import {
 } from '../../services/purchase-settings.service'
 import { taxService } from '@/modules/settings/services/tax.service'
 import type { TaxItem } from '@/modules/settings/types/tax.types'
-import PurchaseApprovalMatrixSection from './PurchaseApprovalMatrixSection.vue'
+import SettingsPanelSkeleton from '@/modules/settings/components/SettingsPanelSkeleton.vue'
+import SettingsPanelState, {
+  type SettingsStateKind,
+} from '@/modules/settings/components/SettingsPanelState.vue'
+
+const PurchaseApprovalMatrixSection = defineAsyncComponent({
+  loader: () => import('./PurchaseApprovalMatrixSection.vue'),
+  loadingComponent: SettingsPanelSkeleton,
+  delay: 120,
+})
 
 type PurchaseSettingsSection = 'workflow' | 'tax' | 'print' | 'approval'
+type PanelErrorState = { kind: Exclude<SettingsStateKind, 'empty'>; message: string } | null
 
 const activeSection = ref<PurchaseSettingsSection>('workflow')
-const loading = ref(false)
+const loading = ref(true)
 const saving = ref(false)
+const errorState = ref<PanelErrorState>(null)
 const initialSnapshot = ref('')
 
 const form = reactive<PurchaseSettingsPayload>({
@@ -57,36 +85,15 @@ const form = reactive<PurchaseSettingsPayload>({
   },
 })
 
-const navItems: Array<{
+const tabItems: Array<{
   key: PurchaseSettingsSection
   label: string
-  description: string
-  icon: typeof ShieldCheck
+  icon: typeof Shield01Icon
 }> = [
-  {
-    key: 'workflow',
-    label: 'Alur Kerja & Kontrol',
-    description: 'PR, PO & Maker-Checker',
-    icon: ShieldCheck,
-  },
-  {
-    key: 'tax',
-    label: 'Pajak & 3-Way Match',
-    description: 'PPN, HPP & toleransi',
-    icon: Percent,
-  },
-  {
-    key: 'print',
-    label: 'Kop & Cetak PDF',
-    description: 'Identitas & format cetak',
-    icon: FileText,
-  },
-  {
-    key: 'approval',
-    label: 'Matriks Persetujuan',
-    description: 'Approval berjenjang',
-    icon: GitBranch,
-  },
+  { key: 'workflow', label: 'Alur Kerja', icon: Shield01Icon },
+  { key: 'tax', label: 'Pajak & 3-Way Match', icon: PercentIcon },
+  { key: 'print', label: 'Kop & Cetak PDF', icon: File02Icon },
+  { key: 'approval', label: 'Matriks Persetujuan', icon: GitBranchIcon },
 ]
 
 const paperSizeOptions = [
@@ -131,7 +138,9 @@ function serializeForm(): string {
   })
 }
 
-const isDirty = computed(() => initialSnapshot.value !== '' && serializeForm() !== initialSnapshot.value)
+const isDirty = computed(
+  () => initialSnapshot.value !== '' && serializeForm() !== initialSnapshot.value,
+)
 
 function applyPayload(data: PurchaseSettingsPayload) {
   form.default_tax_id = data.default_tax_id ?? null
@@ -152,7 +161,8 @@ function applyPayload(data: PurchaseSettingsPayload) {
     phone: data.print?.phone ?? '',
     email: data.print?.email ?? '',
     tax_number: data.print?.tax_number ?? '',
-    footer_note: data.print?.footer_note ?? 'Dokumen ini dicetak secara otomatis oleh sistem Jeevan.',
+    footer_note:
+      data.print?.footer_note ?? 'Dokumen ini dicetak secara otomatis oleh sistem Jeevan.',
   }
   initialSnapshot.value = serializeForm()
 }
@@ -161,7 +171,7 @@ const purchaseTaxes = ref<TaxItem[]>([])
 
 const purchaseTaxOptions = computed(() => [
   { value: 'manual', label: 'Tarif Manual' },
-  ...purchaseTaxes.value.map(t => ({
+  ...purchaseTaxes.value.map((t) => ({
     value: String(t.id),
     label: `${t.name} (${t.rate}%)`,
   })),
@@ -178,7 +188,7 @@ function handleSelectPurchaseTax(val: string | number) {
     return
   }
   const taxId = Number(key)
-  const picked = purchaseTaxes.value.find(t => t.id === taxId)
+  const picked = purchaseTaxes.value.find((t) => t.id === taxId)
   form.default_tax_id = Number.isFinite(taxId) ? taxId : null
   if (picked) {
     form.default_tax_rate = Number(picked.rate)
@@ -187,6 +197,7 @@ function handleSelectPurchaseTax(val: string | number) {
 
 async function fetchSettings() {
   loading.value = true
+  errorState.value = null
   try {
     const [data, taxes] = await Promise.all([
       purchaseSettingsService.get(),
@@ -195,7 +206,24 @@ async function fetchSettings() {
     purchaseTaxes.value = taxes
     applyPayload(data)
   } catch (err) {
-    toast.error(normalizeError(err).message)
+    const normalized = normalizeError(err)
+    if (normalized.type === 'forbidden') {
+      errorState.value =
+        normalized.errorCode === 'MODULE_NOT_ENTITLED'
+          ? {
+              kind: 'module_unavailable',
+              message: normalized.message || 'Modul Pembelian tidak tersedia pada paket aktif.',
+            }
+          : {
+              kind: 'permission_denied',
+              message: normalized.message || 'Anda tidak memiliki izin untuk melihat pengaturan pembelian.',
+            }
+    } else {
+      errorState.value = {
+        kind: 'recoverable',
+        message: normalized.message || 'Gagal memuat pengaturan pembelian.',
+      }
+    }
   } finally {
     loading.value = false
   }
@@ -232,72 +260,48 @@ onMounted(fetchSettings)
 </script>
 
 <template>
-  <div v-if="loading" class="flex items-center justify-center rounded-xl border bg-card py-16 text-sm text-muted-foreground">
-    <Loader2 class="mr-2 size-5 animate-spin" />
-    Memuat pengaturan pembelian...
-  </div>
+  <SettingsPanelSkeleton v-if="loading" :rows="4" show-tabs />
 
-  <div v-else class="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-    <!-- Left Vertical Sub-Navigation (Horizontal pills on mobile) -->
-    <nav aria-label="Kategori Pengaturan Pembelian" class="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0 lg:sticky lg:top-4">
-      <button
-        v-for="item in navItems"
-        :key="item.key"
-        type="button"
-        class="group flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all lg:w-full"
-        :class="
-          activeSection === item.key
-            ? 'border-primary/25 bg-primary/5 text-foreground shadow-xs'
-            : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-        "
-        @click="activeSection = item.key"
-      >
-        <div
-          class="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
-          :class="
-            activeSection === item.key
-              ? 'bg-primary text-primary-foreground'
-              : 'bg-muted text-muted-foreground group-hover:text-foreground'
-          "
+  <SettingsPanelState
+    v-else-if="errorState"
+    :kind="errorState.kind"
+    :message="errorState.message"
+    @retry="fetchSettings"
+  />
+
+  <div v-else class="flex flex-col gap-4">
+    <Tabs v-model="activeSection">
+      <TabsList class="flex w-fit flex-wrap gap-1">
+        <TabsTrigger
+          v-for="item in tabItems"
+          :key="item.key"
+          :value="item.key"
+          class="gap-1.5"
         >
-          <component :is="item.icon" class="size-4" />
-        </div>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center justify-between gap-2">
-            <span class="truncate text-sm font-medium">{{ item.label }}</span>
-            <span
-              v-if="item.key !== 'approval' && isDirty && activeSection === item.key"
-              class="size-2 shrink-0 rounded-full bg-amber-500"
-              title="Ada perubahan belum disimpan"
-            />
-          </div>
-          <p class="hidden truncate text-[11px] text-muted-foreground lg:block">
-            {{ item.description }}
-          </p>
-        </div>
-      </button>
-    </nav>
+          <HugeiconsIcon :icon="item.icon" class="size-4" aria-hidden="true" />
+          {{ item.label }}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
 
-    <!-- Right Focused Content Area -->
-    <div class="min-w-0">
-      <!-- Sections 1-3: Form Kebijakan Pembelian dengan Save Bar Terpadu -->
-      <form
-        v-if="activeSection !== 'approval'"
-        class="overflow-hidden rounded-xl border bg-card shadow-xs"
-        @submit.prevent="handleSave"
-      >
+    <!-- Sections 1–3: Form Kebijakan Pembelian -->
+    <form v-if="activeSection !== 'approval'" @submit.prevent="handleSave">
+      <Card>
         <!-- 1. Alur Kerja & Kontrol Internal -->
-        <div v-if="activeSection === 'workflow'">
-          <div class="border-b px-6 py-5">
-            <h3 class="text-base font-semibold tracking-tight">Alur Kerja &amp; Kontrol Internal</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
+        <template v-if="activeSection === 'workflow'">
+          <CardHeader class="border-b">
+            <CardTitle class="flex items-center gap-2 text-base">
+              <HugeiconsIcon :icon="Shield01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Alur Kerja &amp; Kontrol Internal
+            </CardTitle>
+            <CardDescription>
               Tentukan alur pengadaan barang dan kebijakan pemisahan tugas (Separation of Duties) untuk tim pembelian.
-            </p>
-          </div>
+            </CardDescription>
+          </CardHeader>
 
-          <div class="divide-y px-6">
+          <CardContent class="flex flex-col divide-y pt-2">
             <div class="flex items-center justify-between gap-6 py-4">
-              <div class="space-y-0.5">
+              <div class="flex flex-col gap-0.5">
                 <p class="text-sm font-medium">Aktifkan Purchase Request (PR)</p>
                 <p class="text-xs text-muted-foreground">
                   Izinkan cabang atau gudang mengajukan permintaan pembelian internal sebelum dibuatkan Purchase Order.
@@ -306,8 +310,11 @@ onMounted(fetchSettings)
               <Switch v-model="form.request_enabled" />
             </div>
 
-            <div v-if="form.request_enabled" class="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div class="space-y-0.5">
+            <div
+              v-if="form.request_enabled"
+              class="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div class="flex flex-col gap-0.5">
                 <p class="text-sm font-medium">Cakupan Produk pada Purchase Request</p>
                 <p class="text-xs text-muted-foreground">
                   Atur produk apa saja yang boleh dipilih saat cabang atau gudang membuat PR. Produk non-jual (bahan baku/operasional) selalu tersedia.
@@ -315,15 +322,16 @@ onMounted(fetchSettings)
               </div>
               <div class="w-full shrink-0 sm:w-80">
                 <ComboboxSelect
-                  v-model="form.pr_product_scope"
+                  :model-value="form.pr_product_scope ?? 'branch_soft'"
                   :options="prProductScopeOptions"
                   placeholder="Pilih cakupan produk PR"
+                  @update:model-value="(val) => { form.pr_product_scope = String(val) as PurchaseSettingsPayload['pr_product_scope'] }"
                 />
               </div>
             </div>
 
             <div class="flex items-center justify-between gap-6 py-4">
-              <div class="space-y-0.5">
+              <div class="flex flex-col gap-0.5">
                 <p class="text-sm font-medium">Wajib Purchase Order saat Penerimaan Barang (GR)</p>
                 <p class="text-xs text-muted-foreground">
                   Menolak pencatatan penerimaan barang langsung tanpa merujuk pada PO yang telah disetujui.
@@ -333,8 +341,8 @@ onMounted(fetchSettings)
             </div>
 
             <div class="flex items-center justify-between gap-6 py-4">
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2">
+              <div class="flex flex-col gap-0.5">
+                <div class="flex flex-wrap items-center gap-2">
                   <p class="text-sm font-medium">Maker-Checker (Pemisahan Tugas)</p>
                   <Badge variant="outline" class="text-[10px] font-normal">Kontrol Audit</Badge>
                 </div>
@@ -344,20 +352,23 @@ onMounted(fetchSettings)
               </div>
               <Switch v-model="form.separate_approver" />
             </div>
-          </div>
-        </div>
+          </CardContent>
+        </template>
 
         <!-- 2. Pajak, Valuasi HPP & 3-Way Matching -->
-        <div v-else-if="activeSection === 'tax'">
-          <div class="border-b px-6 py-5">
-            <h3 class="text-base font-semibold tracking-tight">Pajak, Valuasi HPP &amp; 3-Way Matching</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
+        <template v-else-if="activeSection === 'tax'">
+          <CardHeader class="border-b">
+            <CardTitle class="flex items-center gap-2 text-base">
+              <HugeiconsIcon :icon="PercentIcon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Pajak, Valuasi HPP &amp; 3-Way Matching
+            </CardTitle>
+            <CardDescription>
               Atur tarif PPN bawaan, perlakuan pajak masukan terhadap HPP, serta batas toleransi selisih harga faktur vs penerimaan.
-            </p>
-          </div>
+            </CardDescription>
+          </CardHeader>
 
-          <div class="p-6 space-y-6">
-            <div class="grid gap-5 sm:grid-cols-2">
+          <CardContent class="flex flex-col gap-5 pt-5">
+            <FieldGroup class="grid gap-5 sm:grid-cols-2">
               <Field v-if="purchaseTaxes.length > 0" class="sm:col-span-2">
                 <FieldLabel>Master Pajak Pembelian</FieldLabel>
                 <ComboboxSelect
@@ -366,50 +377,56 @@ onMounted(fetchSettings)
                   placeholder="Pilih master pajak pembelian..."
                   @update:model-value="handleSelectPurchaseTax"
                 />
-                <p class="text-[11px] text-muted-foreground">
+                <FieldDescription>
                   Pilih dari Master Pajak atau gunakan Tarif Manual di bawah.
-                </p>
+                </FieldDescription>
               </Field>
 
               <Field>
                 <FieldLabel>Tarif PPN Default (%)</FieldLabel>
-                <div class="relative">
-                  <Input
-                    v-model.number="form.default_tax_rate"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    :disabled="form.default_tax_id !== null"
-                    class="pr-8"
-                  />
-                  <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
-                </div>
-                <p class="text-[11px] text-muted-foreground">Otomatis terisi pada item PO dan GR baru.</p>
+                <NumberField
+                  :model-value="form.default_tax_rate"
+                  :min="0"
+                  :max="100"
+                  :step="0.5"
+                  :disabled="form.default_tax_id !== null"
+                  @update:model-value="(val) => { form.default_tax_rate = Number(val ?? 0) }"
+                >
+                  <NumberFieldContent>
+                    <NumberFieldDecrement />
+                    <NumberFieldInput class="tabular-nums" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+                <FieldDescription>Otomatis terisi pada item PO dan GR baru.</FieldDescription>
               </Field>
 
               <Field>
                 <FieldLabel>Toleransi Selisih Harga 3-Way Matching (%)</FieldLabel>
-                <div class="relative">
-                  <Input
-                    v-model.number="form.price_variance_tolerance_percent"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    class="pr-8"
-                  />
-                  <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
-                </div>
-                <p class="text-[11px] text-muted-foreground">Batas wajar selisih harga faktur supplier dibanding harga penerimaan (GR).</p>
+                <NumberField
+                  :model-value="form.price_variance_tolerance_percent"
+                  :min="0"
+                  :max="100"
+                  :step="0.5"
+                  @update:model-value="(val) => { form.price_variance_tolerance_percent = Number(val ?? 0) }"
+                >
+                  <NumberFieldContent>
+                    <NumberFieldDecrement />
+                    <NumberFieldInput class="tabular-nums" />
+                    <NumberFieldIncrement />
+                  </NumberFieldContent>
+                </NumberField>
+                <FieldDescription>
+                  Batas wajar selisih harga faktur supplier dibanding harga penerimaan (GR).
+                </FieldDescription>
               </Field>
-            </div>
+            </FieldGroup>
 
             <Separator />
 
-            <div class="divide-y -my-2">
+            <div class="flex flex-col divide-y">
               <div class="flex items-center justify-between gap-6 py-4">
-                <div class="space-y-0.5">
+                <div class="flex flex-col gap-0.5">
                   <p class="text-sm font-medium">Harga Beli Default Inklusif Pajak</p>
                   <p class="text-xs text-muted-foreground">
                     Harga satuan yang diinput pada PO/GR baru dianggap sudah termasuk PPN.
@@ -419,7 +436,7 @@ onMounted(fetchSettings)
               </div>
 
               <div class="flex items-center justify-between gap-6 py-4">
-                <div class="space-y-0.5">
+                <div class="flex flex-col gap-0.5">
                   <p class="text-sm font-medium">Masukkan Pajak ke HPP (Non-PKP)</p>
                   <p class="text-xs text-muted-foreground">
                     Aktifkan bila PPN masukan tidak dikreditkan sehingga ikut menambah nilai modal/HPP persediaan.
@@ -429,7 +446,7 @@ onMounted(fetchSettings)
               </div>
 
               <div class="flex items-center justify-between gap-6 py-4">
-                <div class="space-y-0.5">
+                <div class="flex flex-col gap-0.5">
                   <p class="text-sm font-medium">Blokir Posting Faktur jika Selisih Melebihi Toleransi</p>
                   <p class="text-xs text-muted-foreground">
                     Mencegah faktur diposting saat selisih harga (PPV) melampaui persentase toleransi di atas.
@@ -438,30 +455,33 @@ onMounted(fetchSettings)
                 <Switch v-model="form.block_invoice_on_variance_exceeded" />
               </div>
             </div>
-          </div>
-        </div>
+          </CardContent>
+        </template>
 
         <!-- 3. Kop Perusahaan & Cetak PDF -->
-        <div v-else-if="activeSection === 'print'">
-          <div class="border-b px-6 py-5">
-            <h3 class="text-base font-semibold tracking-tight">Kop Perusahaan &amp; Format Cetak PDF</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
+        <template v-else-if="activeSection === 'print'">
+          <CardHeader class="border-b">
+            <CardTitle class="flex items-center gap-2 text-base">
+              <HugeiconsIcon :icon="File02Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Kop Perusahaan &amp; Format Cetak PDF
+            </CardTitle>
+            <CardDescription>
               Digunakan pada cetakan PDF Purchase Order, Bukti Penerimaan Barang, Faktur, Retur, dan Bukti Pembayaran.
-            </p>
-          </div>
+            </CardDescription>
+          </CardHeader>
 
-          <div class="p-6 space-y-6">
+          <CardContent class="flex flex-col gap-5 pt-5">
             <!-- Pratinjau Mini Kop Dokumen -->
             <div class="rounded-xl border border-dashed bg-muted/30 p-4">
               <div class="flex items-start justify-between gap-4 border-b pb-3">
-                <div class="space-y-0.5">
+                <div class="flex flex-col gap-0.5">
                   <p class="text-sm font-bold tracking-tight text-foreground">
                     {{ form.print.company_name || 'Nama Perusahaan Anda' }}
                   </p>
                   <p class="text-xs text-muted-foreground">
                     {{ form.print.address || 'Alamat perusahaan akan tampil di sini' }}
                   </p>
-                  <p class="text-[11px] text-muted-foreground">
+                  <p class="text-[11px] text-muted-foreground tabular-nums">
                     <span v-if="form.print.phone">Telp: {{ form.print.phone }}</span>
                     <span v-if="form.print.phone && form.print.email"> · </span>
                     <span v-if="form.print.email">{{ form.print.email }}</span>
@@ -472,7 +492,7 @@ onMounted(fetchSettings)
                     </span>
                   </p>
                 </div>
-                <div class="text-right shrink-0">
+                <div class="shrink-0 text-right">
                   <Badge variant="secondary" class="text-[10px] uppercase">
                     {{ (form.print.paper_size || 'a4').toUpperCase() }} · {{ form.print.orientation || 'portrait' }}
                   </Badge>
@@ -484,7 +504,7 @@ onMounted(fetchSettings)
               </p>
             </div>
 
-            <div class="grid gap-4 sm:grid-cols-2">
+            <FieldGroup class="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel>Ukuran Kertas</FieldLabel>
                 <ComboboxSelect v-model="form.print.paper_size" :options="paperSizeOptions" placeholder="Pilih ukuran" />
@@ -499,11 +519,11 @@ onMounted(fetchSettings)
               </Field>
               <Field>
                 <FieldLabel>NPWP (Opsional)</FieldLabel>
-                <Input v-model="form.print.tax_number" maxlength="60" placeholder="00.000.000.0-000.000" />
+                <Input v-model="form.print.tax_number" maxlength="60" placeholder="00.000.000.0-000.000" class="tabular-nums" />
               </Field>
               <Field>
                 <FieldLabel>Telepon</FieldLabel>
-                <Input v-model="form.print.phone" maxlength="50" placeholder="021-xxxxxxx / 08xx" />
+                <Input v-model="form.print.phone" maxlength="50" placeholder="021-xxxxxxx / 08xx" class="tabular-nums" />
               </Field>
               <Field>
                 <FieldLabel>Email</FieldLabel>
@@ -517,16 +537,15 @@ onMounted(fetchSettings)
                 <FieldLabel>Catatan Kaki (Footer PDF)</FieldLabel>
                 <Input v-model="form.print.footer_note" maxlength="500" />
               </Field>
-            </div>
-          </div>
-        </div>
+            </FieldGroup>
+          </CardContent>
+        </template>
 
-        <!-- Anchored Card Footer Action Bar -->
-        <div class="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-6 py-4">
+        <CardFooter class="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 py-3.5">
           <div class="flex items-center gap-2 text-xs">
             <template v-if="isDirty">
-              <span class="size-2 rounded-full bg-amber-500" />
-              <span class="font-medium text-foreground">Ada perubahan yang belum disimpan</span>
+              <Badge variant="secondary">Belum disimpan</Badge>
+              <span class="text-muted-foreground">Ada perubahan pengaturan pembelian yang belum disimpan.</span>
             </template>
             <span v-else class="text-muted-foreground">
               Semua perubahan pengaturan telah tersimpan.
@@ -542,20 +561,22 @@ onMounted(fetchSettings)
               :disabled="saving"
               @click="handleReset"
             >
-              <RotateCcw class="mr-1.5 size-3.5" />
+              <HugeiconsIcon :icon="RotateClockwiseIcon" data-icon="inline-start" aria-hidden="true" />
               Batalkan
             </Button>
             <Button type="submit" size="sm" :disabled="saving || !isDirty">
-              <Loader2 v-if="saving" class="mr-1.5 size-4 animate-spin" />
-              <Save v-else class="mr-1.5 size-4" />
+              <Spinner v-if="saving" data-icon="inline-start" />
+              <HugeiconsIcon v-else :icon="FloppyDiskIcon" data-icon="inline-start" aria-hidden="true" />
               Simpan Perubahan
             </Button>
           </div>
-        </div>
-      </form>
+        </CardFooter>
+      </Card>
+    </form>
 
-      <!-- Section 4: Matriks Persetujuan Berjenjang (Dedicated Independent CRUD View) -->
-      <PurchaseApprovalMatrixSection v-else />
-    </div>
+    <!-- Section 4: Matriks Persetujuan Berjenjang (Lazy & Cached) -->
+    <KeepAlive v-else>
+      <PurchaseApprovalMatrixSection />
+    </KeepAlive>
   </div>
 </template>

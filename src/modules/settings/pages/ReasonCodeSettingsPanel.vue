@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { HugeiconsIcon } from '@hugeicons/vue'
 import {
   Add01Icon,
@@ -31,6 +31,7 @@ import ComboboxSelect from '@/components/ui/combobox/ComboboxSelect.vue'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -223,14 +224,18 @@ async function confirmDelete() {
 onMounted(() => {
   void fetchReasonCodes(1)
 })
+
+onBeforeUnmount(() => {
+  if (searchDebounce) clearTimeout(searchDebounce)
+})
 </script>
 
 <template>
   <Card>
     <CardHeader class="flex flex-col gap-3 border-b md:flex-row md:items-center md:justify-between md:gap-4">
-      <div class="min-w-0 flex-1 space-y-1">
-        <CardTitle class="flex items-center gap-2 text-lg">
-          <HugeiconsIcon :icon="Tag01Icon" class="size-5 shrink-0 text-primary" aria-hidden="true" />
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <CardTitle class="flex items-center gap-2 text-base">
+          <HugeiconsIcon :icon="Tag01Icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />
           Master Alasan Operasional
         </CardTitle>
         <CardDescription>
@@ -258,7 +263,7 @@ onMounted(() => {
       </div>
     </CardHeader>
 
-    <CardContent class="space-y-4">
+    <CardContent class="flex flex-col gap-4 pt-5">
       <!-- State 4 & 5 & 6: Error / Forbidden / Module Unavailable -->
       <div
         v-if="errorState"
@@ -334,7 +339,7 @@ onMounted(() => {
         </div>
 
         <!-- State 1: Loading -->
-        <div v-if="loading" class="space-y-2.5 rounded-lg border p-4">
+        <div v-if="loading" class="flex flex-col gap-2.5 rounded-lg border p-4">
           <Skeleton v-for="i in 5" :key="i" class="h-11 w-full" />
         </div>
 
@@ -446,18 +451,22 @@ onMounted(() => {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" class="w-48">
-                      <DropdownMenuItem @click="openEditDialog(item)">
-                        <HugeiconsIcon :icon="Edit01Icon" class="mr-2 size-4" aria-hidden="true" />
-                        Ubah Alasan
-                      </DropdownMenuItem>
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem @click="openEditDialog(item)">
+                          <HugeiconsIcon :icon="Edit01Icon" class="mr-2 size-4" aria-hidden="true" />
+                          Ubah Alasan
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        class="text-destructive focus:text-destructive"
-                        @click="deleteTarget = item"
-                      >
-                        <HugeiconsIcon :icon="Delete02Icon" class="mr-2 size-4" aria-hidden="true" />
-                        Hapus Alasan
-                      </DropdownMenuItem>
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          class="text-destructive focus:text-destructive"
+                          @click="deleteTarget = item"
+                        >
+                          <HugeiconsIcon :icon="Delete02Icon" class="mr-2 size-4" aria-hidden="true" />
+                          Hapus Alasan
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </TableCell>

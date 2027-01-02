@@ -8,7 +8,6 @@ import {
 import DataTableBranchAction from "../pages/branch/DataTableBranchAction.vue"; 
 import { h } from "vue";
 import ColumnStatus from "@/components/ColumnStatus.vue";
-import { useCan } from "@/core/composables/useCan.ts";
 import ColumnName from "../pages/branch/ColumnName.vue";
 
 type branchActions = {
@@ -16,8 +15,6 @@ type branchActions = {
   onEdit: (branch: BranchInfo) => void;
   onViewDetail?: (branch: BranchInfo) => void;
 };
-
-const { can } = useCan();
 
 export const branchColumns = (action: branchActions): ColumnDef<BranchInfo, any>[] => {
   return [

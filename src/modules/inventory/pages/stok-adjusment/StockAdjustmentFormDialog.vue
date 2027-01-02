@@ -25,6 +25,8 @@ import { normalizeError } from '@/lib/errors'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
 import { toast } from 'vue-sonner'
 import { WAREHOUSE_ROLE_META } from '../../config/warehouse-stock-columns'
+import { reasonCodeService } from '@/modules/settings/services/reason-code.service'
+import type { ReasonCodeItem } from '@/modules/settings/types/reason-code.types'
 import { stockAdjustmentService } from '../../services/stock-adjustment.service'
 import type {
   StockAdjustment,
@@ -400,8 +402,24 @@ async function fetchAdjustmentForEdit() {
   }
 }
 
+const masterAdjustmentReasons = ref<ReasonCodeItem[]>([])
+
+async function loadMasterAdjustmentReasons() {
+  if (masterAdjustmentReasons.value.length > 0) return
+  try {
+    masterAdjustmentReasons.value = await reasonCodeService.options('stock_adjustment')
+  } catch {
+    masterAdjustmentReasons.value = []
+  }
+}
+
+function applyMasterAdjustmentReason(item: ReasonCodeItem) {
+  form.notes = `[${item.code}] ${item.name}`
+}
+
 watch(open, async (isOpen) => {
   if (!isOpen) return
+  void loadMasterAdjustmentReasons()
   resetForm()
   if (props.selectedAdjustment) {
     await fetchAdjustmentForEdit()
@@ -659,6 +677,20 @@ async function handleSubmit() {
 
                 <Field class="gap-1.5 sm:col-span-2 lg:col-span-4">
                   <FieldLabel>Catatan Dokumen <span class="font-normal text-muted-foreground">(opsional)</span></FieldLabel>
+                  <div v-if="masterAdjustmentReasons.length > 0" class="flex flex-wrap gap-1.5 pb-0.5">
+                    <Button
+                      v-for="rc in masterAdjustmentReasons"
+                      :key="rc.id"
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="h-6 rounded-full px-2 text-[11px]"
+                      :disabled="loading"
+                      @click="applyMasterAdjustmentReason(rc)"
+                    >
+                      {{ rc.name }}
+                    </Button>
+                  </div>
                   <Textarea
                     v-model="form.notes"
                     rows="2"

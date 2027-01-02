@@ -50,6 +50,7 @@ export interface GoodsReceiptItem {
   returned_quantity?: number | string
   net_quantity?: number | string
   unit_price: number | string
+  allocated_discount_amount?: number | string
   discount_type: 'percent' | 'amount' | null
   discount_value: number | string
   discount_amount: number | string
@@ -74,6 +75,7 @@ export interface GoodsReceiptReturnItemSummary {
   unit_code: string | null
   unit_quantity: number | string
   unit_price: number | string
+  allocated_discount_amount?: number | string
   line_total: number | string
   reason?: string | null
 }

@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import {
   NavigationMenu,
-  NavigationMenuContent,
   NavigationMenuIndicator,
   NavigationMenuItem,
   NavigationMenuLink,
   NavigationMenuList,
-  NavigationMenuTrigger,
   navigationMenuTriggerStyle,
-  NavigationMenuViewport,
 } from '@/components/ui/navigation-menu'
 import type { LucideIcon } from '@lucide/vue';
 import { useRoute } from 'vue-router';

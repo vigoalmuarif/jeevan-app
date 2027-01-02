@@ -1,5 +1,5 @@
 import api from "../api/axios";
-import type { Wilayah, WilayahAncestors, WilayahKabupaten, WilayahKelurahan } from "../types/wilayah.types";
+import type { Wilayah, WilayahAncestors, WilayahKabupaten } from "../types/wilayah.types";
 import type {
   ComboboxFetcher,
   ComboboxOption,

@@ -33,6 +33,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { ComboboxFetcher } from '@/core/composables/useComboBox'
+import { reasonCodeService } from '@/modules/settings/services/reason-code.service'
+import type { ReasonCodeItem } from '@/modules/settings/types/reason-code.types'
 import { purchaseReturnService } from '../../services/purchase-return.service'
 import type {
   PurchaseReturn,
@@ -56,6 +58,25 @@ const errorMessage = ref<string | null>(null)
 
 const selectedReceipt = ref<ReturnableReceipt | null>(null)
 const returnableItems = ref<ReturnableReceiptItem[]>([])
+const masterReasonOptions = ref<ReasonCodeItem[]>([])
+
+async function loadMasterReasons() {
+  if (masterReasonOptions.value.length > 0) return
+  try {
+    masterReasonOptions.value = await reasonCodeService.options('purchase_return')
+  } catch {
+    masterReasonOptions.value = []
+  }
+}
+
+function applyMasterReason(item: ReasonCodeItem) {
+  const prefix = `[${item.code}] ${item.name}`
+  form.value.notes = form.value.notes ? `${prefix} — ${form.value.notes}` : prefix
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) void loadMasterReasons()
+})
 
 const form = ref<{
   goods_receipt_id: number | null
@@ -496,6 +517,19 @@ async function handleSubmit() {
                     <SelectItem value="other">Lainnya</SelectItem>
                   </SelectContent>
                 </Select>
+                <div v-if="masterReasonOptions.length > 0" class="flex flex-wrap gap-1 pt-1">
+                  <Button
+                    v-for="rc in masterReasonOptions"
+                    :key="rc.id"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-6 rounded-full px-2 text-[11px]"
+                    @click="applyMasterReason(rc)"
+                  >
+                    {{ rc.name }}
+                  </Button>
+                </div>
               </div>
 
               <!-- Metode Penyelesaian (Debit Note) -->

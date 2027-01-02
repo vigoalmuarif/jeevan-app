@@ -1,37 +1,102 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, watch } from 'vue'
+import { type Component, computed, defineAsyncComponent, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HugeiconsIcon } from '@hugeicons/vue'
-import { CreditCardIcon, PercentIcon, Store01Icon, Tag01Icon } from '@hugeicons/core-free-icons'
-import { Boxes, Crown, ShoppingBag, SlidersHorizontal, Store } from '@lucide/vue'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  CreditCardIcon,
+  CrownIcon,
+  PackageIcon,
+  PrinterIcon,
+  Settings02Icon,
+  ShoppingBag01Icon,
+  SlidersHorizontalIcon,
+  Store01Icon,
+} from '@hugeicons/core-free-icons'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/core/stores/auth.store'
 import { useMerchantStore } from '@/core/stores/merchant.store'
+import SettingsPanelSkeleton from '../components/SettingsPanelSkeleton.vue'
+import SettingsPanelState from '../components/SettingsPanelState.vue'
 
-const PosSettingsPage = defineAsyncComponent(
-  () => import('@/modules/sales/pages/settings/PosSettingsPage.vue'),
-)
-const PurchaseSettingsPanel = defineAsyncComponent(
-  () => import('@/modules/purchase/pages/settings/PurchaseSettingsPanel.vue'),
-)
-const InventorySettingsPanel = defineAsyncComponent(
-  () => import('@/modules/inventory/pages/settings/InventorySettingsPanel.vue'),
-)
-const TaxSettingsPanel = defineAsyncComponent(
-  () => import('@/modules/settings/pages/TaxSettingsPanel.vue'),
-)
-const PaymentSettingsPanel = defineAsyncComponent(
-  () => import('@/modules/settings/pages/PaymentSettingsPanel.vue'),
-)
-const ReasonCodeSettingsPanel = defineAsyncComponent(
-  () => import('@/modules/settings/pages/ReasonCodeSettingsPanel.vue'),
-)
-const GeneralSettingsPanel = defineAsyncComponent(
+type SettingsSectionKey =
+  | 'general'
+  | 'print'
+  | 'finance'
+  | 'pos'
+  | 'purchase'
+  | 'inventory'
+  | 'subscription'
+
+type SettingsGroupKey = 'business' | 'finance' | 'operations' | 'account'
+
+interface SettingsNavItem {
+  key: SettingsSectionKey
+  group: SettingsGroupKey
+  label: string
+  description: string
+  icon: typeof Store01Icon
+  component: Component
+}
+
+interface SettingsNavGroup {
+  key: SettingsGroupKey
+  label: string
+  items: SettingsNavItem[]
+}
+
+const makeAsyncPanel = (loader: () => Promise<Component>) =>
+  defineAsyncComponent({
+    loader,
+    loadingComponent: SettingsPanelSkeleton,
+    delay: 120,
+  })
+
+const GeneralSettingsPanel = makeAsyncPanel(
   () => import('@/modules/settings/pages/GeneralSettingsPanel.vue'),
 )
-const SubscriptionSettingsPanel = defineAsyncComponent(
+const PrintSettingsPanel = makeAsyncPanel(
+  () => import('@/modules/settings/pages/PrintSettingsPanel.vue'),
+)
+const FinanceSettingsPanel = makeAsyncPanel(
+  () => import('@/modules/settings/pages/FinanceSettingsPanel.vue'),
+)
+const PosSettingsPage = makeAsyncPanel(
+  () => import('@/modules/sales/pages/settings/PosSettingsPage.vue'),
+)
+const PurchaseSettingsPanel = makeAsyncPanel(
+  () => import('@/modules/purchase/pages/settings/PurchaseSettingsPanel.vue'),
+)
+const InventorySettingsPanel = makeAsyncPanel(
+  () => import('@/modules/inventory/pages/settings/InventorySettingsPanel.vue'),
+)
+const SubscriptionSettingsPanel = makeAsyncPanel(
   () => import('@/modules/settings/pages/SubscriptionSettingsPanel.vue'),
 )
+
+const LEGACY_TAB_MAP: Record<string, { tab: SettingsSectionKey; sub?: string }> = {
+  tax: { tab: 'finance', sub: 'tax' },
+  payment: { tab: 'finance', sub: 'methods' },
+  'reason-codes': { tab: 'general', sub: 'reason-codes' },
+}
+
+const GROUP_LABELS: Record<SettingsGroupKey, string> = {
+  business: 'Bisnis & Dokumen',
+  finance: 'Keuangan',
+  operations: 'Modul Operasional',
+  account: 'Akun',
+}
+
+const GROUP_ORDER: SettingsGroupKey[] = ['business', 'finance', 'operations', 'account']
 
 const route = useRoute()
 const router = useRouter()
@@ -39,15 +104,55 @@ const auth = useAuthStore()
 const merchant = useMerchantStore()
 
 const isOwner = computed(() => auth.hasRole('owner'))
+const merchantCacheKey = computed(() => String(merchant.merchant?.id ?? 'guest'))
 
-const availableTabs = computed(() => {
-  const tabs: Array<{ key: string; label: string }> = []
+const availableItems = computed<SettingsNavItem[]>(() => {
+  const items: SettingsNavItem[] = []
+
+  if (
+    merchant.hasModule('setting') &&
+    (isOwner.value || auth.hasPermission('core.setting.view'))
+  ) {
+    items.push(
+      {
+        key: 'general',
+        group: 'business',
+        label: 'Umum & Dokumen',
+        description: 'Profil, penomoran & alasan',
+        icon: Store01Icon,
+        component: GeneralSettingsPanel,
+      },
+      {
+        key: 'print',
+        group: 'business',
+        label: 'Cetakan & Template',
+        description: 'Layout struk, PDF & penanda tangan',
+        icon: PrinterIcon,
+        component: PrintSettingsPanel,
+      },
+      {
+        key: 'finance',
+        group: 'finance',
+        label: 'Keuangan & Pajak',
+        description: 'Pembayaran, kas/bank & tarif pajak',
+        icon: CreditCardIcon,
+        component: FinanceSettingsPanel,
+      },
+    )
+  }
 
   if (
     merchant.hasModule('sales') &&
     (isOwner.value || auth.hasPermission('sales.shift.manage'))
   ) {
-    tabs.push({ key: 'pos', label: 'POS & Outlet' })
+    items.push({
+      key: 'pos',
+      group: 'operations',
+      label: 'POS & Outlet',
+      description: 'Kasir, tipe order, delivery & diskon',
+      icon: Settings02Icon,
+      component: PosSettingsPage,
+    })
   }
 
   if (
@@ -56,7 +161,14 @@ const availableTabs = computed(() => {
       auth.hasPermission('purchase.order.approve') ||
       auth.hasPermission('purchase.order.view'))
   ) {
-    tabs.push({ key: 'purchase', label: 'Pembelian' })
+    items.push({
+      key: 'purchase',
+      group: 'operations',
+      label: 'Pembelian',
+      description: 'PR/PO, 3-way match & approval',
+      icon: ShoppingBag01Icon,
+      component: PurchaseSettingsPanel,
+    })
   }
 
   if (
@@ -66,46 +178,99 @@ const availableTabs = computed(() => {
       auth.hasPermission('inventory.adjustment.approve') ||
       auth.hasPermission('inventory.request.approve'))
   ) {
-    tabs.push({ key: 'inventory', label: 'Inventori' })
-  }
-
-  if (
-    merchant.hasModule('setting') &&
-    (isOwner.value || auth.hasPermission('core.setting.view'))
-  ) {
-    tabs.push({ key: 'general', label: 'Umum & Dokumen' })
-    tabs.push({ key: 'tax', label: 'Pajak' })
-    tabs.push({ key: 'payment', label: 'Pembayaran & Kas' })
-    tabs.push({ key: 'reason-codes', label: 'Alasan Operasional' })
+    items.push({
+      key: 'inventory',
+      group: 'operations',
+      label: 'Inventori',
+      description: 'Transfer stok & ambang kedaluwarsa',
+      icon: PackageIcon,
+      component: InventorySettingsPanel,
+    })
   }
 
   if (isOwner.value || auth.hasPermission('core.setting.view')) {
-    tabs.push({ key: 'subscription', label: 'Langganan & Paket' })
+    items.push({
+      key: 'subscription',
+      group: 'account',
+      label: 'Langganan & Paket',
+      description: 'Paket aktif, kuota & add-on',
+      icon: CrownIcon,
+      component: SubscriptionSettingsPanel,
+    })
   }
 
-  return tabs
+  return items
 })
 
-const activeTab = computed<string>({
+const groupedNav = computed<SettingsNavGroup[]>(() =>
+  GROUP_ORDER.map((groupKey) => ({
+    key: groupKey,
+    label: GROUP_LABELS[groupKey],
+    items: availableItems.value.filter((item) => item.group === groupKey),
+  })).filter((group) => group.items.length > 0),
+)
+
+function resolveRequestedTab(): { tab: SettingsSectionKey | null; sub?: string } {
+  const raw = String(route.query.tab ?? '')
+  const mapped = LEGACY_TAB_MAP[raw]
+  if (mapped) {
+    return mapped
+  }
+  const direct = availableItems.value.find((item) => item.key === raw)
+  if (direct) {
+    return { tab: direct.key }
+  }
+  return { tab: availableItems.value[0]?.key ?? null }
+}
+
+const activeKey = computed<SettingsSectionKey | ''>({
   get() {
-    const requested = String(route.query.tab ?? '')
-    if (availableTabs.value.some(t => t.key === requested)) {
-      return requested
+    const resolved = resolveRequestedTab()
+    if (resolved.tab && availableItems.value.some((item) => item.key === resolved.tab)) {
+      return resolved.tab
     }
-    return availableTabs.value[0]?.key ?? 'purchase'
+    return availableItems.value[0]?.key ?? ''
   },
-  set(val: string) {
-    if (route.query.tab !== val) {
-      router.replace({ query: { ...route.query, tab: val } })
-    }
+  set(val: SettingsSectionKey | '') {
+    if (!val) return
+    const nextQuery: Record<string, string> = { tab: val }
+    router.replace({ query: nextQuery })
   },
 })
+
+const activeItem = computed<SettingsNavItem | null>(
+  () => availableItems.value.find((item) => item.key === activeKey.value) ?? null,
+)
+
+function selectSection(key: SettingsSectionKey) {
+  if (activeKey.value === key) return
+  router.replace({ query: { tab: key } })
+}
+
+function handleMobileSelect(val: unknown) {
+  const key = String(val ?? '') as SettingsSectionKey
+  if (availableItems.value.some((item) => item.key === key)) {
+    selectSection(key)
+  }
+}
 
 watch(
-  availableTabs,
-  tabs => {
-    if (tabs.length > 0 && !tabs.some(t => t.key === String(route.query.tab ?? ''))) {
-      router.replace({ query: { ...route.query, tab: tabs[0]!.key } })
+  [availableItems, () => route.query.tab],
+  ([items]) => {
+    if (items.length === 0) return
+    const raw = String(route.query.tab ?? '')
+    const legacy = LEGACY_TAB_MAP[raw]
+    if (legacy && items.some((item) => item.key === legacy.tab)) {
+      router.replace({
+        query: {
+          tab: legacy.tab,
+          ...(legacy.sub ? { sub: legacy.sub } : {}),
+        },
+      })
+      return
+    }
+    if (!items.some((item) => item.key === raw)) {
+      router.replace({ query: { tab: items[0]!.key } })
     }
   },
   { immediate: true },
@@ -113,75 +278,115 @@ watch(
 </script>
 
 <template>
-  <div class="space-y-6">
-    <div>
+  <div class="flex flex-col gap-5">
+    <div class="flex flex-col gap-1">
       <div class="flex items-center gap-2.5">
-        <SlidersHorizontal class="size-6 text-primary" />
-        <h1 class="text-2xl font-bold tracking-tight">Pengaturan</h1>
+        <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <HugeiconsIcon :icon="SlidersHorizontalIcon" class="size-5" aria-hidden="true" />
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-xl font-bold tracking-tight sm:text-2xl">Pengaturan</h1>
+          <p class="text-xs text-muted-foreground sm:text-sm">
+            Kelola profil bisnis, keuangan, cetakan dokumen, dan kebijakan modul merchant dalam satu ruang kerja.
+          </p>
+        </div>
       </div>
-      <p class="mt-1 text-sm text-muted-foreground">
-        Kelola kebijakan operasional, pajak, cetak dokumen, dan preferensi modul merchant dalam satu tempat.
-      </p>
     </div>
+
+    <Separator />
+
+    <SettingsPanelState
+      v-if="availableItems.length === 0"
+      kind="permission_denied"
+      title="Tidak Ada Akses Pengaturan"
+      message="Anda tidak memiliki izin untuk mengakses pengaturan modul apa pun pada merchant ini."
+    />
 
     <div
-      v-if="availableTabs.length === 0"
-      class="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground"
+      v-else
+      class="grid items-start gap-6 lg:grid-cols-[232px_minmax(0,1fr)]"
     >
-      Anda tidak memiliki akses ke pengaturan modul apa pun.
-    </div>
+      <!-- Mobile Section Selector -->
+      <div class="lg:hidden">
+        <Select :model-value="activeKey" @update:model-value="handleMobileSelect">
+          <SelectTrigger class="w-full">
+            <SelectValue placeholder="Pilih kategori pengaturan" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup v-for="group in groupedNav" :key="group.key">
+              <SelectLabel>{{ group.label }}</SelectLabel>
+              <SelectItem
+                v-for="item in group.items"
+                :key="item.key"
+                :value="item.key"
+              >
+                {{ item.label }}
+              </SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
 
-    <Tabs v-else v-model="activeTab" class="w-full space-y-6">
-      <TabsList class="flex w-fit flex-wrap gap-1">
-        <TabsTrigger
-          v-for="tab in availableTabs"
-          :key="tab.key"
-          :value="tab.key"
-          class="gap-2"
+      <!-- Desktop Sticky Grouped Navigation Rail -->
+      <nav
+        aria-label="Navigasi Pengaturan"
+        class="hidden lg:sticky lg:top-4 lg:flex lg:flex-col lg:gap-5"
+      >
+        <div
+          v-for="group in groupedNav"
+          :key="group.key"
+          class="flex flex-col gap-1"
         >
-          <Store v-if="tab.key === 'pos'" class="size-4" />
-          <ShoppingBag v-else-if="tab.key === 'purchase'" class="size-4" />
-          <Boxes v-else-if="tab.key === 'inventory'" class="size-4" />
-          <HugeiconsIcon v-else-if="tab.key === 'general'" :icon="Store01Icon" class="size-4" aria-hidden="true" />
-          <HugeiconsIcon v-else-if="tab.key === 'tax'" :icon="PercentIcon" class="size-4" aria-hidden="true" />
-          <HugeiconsIcon v-else-if="tab.key === 'payment'" :icon="CreditCardIcon" class="size-4" aria-hidden="true" />
-          <HugeiconsIcon v-else-if="tab.key === 'reason-codes'" :icon="Tag01Icon" class="size-4" aria-hidden="true" />
-          <Crown v-else-if="tab.key === 'subscription'" class="size-4" />
-          {{ tab.label }}
-        </TabsTrigger>
-      </TabsList>
+          <p class="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {{ group.label }}
+          </p>
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            type="button"
+            :aria-current="activeKey === item.key ? 'page' : undefined"
+            :class="
+              cn(
+                'group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors',
+                activeKey === item.key
+                  ? 'bg-primary/10 text-primary font-medium'
+                  : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+              )
+            "
+            @click="selectSection(item.key)"
+          >
+            <div
+              :class="
+                cn(
+                  'flex size-7 shrink-0 items-center justify-center rounded-md transition-colors',
+                  activeKey === item.key
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground group-hover:text-foreground',
+                )
+              "
+            >
+              <HugeiconsIcon :icon="item.icon" class="size-4" aria-hidden="true" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm leading-tight">{{ item.label }}</div>
+              <p class="truncate text-[11px] font-normal text-muted-foreground">
+                {{ item.description }}
+              </p>
+            </div>
+          </button>
+        </div>
+      </nav>
 
-      <TabsContent v-if="availableTabs.some(t => t.key === 'pos')" value="pos" class="mt-0">
-        <PosSettingsPage />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'purchase')" value="purchase" class="mt-0">
-        <PurchaseSettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'inventory')" value="inventory" class="mt-0">
-        <InventorySettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'general')" value="general" class="mt-0">
-        <GeneralSettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'tax')" value="tax" class="mt-0">
-        <TaxSettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'payment')" value="payment" class="mt-0">
-        <PaymentSettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'reason-codes')" value="reason-codes" class="mt-0">
-        <ReasonCodeSettingsPanel />
-      </TabsContent>
-
-      <TabsContent v-if="availableTabs.some(t => t.key === 'subscription')" value="subscription" class="mt-0">
-        <SubscriptionSettingsPanel />
-      </TabsContent>
-    </Tabs>
+      <!-- Active Panel Container (Tenant-Safe KeepAlive) -->
+      <main :key="merchantCacheKey" class="min-w-0">
+        <KeepAlive :max="6">
+          <component
+            :is="activeItem.component"
+            v-if="activeItem"
+            :key="activeItem.key"
+          />
+        </KeepAlive>
+      </main>
+    </div>
   </div>
 </template>

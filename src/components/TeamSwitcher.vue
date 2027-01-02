@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import type { Component } from "vue"
-
 import { ChevronsUpDown, Plus } from "@lucide/vue"
-import { ref } from "vue"
+import MerchantLogo from "@/components/MerchantLogo.vue"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +22,7 @@ const props = defineProps<{
   brand : {
     merchant: {
       name?: string
-      logo: Component
+      logoUrl?: string | null
       plan?: string
     },
     branches: {
@@ -52,9 +50,12 @@ const { isMobile } = useSidebar()
             size="lg"
             class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
           >
-            <div class="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-              <component :is="brand.merchant.logo" class="size-4" />
-            </div>
+            <MerchantLogo
+              :src="brand.merchant.logoUrl"
+              :name="brand.merchant.name"
+              size="sm"
+              class="size-8 rounded-lg"
+            />
             <div class="grid flex-1 text-left text-sm leading-tight">
               <span class="truncate font-medium">
                 {{ brand.merchant.name }}

@@ -11,6 +11,17 @@ export const publicQrMenuRoute: RouteRecordRaw = {
   component: () => import('@/modules/sales/pages/qr/PublicQrMenuPage.vue'),
 }
 
+/** Route publik Layar Customer (Customer Facing Display — Mode Dual Screen & Tablet Terpisah). */
+export const publicCustomerDisplayRoute: RouteRecordRaw = {
+  path: '/customer-display',
+  name: 'public.customer_display',
+  meta: {
+    public: true,
+    breadcrumb: 'Layar Customer',
+  },
+  component: () => import('@/modules/sales/pages/display/CustomerDisplayPage.vue'),
+}
+
 /** Route layar penuh Kasir POS (tanpa sidebar DashboardLayout). */
 export const salesPosRoute: RouteRecordRaw = {
   path: '/sales/pos',

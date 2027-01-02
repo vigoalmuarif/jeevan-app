@@ -8,11 +8,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 
 import { Input } from "@/components/ui/input";
-import { reactive, ref } from "vue";
+import { ref } from "vue";
 import { unitService } from "../../services/unit.service";
 import { normalizeError } from "@/lib/errors";
 import type { Unit } from "@/core/types/product.types";
@@ -56,7 +55,7 @@ const initialUnit = {
 
 const unit = ref({ ...initialUnit });
 
-watch(open, (val) => {
+watch(open, () => {
   if (isEdit.value) {
     unit.value = {
       name: props.selectedUnit?.name as string,

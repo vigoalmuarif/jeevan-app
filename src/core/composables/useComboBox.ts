@@ -33,7 +33,6 @@ export function useServerCombobox(options: UseServerComboboxOptions) {
     labelKey = "name",
     params = {},
     debounce = 700,
-    perPage = 15,
   } = options;
 
   const query = ref("");

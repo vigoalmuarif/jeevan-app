@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Add01Icon, DeliveryTruck01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, DeliveryTruck01Icon, Download04Icon, Upload04Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import type { DataTableFilterDef } from "@/core/types/data-table.types";
 import { supplierColumns } from "../../config/supplier-columns.ts";
@@ -34,6 +34,8 @@ import Spinner from "@/components/ui/spinner/Spinner.vue";
 import { useRoute } from "vue-router";
 import { onMounted } from "vue";
 import SupplierDetailPage from "./SupplierDetailPage.vue";
+import ExcelImportDialog from "@/components/excel-import/ExcelImportDialog.vue";
+import { excelImportService } from "@/components/excel-import/excel-import.service";
 
 const route = useRoute();
 const { can } = useCan();
@@ -43,6 +45,8 @@ const selectedSupplier = ref<SupplierListItem>();
 const showDetail = ref(false);
 const showDeleteDialog = ref(false);
 const deleteLoading = ref(false);
+const showImportDialog = ref(false);
+const exportingSuppliers = ref(false);
 
 const flashCreated = ref(route.query.isCreated);
 
@@ -86,13 +90,6 @@ const filters: DataTableFilterDef[] = [
 //   showDetail.value = true;
 // };
 
-const onSaved = (data: { type: string; supplier: SupplierListItem }) => {
-  toast.success(
-    `Supplier ${data.supplier.name} berhasil ${data.type === "created" ? "ditambahkan" : "diperbarui"}🎉`,
-  );
-  refetch();
-};
-
 const handleDelete = async () => {
   deleteLoading.value = true;
 
@@ -104,7 +101,7 @@ const handleDelete = async () => {
     refetch();
   } catch (err) {
     const error = normalizeError(err);
-    toast.error(`error.message`);
+    toast.error(error.message);
   } finally {
     deleteLoading.value = false;
   }
@@ -118,6 +115,25 @@ const { table, refetch, loading, total, search, clearFilter, clearAllFilters } =
   });
 
 const formattedTotal = computed(() => new Intl.NumberFormat("id-ID").format(total.value));
+
+const handleExportSuppliers = async () => {
+  exportingSuppliers.value = true;
+  try {
+    await excelImportService.downloadExcel(
+      "/partner/suppliers/import/export",
+      "data-pemasok.xlsx",
+      {
+        is_active: statusFilter.value || undefined,
+        search: search.value || undefined,
+      },
+    );
+    toast.success("Data pemasok berhasil diekspor ke Excel.");
+  } catch (err) {
+    toast.error(normalizeError(err).message);
+  } finally {
+    exportingSuppliers.value = false;
+  }
+};
 
 onMounted(() => {
   if(flashCreated.value === 'true'){
@@ -138,8 +154,26 @@ onMounted(() => {
           <p class="text-sm text-muted-foreground">Kelola data pemasok, informasi kontak, dan ketentuan pembayaran.</p>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-3 sm:justify-end">
+      <div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
         <p class="text-sm text-muted-foreground" aria-live="polite"><span class="font-medium text-foreground">{{ formattedTotal }}</span> supplier</p>
+        <Button
+          v-if="can('partner.supplier.view')"
+          variant="outline"
+          :disabled="exportingSuppliers"
+          @click="handleExportSuppliers"
+        >
+          <Spinner v-if="exportingSuppliers" data-icon="inline-start" />
+          <HugeiconsIcon v-else :icon="Download04Icon" data-icon="inline-start" />
+          {{ exportingSuppliers ? "Mengekspor…" : "Export Excel" }}
+        </Button>
+        <Button
+          v-if="can('partner.supplier.create')"
+          variant="outline"
+          @click="showImportDialog = true"
+        >
+          <HugeiconsIcon :icon="Upload04Icon" data-icon="inline-start" />
+          Import Excel
+        </Button>
         <RouterLink
           v-if="can('partner.supplier.create')"
           :to="{ name: 'partner.suppliers.create' }"
@@ -205,5 +239,36 @@ onMounted(() => {
   <SupplierDetailPage
     v-model:open="showDetail"
     :selected-supplier="selectedSupplier"
+  />
+
+  <ExcelImportDialog
+    v-model:open="showImportDialog"
+    title="Import Pemasok & Katalog Pembelian (Excel)"
+    description="Tambahkan atau perbarui data pemasok beserta katalog harga beli, MOQ, dan lead time sekaligus."
+    template-url="/partner/suppliers/import/template"
+    template-filename="template-import-pemasok.xlsx"
+    export-url="/partner/suppliers/import/export"
+    export-filename="data-pemasok.xlsx"
+    preview-url="/partner/suppliers/import/preview"
+    import-url="/partner/suppliers/import"
+    :modes="[
+      {
+        value: 'create_only',
+        label: 'Tambah Pemasok Baru Saja',
+        description: 'Menolak kode pemasok yang sudah ada di database.',
+      },
+      {
+        value: 'upsert_by_code',
+        label: 'Tambah Baru & Perbarui via Kode',
+        description: 'Membuat pemasok baru, memperbarui data existing, atau mengimpor Katalog Pemasok saja.',
+        disabled: !can('partner.supplier.update'),
+      },
+    ]"
+    :summary-fields="[
+      { key: 'new_records', label: 'Pemasok Baru' },
+      { key: 'updated_records', label: 'Pemasok Diperbarui' },
+      { key: 'catalog_items', label: 'Item Katalog Beli' },
+    ]"
+    @imported="refetch()"
   />
 </template>
